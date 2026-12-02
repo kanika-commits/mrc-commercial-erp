@@ -122,7 +122,7 @@ export function labourMonthlyAttendancePdf(context: any, rows: any[]) {
   objects[1] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageIds.length} >>`; objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>");
   let pdf = "%PDF-1.4\n", offsets: number[] = [0]; objects.forEach((object, index) => { offsets.push(Buffer.byteLength(pdf)); pdf += `${index + 1} 0 obj\n${object}\nendobj\n`; }); const xref = Buffer.byteLength(pdf); pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.slice(1).map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`; return Buffer.from(pdf);
 }
-export async function labourMonthlyAttendanceXlsx(context: any, rows: any[]) {
+export async function labourMonthlyAttendanceXlsx(context: any, rows: any[], dailyRows: any[] = []) {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "ConstructIQ";
   const days = Number(context.days || 31);
@@ -175,6 +175,53 @@ export async function labourMonthlyAttendanceXlsx(context: any, rows: any[]) {
   for (const row of rows) labourSheet.addRow([row.labour_name || "-", row.labour_code || "-", row.contractor_name || "-", row.category || "-", row.present_days || 0, row.absent_days || 0, row.half_days || 0, row.ot_hours || 0, row.bonus_hours || 0, row.attendance_wage ?? "-", row.ot_amount ?? "-", row.bonus_amount ?? "-", row.total_earned ?? "-"]);
   labourSheet.views = [{ state: "frozen", ySplit: labourHeader.number, xSplit: 4 }];
   labourSheet.columns = [{ width: 24 }, { width: 16 }, { width: 24 }, { width: 20 }, ...Array.from({ length: 9 }, () => ({ width: 16 }))];
+
+  const dailySheet = workbook.addWorksheet("Daily Labour Details");
+  dailySheet.addRow(["DAILY LABOUR DETAILS"]).font = { bold: true, size: 14 };
+  addMetadata(dailySheet);
+  const periodDates = Array.from({ length: days }, (_, index) => `${context.month}-${String(index + 1).padStart(2, "0")}`);
+  const people = new Map<string, any>();
+  for (const row of dailyRows) {
+    const key = [row.labour_code, row.labour_name, row.contractor_name].map((value) => String(value || "")).join("\u0000");
+    const person = people.get(key) || { labour_code: row.labour_code || "-", labour_name: row.labour_name || "-", contractor_name: row.contractor_name || "-", byDate: {} };
+    const date = String(row.attendance_date || "");
+    if (periodDates.includes(date)) person.byDate[date] = { overtime: Number(row.overtime_hours || 0), bonus: Number(row.bonus_hours || 0) };
+    people.set(key, person);
+  }
+  const dailyGroupHeader = dailySheet.addRow([]);
+  const dailySubHeader = dailySheet.addRow([]);
+  const personHeaders = ["Labour Code", "Labour Name", "Contractor Name"];
+  personHeaders.forEach((header, index) => { const column = index + 1; dailySheet.mergeCells(dailyGroupHeader.number, column, dailySubHeader.number, column); dailyGroupHeader.getCell(column).value = header; });
+  let dailyColumn = personHeaders.length + 1;
+  for (const date of periodDates) {
+    dailySheet.mergeCells(dailyGroupHeader.number, dailyColumn, dailyGroupHeader.number, dailyColumn + 1);
+    dailyGroupHeader.getCell(dailyColumn).value = new Date(`${date}T00:00:00.000Z`);
+    dailyGroupHeader.getCell(dailyColumn).numFmt = "dd/mm/yyyy";
+    dailySubHeader.getCell(dailyColumn).value = "Overtime Hours";
+    dailySubHeader.getCell(dailyColumn + 1).value = "Bonus Hours";
+    dailyColumn += 2;
+  }
+  dailySheet.mergeCells(dailyGroupHeader.number, dailyColumn, dailyGroupHeader.number, dailyColumn + 1);
+  dailyGroupHeader.getCell(dailyColumn).value = "Period Totals";
+  dailySubHeader.getCell(dailyColumn).value = "Overtime Hours";
+  dailySubHeader.getCell(dailyColumn + 1).value = "Bonus Hours";
+  styleHeader(dailyGroupHeader); styleHeader(dailySubHeader);
+  const dailyRowsByPerson = Array.from(people.values()).sort((left, right) => String(left.labour_name).localeCompare(String(right.labour_name)) || String(left.labour_code).localeCompare(String(right.labour_code)));
+  for (const person of dailyRowsByPerson) {
+    const values: any[] = [person.labour_code, person.labour_name, person.contractor_name];
+    let periodOvertime = 0; let periodBonus = 0;
+    for (const date of periodDates) { const day = person.byDate[date]; values.push(day ? day.overtime : null, day ? day.bonus : null); if (day) { periodOvertime += day.overtime; periodBonus += day.bonus; } }
+    values.push(periodOvertime, periodBonus);
+    const dataRow = dailySheet.addRow(values);
+    for (let column = personHeaders.length + 1; column <= dailyColumn + 1; column += 1) dataRow.getCell(column).numFmt = "0.00";
+  }
+  const dailyTotalRow = dailySheet.addRow(["", "Totals", "", ...Array.from({ length: periodDates.length * 2 }, () => null), dailyRowsByPerson.reduce((total, person) => total + Object.values(person.byDate).reduce((sum: number, day: any) => sum + day.overtime, 0), 0), dailyRowsByPerson.reduce((total, person) => total + Object.values(person.byDate).reduce((sum: number, day: any) => sum + day.bonus, 0), 0)]);
+  dailyTotalRow.font = { bold: true };
+  for (let column = personHeaders.length + 1; column <= dailyColumn + 1; column += 1) dailyTotalRow.getCell(column).numFmt = "0.00";
+  const excelColumnName = (value: number) => { let column = ""; let current = value; while (current > 0) { const remainder = (current - 1) % 26; column = String.fromCharCode(65 + remainder) + column; current = Math.floor((current - 1) / 26); } return column; };
+  dailySheet.autoFilter = { from: `A${dailySubHeader.number}`, to: `${excelColumnName(dailyColumn + 1)}${Math.max(dailySubHeader.number, dailyTotalRow.number - 1)}` };
+  dailySheet.views = [{ state: "frozen", ySplit: dailySubHeader.number, xSplit: personHeaders.length }];
+  dailySheet.columns = [{ width: 18 }, { width: 28 }, { width: 28 }, ...Array.from({ length: periodDates.length * 2 + 2 }, () => ({ width: 16 }))];
   return workbook.xlsx.writeBuffer();
 }
 
