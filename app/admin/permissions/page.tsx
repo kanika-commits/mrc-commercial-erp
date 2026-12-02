@@ -24,6 +24,8 @@ export default function PermissionsPage() {
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
+  const [roleNameDraft, setRoleNameDraft] = useState("");
+  const [savingRoleName, setSavingRoleName] = useState(false);
 
   async function loadBaseData() {
     const { data: roleData, error: roleError } = await supabase
@@ -61,6 +63,42 @@ export default function PermissionsPage() {
   useEffect(() => {
     loadBaseData();
   }, [searchParams]);
+
+  useEffect(() => {
+    const role = roles.find((item) => item.id === selectedRoleId);
+    setRoleNameDraft(role?.role_name || "");
+  }, [roles, selectedRoleId]);
+
+  async function saveRoleDisplayName() {
+    const nextName = roleNameDraft.trim();
+    if (!selectedRoleId || !nextName) {
+      setMessage("Role display name is required.");
+      return;
+    }
+
+    setSavingRoleName(true);
+    setMessage("");
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error("Your session expired. Please log in again.");
+      const response = await fetch(`/api/admin/roles/${selectedRoleId}`, {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ role_name: nextName }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Failed to update role display name.");
+      setRoles((current) => current.map((role) => role.id === selectedRoleId ? { ...role, ...result.role } : role));
+      setMessage("Role display name updated. Permissions and canonical role code were unchanged.");
+    } catch (error: any) {
+      setMessage(error.message || "Failed to update role display name.");
+    } finally {
+      setSavingRoleName(false);
+    }
+  }
 
   async function loadPermissions(roleId: string) {
     setSelectedRoleId(roleId);
@@ -360,9 +398,17 @@ export default function PermissionsPage() {
         </select>
 
         {selectedRole && (
-          <p className="mt-2 text-sm text-gray-500">
-            Editing permissions for: {selectedRole.role_name}
-          </p>
+          <div className="mt-3 rounded border border-slate-200 bg-slate-50 p-3">
+            <p className="text-sm text-gray-500">Editing permissions for: {selectedRole.role_name}</p>
+            <div className="mt-2 flex flex-wrap items-end gap-2">
+              <label className="min-w-[260px] flex-1 text-xs font-semibold text-slate-600">
+                Display name
+                <input value={roleNameDraft} onChange={(event) => setRoleNameDraft(event.target.value)} className="mt-1 h-9 w-full rounded border bg-white px-2 text-sm font-normal" disabled={savingRoleName} />
+              </label>
+              <button type="button" onClick={saveRoleDisplayName} disabled={savingRoleName} className="rounded bg-blue-600 px-3 py-2 text-sm text-white disabled:opacity-50">{savingRoleName ? "Saving…" : "Save name"}</button>
+              <span className="text-xs text-slate-500">Role code and permissions are protected.</span>
+            </div>
+          </div>
         )}
       </section>
 

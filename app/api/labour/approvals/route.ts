@@ -1709,6 +1709,7 @@ export async function loadApprovedStandardMonthlyRegister(access: any, input: {
   const snapshotById = new Map<string, any>(latestSnapshots.map((snapshot) => [snapshot.id, snapshot]));
   const workerRows = new Map<string, any>();
   const contractorRows = new Map<string, any>();
+  const dailyRows: any[] = [];
   const includedDates = new Set<string>();
   let unverifiedRows = 0;
   const addTotals = (target: any, item: any) => {
@@ -1779,6 +1780,14 @@ export async function loadApprovedStandardMonthlyRegister(access: any, input: {
       total_earned: financial.total_earned,
       financial_verified: hasFinancialBasis,
     };
+    dailyRows.push({
+      attendance_date: date,
+      labour_code: item.labour_code,
+      labour_name: item.labour_name,
+      contractor_name: item.contractor_name,
+      overtime_hours: Math.round((item.ot_minutes / 60) * 100) / 100,
+      bonus_hours: Math.round((item.bonus_minutes / 60) * 100) / 100,
+    });
     const workerKey = `${row.labour_worker_id || row.labour_code_snapshot}:${contractor}`;
     const worker = workerRows.get(workerKey) || { labour_worker_id: row.labour_worker_id, labour_code: row.labour_code_snapshot, labour_name: row.worker_name_snapshot, contractor_name: contractor, category, days: {}, ...emptyTotals() };
     worker.days[item.day] = item.code;
@@ -1794,7 +1803,8 @@ export async function loadApprovedStandardMonthlyRegister(access: any, input: {
   for (const item of workerRows.values()) addTotals(grand, item);
   const rows = Array.from(workerRows.values()).map((item: any) => ({ ...toPublicTotals(item), labour_worker_id: item.labour_worker_id, labour_code: item.labour_code, labour_name: item.labour_name, contractor_name: item.contractor_name, category: item.category, days: item.days }));
   const contractors = Array.from(contractorRows.values()).map((item: any) => ({ id: item.contractor_profile_id, name: item.contractor, contractor: item.contractor, unique_labour: item.unique_workers.size, attendance_wage: item.financial_unverified ? null : item.attendance_wage, ot_hours: numericHours(item.ot_minutes), bonus_hours: numericHours(item.bonus_minutes), ot_amount: item.financial_unverified ? null : item.ot_amount, bonus_amount: item.financial_unverified ? null : item.bonus_amount, total_earned: item.financial_unverified ? null : item.total_earned }));
-  return { rows, days, contractors, categories: Array.from(new Set(rows.map((row: any) => row.category).filter(Boolean))).sort(), legacy_dates: legacyDates, grand_totals: { ...toPublicTotals(grand), approved_attendance_dates: includedDates.size }, financial_complete: unverifiedRows === 0, unverified_rows: unverifiedRows };
+  dailyRows.sort((left, right) => String(left.attendance_date).localeCompare(String(right.attendance_date)) || String(left.labour_name || "").localeCompare(String(right.labour_name || "")) || String(left.labour_code || "").localeCompare(String(right.labour_code || "")));
+  return { rows, daily_rows: dailyRows, days, contractors, categories: Array.from(new Set(rows.map((row: any) => row.category).filter(Boolean))).sort(), legacy_dates: legacyDates, grand_totals: { ...toPublicTotals(grand), approved_attendance_dates: includedDates.size }, financial_complete: unverifiedRows === 0, unverified_rows: unverifiedRows };
 }
 
 async function enrichSubmissionForReview(access: any, submission: any) {

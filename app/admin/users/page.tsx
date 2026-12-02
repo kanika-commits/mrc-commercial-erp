@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { sortCompanies } from "@/lib/companyOrdering";
@@ -12,6 +13,7 @@ import { recordClientAuditEvent } from "@/lib/clientAudit";
 
 export default function AdminUsersPage() {
   const { access } = useAccessContext();
+  const router = useRouter();
   const [profiles, setProfiles] = useState<any[]>([]);
   const [roles, setRoles] = useState<any[]>([]);
   const [userRoles, setUserRoles] = useState<any[]>([]);
@@ -172,6 +174,30 @@ export default function AdminUsersPage() {
       const result = await response.json();
 
       if (!response.ok) {
+        const isBlockedByConnections =
+          Array.isArray(result.connections) ||
+          String(result.error || "").toLowerCase().includes("linked records");
+
+        if (isBlockedByConnections) {
+          const returnParams = new URLSearchParams();
+          if (search) returnParams.set("search", search);
+          if (roleFilter !== "all") returnParams.set("role", roleFilter);
+          if (statusFilter !== "all") returnParams.set("status", statusFilter);
+          if (companyFilter !== "all") returnParams.set("company", companyFilter);
+          if (siteFilter !== "all") returnParams.set("site", siteFilter);
+          if (sortBy !== "name-asc") returnParams.set("sort", sortBy);
+
+          const detailParams = new URLSearchParams({
+            focus: "connections",
+            deletion: "blocked",
+            deletion_message: String(result.error || "Deletion was blocked by linked records."),
+            return_to: `/admin/users${returnParams.toString() ? `?${returnParams.toString()}` : ""}`,
+          });
+          setDeleteUser(null);
+          router.push(`/admin/users/${deleteUser.id}?${detailParams.toString()}`);
+          return;
+        }
+
         throw new Error(result.error || "Failed to delete user.");
       }
 

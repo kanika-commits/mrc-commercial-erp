@@ -14,6 +14,10 @@ import {
   loadLinkedEmployeeForUser,
   setUserEmployeeLink,
 } from "@/app/api/admin/users/_employeeLinking";
+import {
+  describeBlockingConnections,
+  loadUserConnections,
+} from "@/app/api/admin/users/_connections";
 
 function adminClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -295,6 +299,8 @@ export async function GET(
 
     if (rolePermissions.error) throw rolePermissions.error;
 
+    const connectionInventory = await loadUserConnections(supabase, id, actorOrganizationIds);
+
     return NextResponse.json({
       profile: profile.data,
       roles: roles.data || [],
@@ -308,6 +314,8 @@ export async function GET(
       rolePermissions: rolePermissions.data || [],
       linkedEmployee,
       employeeOptions,
+      connections: connectionInventory.connections,
+      connectionErrors: connectionInventory.errors,
     });
   } catch (error: any) {
     return NextResponse.json(
@@ -943,6 +951,24 @@ export async function DELETE(
       return NextResponse.json(
         { error: "User profile was not found." },
         { status: 404 }
+      );
+    }
+
+    const connectionInventory = await loadUserConnections(supabase, id, actorOrganizationIds);
+    if (connectionInventory.errors.length > 0) {
+      return NextResponse.json(
+        { error: `Could not verify all linked references before deletion. Review the Admin User connections panel first. ${connectionInventory.errors.join(" ")}` },
+        { status: 503 },
+      );
+    }
+    const blockingReferences = describeBlockingConnections(connectionInventory.connections);
+    if (blockingReferences.length > 0) {
+      return NextResponse.json(
+        {
+          error: `Cannot delete this user because linked records still reference them: ${blockingReferences.slice(0, 4).join(", ")}. Review the user's connections and remove or reassign them through their owning workflow; history is not deleted automatically.`,
+          connections: connectionInventory.connections,
+        },
+        { status: 409 },
       );
     }
 

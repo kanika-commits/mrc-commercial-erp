@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { sortCompanies } from "@/lib/companyOrdering";
 import { useAccessContext } from "@/components/AccessContext";
@@ -23,7 +23,9 @@ import {
 export default function UserAccessPage() {
   const { access } = useAccessContext();
   const params = useParams();
+  const searchParams = useSearchParams();
   const userId = params.id as string;
+  const connectionsSectionRef = useRef<HTMLElement | null>(null);
 
   const [profile, setProfile] = useState<any>(null);
   const [roles, setRoles] = useState<any[]>([]);
@@ -34,6 +36,8 @@ export default function UserAccessPage() {
   const [employeeOptions, setEmployeeOptions] = useState<any[]>([]);
   const [employeeSearch, setEmployeeSearch] = useState("");
   const [linkedEmployeeId, setLinkedEmployeeId] = useState("");
+  const [connections, setConnections] = useState<any[]>([]);
+  const [connectionErrors, setConnectionErrors] = useState<string[]>([]);
 
   const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([]);
   const [selectedOrganizationIds, setSelectedOrganizationIds] = useState<string[]>([]);
@@ -72,6 +76,22 @@ export default function UserAccessPage() {
   useEffect(() => {
     loadData();
   }, [userId]);
+
+  useEffect(() => {
+    if (loading || searchParams.get("focus") !== "connections") return;
+
+    const deletionMessage = searchParams.get("deletion_message");
+    if (searchParams.get("deletion") === "blocked" && deletionMessage) {
+      setMessage(deletionMessage);
+    }
+
+    connectionsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [loading, connections.length, searchParams]);
+
+  const requestedReturnTo = searchParams.get("return_to") || "";
+  const returnTo = requestedReturnTo.startsWith("/admin/users")
+    ? requestedReturnTo
+    : "/admin/users";
 
   function key(moduleCode: string, actionCode: string) {
     return `${moduleCode}.${actionCode}`;
@@ -134,6 +154,8 @@ export default function UserAccessPage() {
       setModules(prepareVisiblePermissionModules(result.modules || []));
       setEmployeeOptions(result.employeeOptions || []);
       setLinkedEmployeeId(result.linkedEmployee?.id || "");
+      setConnections(result.connections || []);
+      setConnectionErrors(result.connectionErrors || []);
 
       setSelectedRoleIds(
         platformOwnerRoleId
@@ -676,7 +698,7 @@ export default function UserAccessPage() {
           </p>
         </div>
 
-        <Link href="/admin/users" className="rounded-lg border px-4 py-2">
+        <Link href={returnTo} className="rounded-lg border px-4 py-2">
           Back
         </Link>
       </div>
@@ -685,6 +707,7 @@ export default function UserAccessPage() {
         type={message.toLowerCase().includes("success") ? "success" : "error"}
         message={message}
         onClose={() => setMessage("")}
+        scrollIntoView={searchParams.get("focus") !== "connections"}
       />
 {!permissionsSaved && (
   <div className="rounded-lg border border-orange-300 bg-orange-50 p-3 text-sm text-orange-800">
@@ -697,7 +720,10 @@ export default function UserAccessPage() {
         <div className="grid gap-4 md:grid-cols-3">
           <Info label="Name" value={profile.full_name || "-"} />
           <Info label="Email" value={profile.email || "-"} />
-          <Info label="Status" value={profile.status || "active"} />
+          <Info
+            label="Status"
+            value={String(profile.status || "active").replace(/^[a-z]/, (value: string) => value.toUpperCase())}
+          />
         </div>
 
         {(canEditUser || canDeleteUser) && (
@@ -721,6 +747,45 @@ export default function UserAccessPage() {
                 Delete User
               </button>
             )}
+          </div>
+        )}
+      </section>
+
+      <section ref={connectionsSectionRef} id="user-connections" className="scroll-mt-6 rounded-lg border bg-white p-6">
+        <div className="mb-4">
+          <h2 className="text-xl font-semibold">Where this user is still connected</h2>
+          <p className="mt-1 text-sm text-slate-500">Current and historical assignment references are shown here. Inactive or historical references are preserved and may block deletion.</p>
+        </div>
+        {searchParams.get("deletion") === "blocked" && (
+          <p className="mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
+            Deletion was not completed. Review the blocking record below, including its current status, then remove or reassign it through its owning workflow. Linked history is not deleted automatically.
+          </p>
+        )}
+        {connectionErrors.length > 0 && (
+          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            Some connection sources could not be loaded. Other references are still shown; deletion is disabled until all references can be verified.
+            <ul className="mt-2 list-disc pl-5">{connectionErrors.map((error) => <li key={error}>{error}</li>)}</ul>
+          </div>
+        )}
+        {connections.length === 0 ? (
+          <p className="text-sm text-slate-500">No assignment or access references found.</p>
+        ) : (
+          <div className="overflow-x-auto rounded-lg border">
+            <table className="w-full min-w-[760px] text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="p-3">Record type</th><th className="p-3">Status</th><th className="p-3">Organization</th><th className="p-3">Company</th><th className="p-3">Site</th><th className="p-3">Deletion</th></tr></thead>
+              <tbody className="divide-y">
+                {connections.map((connection) => (
+                  <tr key={`${connection.record_type}-${connection.id}`}>
+                    <td className="p-3 font-medium text-slate-900">{connection.record_type}</td>
+                    <td className="p-3"><span className={`rounded-full px-2 py-1 text-xs font-semibold ${connection.status === "active" ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"}`}>{connection.status}</span></td>
+                    <td className="p-3">{connection.organization_name || "—"}</td>
+                    <td className="p-3">{connection.company_name || "—"}</td>
+                    <td className="p-3">{connection.site_name || "—"}</td>
+                    <td className="p-3 text-xs">{connection.blocking ? <span className="font-semibold text-rose-700">Blocks deletion</span> : <span className="text-slate-500">Retained reference</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </section>
