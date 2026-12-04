@@ -11,10 +11,22 @@ import {
 import { isValidActionValue, normalizeText, SKILL_LEVELS, WAGE_TYPES } from "@/lib/labour/constants";
 import { COMMERCIAL_MODELS, isAllowed } from "@/lib/labour/v2";
 import { isInOrganizationScope } from "@/lib/serverOrganizationScope";
+import { daysBefore, todayInIst } from "@/lib/labour/operations";
 
 function text(value: unknown) {
   const next = normalizeText(value);
   return next || null;
+}
+
+function dateRange(from: string, to: string) {
+  const dates: string[] = [];
+  for (let date = from; date <= to;) {
+    dates.push(date);
+    const next = new Date(`${date}T00:00:00Z`);
+    next.setUTCDate(next.getUTCDate() + 1);
+    date = next.toISOString().slice(0, 10);
+  }
+  return dates;
 }
 
 async function validateIndependentCompanySite(access: LabourAccess, organizationId: string, companyId: string, siteId: string) {
@@ -117,11 +129,15 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const isReactivation = worker.status === "inactive";
     const includeRateChange = payload.include_rate_change === true;
 
-    if (isReactivation && !isPlatformOwner) return jsonError("Only a Platform Owner can reactivate an inactive labourer.", 403);
+    if (isReactivation && !access.auth.permissions?.some((permission: any) => permission.allowed === true && ((permission.module_code === "*" && permission.action_code === "*") || (permission.module_code === "labour_workers" && permission.action_code === "change_deployment")))) return jsonError("Labour Manage permission is required to reactivate an inactive labourer.", 403);
     if (includeRateChange && !isPlatformOwner) return jsonError("Only a Platform Owner can save assignment and rate changes together.", 403);
-    const useAtomicManage = isPlatformOwner && (isReactivation || includeRateChange);
+    const useAtomicManage = isReactivation || (isPlatformOwner && includeRateChange);
 
     if (!companyId || !siteId || !effectiveFrom) return jsonError("Company, site and effective date are required.");
+    if (isReactivation) {
+      const today = todayInIst();
+      if (effectiveFrom > today || effectiveFrom < daysBefore(today, 5)) return jsonError("Reactivation effective date must be today or within the previous five calendar days.");
+    }
     if (isReactivation && !contractorProfileId) return jsonError("Contractor is required to reactivate a labourer.");
     if (!labourTradeId) return jsonError("Labour Category is required.");
     if (skillLevel && !isValidActionValue(SKILL_LEVELS, skillLevel)) return jsonError("Invalid skill level.");
@@ -207,15 +223,18 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       openDeployment && { companyId: openDeployment.company_id, siteId: openDeployment.site_id, contractorProfileId: openDeployment.contractor_profile_id },
       { companyId, siteId, contractorProfileId },
     ].filter(Boolean) as Array<{ companyId: string; siteId: string; contractorProfileId: string | null }>;
+    const attendanceDates = isReactivation ? dateRange(effectiveFrom, todayInIst()) : [effectiveFrom];
     for (const affectedSite of affectedSites.filter((site, index, all) => all.findIndex((candidate) => candidate.companyId === site.companyId && candidate.siteId === site.siteId) === index)) {
-      const attendanceBlocker = await loadLabourTransferAttendanceBlocker(access, {
-        organizationId: worker.organization_id,
-        companyId: affectedSite.companyId,
-        siteId: affectedSite.siteId,
-        contractorProfileId: affectedSite.contractorProfileId,
-        attendanceDate: effectiveFrom,
-      });
-      if (attendanceBlocker) return jsonError(attendanceBlocker, 409);
+      for (const attendanceDate of attendanceDates) {
+        const attendanceBlocker = await loadLabourTransferAttendanceBlocker(access, {
+          organizationId: worker.organization_id,
+          companyId: affectedSite.companyId,
+          siteId: affectedSite.siteId,
+          contractorProfileId: affectedSite.contractorProfileId,
+          attendanceDate,
+        });
+        if (attendanceBlocker) return jsonError(`Backdated reactivation cannot be saved: ${attendanceBlocker}`, 409);
+      }
     }
 
     let overlapQuery = access.admin

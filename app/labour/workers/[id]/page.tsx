@@ -9,6 +9,7 @@ import { recordClientAuditEvent } from "@/lib/clientAudit";
 import { can, hasGlobalAccess } from "@/lib/accessControl";
 import { useAccessContext } from "@/components/AccessContext";
 import { formatLabourCode, LABOUR_DOCUMENT_TYPES, labelFromCode, normalizeIdentifier } from "@/lib/labour/constants";
+import { daysBefore, todayInIst } from "@/lib/labour/operations";
 
 const tabs = ["Overview", "Documents", "Transfer History", "Activity"] as const;
 
@@ -269,7 +270,7 @@ export default function LabourWorkerDetailPage() {
   async function saveDeployment(includeRateChange = false) {
     setDeploymentError("");
     setSuccess("");
-    if (currentDeployment && deploymentForm.effective_from && deploymentForm.effective_from <= currentDeployment.effective_from && !(worker.status === "inactive" && isPlatformOwner)) {
+    if (currentDeployment && deploymentForm.effective_from && deploymentForm.effective_from <= currentDeployment.effective_from && worker.status !== "inactive") {
       return setDeploymentError(`Transfer date must be after ${formatDate(currentDeployment.effective_from)}.`);
     }
     if (currentDeployment && deploymentForm.deployment_reason.trim().length < 10) {
@@ -278,7 +279,11 @@ export default function LabourWorkerDetailPage() {
     if (worker.status === "inactive" && !deploymentForm.deployment_reason.trim()) {
       return setDeploymentError("Reactivation Reason is required.");
     }
-    if (worker.status === "inactive" && isPlatformOwner && !window.confirm("This worker is inactive. Continuing will reactivate them and create an assignment/history entry. Existing history will be preserved. Continue?")) return;
+    if (worker.status === "inactive" && !window.confirm("This worker is inactive. Continuing will reactivate them and create an assignment/history entry. Existing history will be preserved. Continue?")) return;
+    if (worker.status === "inactive") {
+      const today = todayInIst();
+      if (deploymentForm.effective_from < daysBefore(today, 5) || deploymentForm.effective_from > today) return setDeploymentError("Backdated reactivation must start between today and the previous five calendar days.");
+    }
     if (deploymentForm.commercial_model === "daily_wage") {
       if (!/^\d+(\.\d+)?$/.test(deploymentForm.wage_rate) || Number(deploymentForm.wage_rate) <= 0) {
         return setDeploymentError("Daily Rate must be a positive number.");
@@ -453,7 +458,7 @@ export default function LabourWorkerDetailPage() {
     setCommercialWorkOrders([]);
     setCommercialWorkOrdersError("");
     setRateForm(emptyRateForm);
-    setManageStatus(worker.status);
+    setManageStatus(worker.status === "inactive" && canChangeDeployment ? "active" : worker.status);
     // After reactivation, load() replaces data with the latest worker and
     // deployment rows. Active transfers must initialize from that current row,
     // not the pre-reactivation historical assignment.
@@ -490,7 +495,7 @@ export default function LabourWorkerDetailPage() {
           </div>
           <div className="flex flex-wrap gap-2">
             {worker.current_contractor_profile_id && <Link href={`/labour/contractors/${worker.current_contractor_profile_id}`} className="inline-flex h-11 items-center rounded-lg border bg-white px-4 text-sm font-semibold">Open Contractor</Link>}
-            {((canDeploy && (worker.status !== "inactive" || isPlatformOwner)) || (canEdit && worker.status === "active")) && <button onClick={openDeploymentForm} className="inline-flex h-11 items-center gap-2 rounded-lg border bg-white px-4 text-sm font-semibold"><Plus className="h-4 w-4" />Manage Work</button>}
+            {((canDeploy && (worker.status !== "inactive" || canChangeDeployment)) || (canEdit && worker.status === "active")) && <button onClick={openDeploymentForm} className="inline-flex h-11 items-center gap-2 rounded-lg border bg-white px-4 text-sm font-semibold"><Plus className="h-4 w-4" />Manage Work</button>}
             {canEdit && <Link href={`/labour/workers/${worker.id}/edit`} className="inline-flex h-11 items-center gap-2 rounded-lg bg-slate-950 px-4 text-sm font-semibold text-white"><Pencil className="h-4 w-4" /> Edit Personal Info</Link>}
             {canDelete && <button type="button" onClick={() => deleteWorker(worker)} className="inline-flex h-11 items-center gap-2 rounded-lg border border-red-200 bg-white px-4 text-sm font-semibold text-red-600"><Trash2 className="h-4 w-4" /> Delete</button>}
           </div>
@@ -615,7 +620,7 @@ export default function LabourWorkerDetailPage() {
           <div className="mb-4 flex items-start justify-between gap-3">
             <div>
               <h2 className="text-xl font-semibold">Manage Work</h2><p className="mt-1 text-sm text-slate-500">Manage assignment, daily rate, transfer, deactivation, or reactivation while preserving work history.</p>
-              {worker.status === "inactive" && isPlatformOwner && <div role="alert" className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-900">This worker is inactive. Saving will reactivate the worker and create an assignment/history entry. Existing deployment and wage history will be preserved.</div>}
+              {worker.status === "inactive" && canChangeDeployment && <div role="alert" className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-900">This worker is inactive. Saving will reactivate the worker and create an assignment/history entry. Existing deployment and wage history will be preserved.</div>}
               {currentDeployment && <p className="mt-1 text-sm text-slate-500">Current deployment started on {formatDate(currentDeployment.effective_from)}. New deployment must start after {formatDate(currentDeployment.effective_from)}.</p>}
             </div>
             {worker.status !== "inactive" && <button onClick={closeDeploymentForm} className="rounded-lg border px-3 py-2 text-sm font-semibold">Cancel</button>}
@@ -629,7 +634,7 @@ export default function LabourWorkerDetailPage() {
             <label className="text-sm font-semibold text-slate-700">Site<select value={deploymentForm.site_id} onChange={(event) => { setDeploymentError(""); setCommercialWorkOrdersError(""); setDeploymentForm({ ...deploymentForm, site_id: event.target.value, work_order_id: "", manpower_work_order_id: "" }); }} className="mt-1 h-11 w-full rounded-lg border px-3"><option value="">Select Site</option>{deploymentSites.map((site: any) => <option key={site.id} value={site.id}>{site.site_name}</option>)}</select></label>
             <label className="text-sm font-semibold text-slate-700">Labour Category<select value={deploymentForm.labour_trade_id} onChange={(event) => setDeploymentForm({ ...deploymentForm, labour_trade_id: event.target.value })} className="mt-1 h-11 w-full rounded-lg border px-3"><option value="">Select Labour Category</option>{lookups.trades.map((trade: any) => <option key={trade.id} value={trade.id}>{trade.trade_name}</option>)}</select></label>
             <label className="text-sm font-semibold text-slate-700">Status<select value={manageStatus} onChange={(event) => setManageStatus(event.target.value)} className="mt-1 h-11 w-full rounded-lg border px-3"><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
-            <label className="text-sm font-semibold text-slate-700">Effective From<input type="date" value={deploymentForm.effective_from} onChange={(event) => { setDeploymentError(""); setCommercialWorkOrdersError(""); setDeploymentForm({ ...deploymentForm, effective_from: event.target.value, manpower_work_order_id: "" }); }} className="mt-1 h-11 w-full rounded-lg border px-3" /></label>
+            <label className="text-sm font-semibold text-slate-700">Effective From<input type="date" min={worker.status === "inactive" ? daysBefore(todayInIst(), 5) : undefined} max={worker.status === "inactive" ? todayInIst() : undefined} value={deploymentForm.effective_from} onChange={(event) => { setDeploymentError(""); setCommercialWorkOrdersError(""); setDeploymentForm({ ...deploymentForm, effective_from: event.target.value, manpower_work_order_id: "" }); }} className="mt-1 h-11 w-full rounded-lg border px-3" />{worker.status === "inactive" && deploymentForm.effective_from && deploymentForm.effective_from < todayInIst() && <span className="mt-1 block rounded border border-amber-200 bg-amber-50 p-2 text-xs font-semibold text-amber-900">Backdated reactivation: the new assignment will start on {formatDate(deploymentForm.effective_from)}. Finalized attendance or payroll conflicts in the affected dates will block this save.</span>}</label>
             {deploymentForm.commercial_model === "contract_basis" && <label className="text-sm font-semibold text-slate-700 md:col-span-2">Approved Manpower Work Order<select value={deploymentForm.manpower_work_order_id} onChange={(event) => setDeploymentForm({ ...deploymentForm, manpower_work_order_id: event.target.value })} className="mt-1 h-11 w-full rounded-lg border px-3"><option value="">{deploymentManpowerWorkOrders.length ? "Select Approved Manpower Work Order" : "No approved Manpower Work Order available"}</option>{deploymentManpowerWorkOrders.map((mwo: any) => <option key={mwo.id} value={mwo.id}>{mwo.manpower_wo_number} · {mwo.title}</option>)}</select></label>}
             {(deploymentForm.commercial_model === "contract_basis" || deploymentForm.commercial_model === "daily_wage") && <label className="text-sm font-semibold text-slate-700 md:col-span-2">{deploymentForm.commercial_model === "daily_wage" ? "Approved Daily Wage Work Order" : "Commercial Work Order"}<select value={deploymentForm.work_order_id} disabled={commercialWorkOrdersLoading || Boolean(deploymentForm.company_id && deploymentForm.site_id && !commercialWorkOrdersLoading && !deploymentWorkOrders.length)} onChange={(event) => { setDeploymentError(""); setCommercialWorkOrdersError(""); setDeploymentForm({ ...deploymentForm, work_order_id: event.target.value, manpower_work_order_id: "" }); }} className="mt-1 h-11 w-full rounded-lg border px-3 disabled:bg-slate-100 disabled:text-slate-500"><option value="">{commercialWorkOrdersLoading ? "Loading approved Work Orders..." : deploymentForm.commercial_model === "daily_wage" ? (noApprovedDailyWorkOrderAvailable ? "No approved Daily Wage Work Order available" : validDailyWorkOrders.length === 1 ? "Selected automatically" : "Select Approved Daily Wage Work Order") : "Select Commercial Work Order"}</option>{(deploymentForm.commercial_model === "daily_wage" ? validDailyWorkOrders : deploymentWorkOrders).map((wo: any) => <option key={wo.id} value={wo.id}>{wo.wo_number}{wo.wo_type ? ` — ${wo.wo_type}` : ""}</option>)}</select>{noApprovedDailyWorkOrderAvailable && <span className="mt-1 block text-xs font-normal text-red-700">No approved Daily Wage Work Order is available for the selected contractor, site and date.</span>}</label>}
             {deploymentForm.commercial_model === "daily_wage" && <>
@@ -639,7 +644,7 @@ export default function LabourWorkerDetailPage() {
           </div>}
           <div className="mt-5 flex justify-end gap-2">
             <button onClick={closeDeploymentForm} className="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button>
-            {((canChangeDeployment && (worker.status !== "inactive" || isPlatformOwner)) || canEdit) && <button onClick={() => void saveManageWork()} className="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white">Save</button>}
+            {((canChangeDeployment && (worker.status !== "inactive" || canChangeDeployment)) || canEdit) && <button onClick={() => void saveManageWork()} className="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white">Save</button>}
           </div>
         </div>
       </div>}

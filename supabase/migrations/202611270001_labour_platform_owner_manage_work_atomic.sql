@@ -1,6 +1,6 @@
--- Platform Owner-only correction path for reactivation plus assignment/rate changes.
+-- Scoped Labour Manage correction path for reactivation plus assignment/rate changes.
 -- The API remains responsible for permission, organization, company, site, trade,
--- Work Order, and Platform Owner checks. This function makes the related writes
+-- Work Order, and permission checks. This function makes the related writes
 -- one transaction and records explicit corrections instead of duplicating rows.
 create or replace function public.manage_labour_work_atomic(
   p_worker_id uuid,
@@ -38,6 +38,23 @@ begin
    for update;
   if not found then raise exception 'Labourer not found.'; end if;
   if v_effective_from is null then raise exception 'Effective date is required.'; end if;
+  if v_worker.status = 'inactive' and (
+    v_effective_from > (now() at time zone 'Asia/Kolkata')::date
+    or v_effective_from < ((now() at time zone 'Asia/Kolkata')::date - 5)
+  ) then
+    raise exception 'Reactivation effective date must be today or within the previous five calendar days.';
+  end if;
+  if v_worker.status = 'inactive' and exists (
+    select 1
+      from public.labour_wage_lines wl
+      join public.labour_wage_periods wp on wp.id = wl.wage_period_id
+     where wl.labour_worker_id = p_worker_id
+       and wp.organization_id = p_organization_id
+       and wp.period_month = date_trunc('month', v_effective_from)::date
+       and wp.status = 'finalized'
+  ) then
+    raise exception 'Backdated reactivation is blocked because finalized payroll exists for the affected month. Reopen payroll before retrying.';
+  end if;
 
   -- A same-date row is an explicit correction case. Reuse that row, preserve
   -- its identity, and write an audit event with the before/after snapshots.
