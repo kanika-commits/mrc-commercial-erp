@@ -1149,7 +1149,7 @@ export async function loadStandardApprovalRows(access: any, input: {
         contractor_name: row.contractor_name_snapshot || "-", period_month: snapshotPeriod.period_month, work_date: snapshot.attendance_date,
         labour_worker_id: row.labour_worker_id, labour_code: row.labour_code_snapshot, labour_name: row.worker_name_snapshot,
         category: row.trade_snapshot || "-", first_half_present: row.first_half_present, second_half_present: row.second_half_present,
-        deployment_id: row.deployment_id, daily_rate: snapshotDeploymentById.get(row.deployment_id)?.wage_rate ?? null,
+        deployment_id: row.deployment_id, daily_rate_snapshot: row.daily_rate_snapshot ?? null, daily_rate: snapshotDeploymentById.get(row.deployment_id)?.wage_rate ?? null,
         overtime_minutes: row.overtime_minutes, bonus_minutes: row.bonus_minutes, status: row.derived_status,
         register_status: resolveStandardApprovalStatus(snapshotPeriod, input.workDate || snapshot.attendance_date, true), submitted_by_name: snapshot.submitted_by_name, submitted_by_email: snapshot.submitted_by_email,
         submitted_at: snapshot.submitted_at, attendance_exception: false,
@@ -1787,6 +1787,8 @@ export async function loadApprovedStandardMonthlyRegister(access: any, input: {
       contractor_name: item.contractor_name,
       overtime_hours: Math.round((item.ot_minutes / 60) * 100) / 100,
       bonus_hours: Math.round((item.bonus_minutes / 60) * 100) / 100,
+      daily_rate: financialVerified && row.daily_rate_snapshot !== null && row.daily_rate_snapshot !== undefined ? Number(row.daily_rate_snapshot) : resolvedLegacyRate,
+      rate_source: financialVerified ? "finalized attendance snapshot" : "effective wage-rate history",
     });
     const workerKey = `${row.labour_worker_id || row.labour_code_snapshot}:${contractor}`;
     const worker = workerRows.get(workerKey) || { labour_worker_id: row.labour_worker_id, labour_code: row.labour_code_snapshot, labour_name: row.worker_name_snapshot, contractor_name: contractor, category, days: {}, ...emptyTotals() };
@@ -1989,13 +1991,7 @@ async function transitionStandardPeriod(access: any, request: Request, payload: 
     for (const period of periods) {
       const patch = {
       status: "reopened",
-      summary: standardSummaryWithDateStatus(period, workDate, "reopened", {
-        reopened_at: now,
-        reopened_by: access.auth.user.id,
-        reopened_by_name: actorName(access),
-        reopened_by_email: access.auth.user.email || null,
-        reason,
-      }),
+      summary: standardSummaryWithDateStatus(period, workDate, "reopened", { reopened_at: now, reopened_by: access.auth.user.id, reason }),
       transition_reason: reason,
       updated_at: now,
       reopened_at: now,
@@ -2022,18 +2018,20 @@ async function transitionStandardPeriod(access: any, request: Request, payload: 
         const approverName = actorName(access) || access.auth.user.email || "Approver";
         const { data: site } = await access.admin.from("sites").select("site_name").eq("id", period.site_id).maybeSingle();
         const recipients = await resolveNotificationRecipients(access.admin, { organizationId: period.organization_id, companyId: period.company_id, siteId: period.site_id, moduleCode: "labour_daily_submission", actionCode: "view" });
-        if (recipients.includes(recipientUserId)) await insertNotificationOnce(access.admin, {
-          organization_id: period.organization_id,
-          recipient_user_id: recipientUserId,
-          notification_type: "labour_attendance_sent_back",
-          title: "Labour Attendance Sent Back",
-          message: `${site?.site_name || "Selected site"} attendance for ${workDate} was sent back by ${approverName}. Reason: ${reason}`,
-          target_url: `/labour/attendance/daily?company_id=${encodeURIComponent(period.company_id)}&site_id=${encodeURIComponent(period.site_id)}&attendance_date=${encodeURIComponent(workDate)}`,
-          related_entity_type: "labour_attendance_period",
-          related_entity_id: period.id,
-          created_by: access.auth.user.id,
-          created_by_name: approverName,
-        });
+        if (recipients.includes(recipientUserId)) {
+          await insertNotificationOnce(access.admin, {
+            organization_id: period.organization_id,
+            recipient_user_id: recipientUserId,
+            notification_type: "labour_attendance_sent_back",
+            title: "Labour Attendance Sent Back",
+            message: `${site?.site_name || "Selected site"} attendance for ${workDate} was sent back by ${approverName}. Reason: ${reason}`,
+            target_url: `/labour/attendance/daily?company_id=${encodeURIComponent(period.company_id)}&site_id=${encodeURIComponent(period.site_id)}&attendance_date=${encodeURIComponent(workDate)}`,
+            related_entity_type: "labour_attendance_period",
+            related_entity_id: period.id,
+            created_by: access.auth.user.id,
+            created_by_name: approverName,
+          });
+        }
       }
     }
     return NextResponse.json({ updated: true, status: "reopened" });
@@ -2747,7 +2745,7 @@ export async function POST(request: Request) {
     if (existing && !EDITABLE_STATUSES.includes(existing.status)) return jsonError("This Labour package is already locked for approval.", 403);
     const version = (existing?.submission_version || 0) + 1;
     const now = new Date().toISOString();
-    const submissionBase = {
+    const patch = {
       organization_id: context.organizationId,
       company_id: context.companyId,
       site_id: context.siteId,
@@ -2763,13 +2761,12 @@ export async function POST(request: Request) {
       last_transition: existing ? "site_hr_resubmit" : "site_hr_submit",
       last_transition_at: now,
       snapshot,
+      ...(existing ? actorFields(access.auth, "updated") : actorFields(access.auth, "created")),
       updated_at: now,
     };
-    const updatePayload = { ...submissionBase, ...actorFields(access.auth, "updated") };
-    const insertPayload = { ...submissionBase, ...actorFields(access.auth, "created") };
     const { data: submission, error } = existing
-      ? await access.admin.from("labour_daily_submissions").update(updatePayload).eq("id", existing.id).select("*").single()
-      : await access.admin.from("labour_daily_submissions").insert(insertPayload).select("*").single();
+      ? await access.admin.from("labour_daily_submissions").update(patch).eq("id", existing.id).select("*").single()
+      : await access.admin.from("labour_daily_submissions").insert(patch).select("*").single();
     if (error) throw error;
     const { error: workSubmitError } = await access.admin.from("labour_daily_work_logs").update({ status: "submitted", submitted_by: access.auth.user.id, submitted_by_name: actorName(access), submitted_by_email: access.auth.user.email || null, submitted_at: now, updated_at: now, ...actorFields(access.auth, "updated") })
       .eq("organization_id", context.organizationId).eq("company_id", context.companyId).eq("site_id", context.siteId).eq("contractor_profile_id", context.contractorProfileId).eq("work_date", context.workDate).eq("status", "draft");

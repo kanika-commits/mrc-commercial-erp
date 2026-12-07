@@ -8,7 +8,7 @@ import {
   requireAttendancePermission,
   validateCompanySiteScope,
 } from "../_shared";
-import { ATTENDANCE_STATUS_CODES, ATTENDANCE_STATUSES, datesForMonth } from "@/lib/hr/attendance";
+import { ATTENDANCE_STATUS_CODES, ATTENDANCE_STATUSES, attendanceRowKey, datesForMonth } from "@/lib/hr/attendance";
 
 function csvCell(value: unknown) {
   const text = String(value ?? "");
@@ -50,7 +50,7 @@ export async function GET(request: Request) {
       startDate: monthDates[0],
       endDate: monthDates[monthDates.length - 1],
     }, { historicalEmployeeIds: attendanceRows.map((row: any) => row.employee_id) });
-    const attendanceMap = new Map(attendanceRows.map((row: any) => [`${row.employee_id}:${row.attendance_date}`, row]));
+    const attendanceMap = new Map(attendanceRows.map((row: any) => [attendanceRowKey(row.employee_id, row.attendance_date), row]));
     const departments = new Map((departmentResult.data || []).map((row: any) => [row.id, row.department_name]));
     const designations = new Map((designationResult.data || []).map((row: any) => [row.id, row.designation_name]));
     const header = [
@@ -70,7 +70,7 @@ export async function GET(request: Request) {
       for (const status of ATTENDANCE_STATUSES) counts[status] = 0;
       let recorded = 0;
       const dayValues = monthDates.map((date) => {
-        const status = attendanceMap.get(`${employee.id}:${date}`)?.status;
+        const status = attendanceMap.get(attendanceRowKey(employee.id, date))?.status;
         if (status) {
           counts[status] += 1;
           recorded += 1;

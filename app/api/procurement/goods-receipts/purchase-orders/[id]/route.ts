@@ -11,22 +11,8 @@ import {
   loadFamilyReceiptTotals,
   remainingQuantity,
 } from "@/lib/procurement/poRevisionRuntime";
+import { classifyGoodsReceiptStatus } from "@/lib/procurement/goodsReceiptStatus";
 const MODULE = "procurement_goods_receipts";
-function receiptStatus(items: any[], draftCount: number) {
-  const receivedAll =
-    items.length > 0 &&
-    items.every((item: any) => Number(item.remaining_quantity || 0) <= 0);
-  const hasAccepted = items.some(
-    (item: any) => Number(item.accepted_to_date || 0) > 0,
-  );
-  return receivedAll
-    ? "Fully Received"
-    : hasAccepted
-      ? "Partially Received"
-      : draftCount > 0
-        ? "Receipt In Progress"
-        : "Not Received";
-}
 export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> },
@@ -137,12 +123,10 @@ export async function GET(
         rejected_to_date: totals.rejected,
         hold_to_date: totals.hold,
         remaining_quantity: remaining,
-        receipt_status:
-          remaining <= 0
-            ? "Fully Received"
-            : totals.accepted > 0
-              ? "Partially Received"
-              : "Not Received",
+        finalized_received_quantity: totals.received,
+        finalized_accepted_quantity: totals.accepted,
+        finalized_rejected_quantity: totals.rejected,
+        finalized_hold_quantity: totals.hold,
       };
     });
     const totals = items.reduce(
@@ -175,10 +159,10 @@ export async function GET(
     return NextResponse.json({
       purchase_order: { ...po, items },
       grns: history,
-      receipt_status: receiptStatus(
+      receipt_status: classifyGoodsReceiptStatus(
         items,
         (grns || []).filter((grn: any) => grn.status === "draft").length,
-      ),
+      ).replaceAll("_", " ").replace(/(^| )([a-z])/g, (_match, prefix, letter) => `${prefix}${letter.toUpperCase()}`),
       totals,
       receipt_count: receiptIds.length,
       finalized_receipt_count: finalizedIds.length,

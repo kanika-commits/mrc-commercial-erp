@@ -2,17 +2,17 @@ import { NextResponse } from "next/server";
 import { adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError, requireProcurementAny, requireProcurementPermission, actorName, text } from "@/lib/serverProcurementAccess";
 import { effectiveRevisionIds } from "@/lib/procurement/poRevisionEffective";
 import { loadFamilyReceiptTotals, remainingQuantity } from "@/lib/procurement/poRevisionRuntime";
+import { classifyGoodsReceiptStatus } from "@/lib/procurement/goodsReceiptStatus";
 
 const MODULE = "procurement_goods_receipts";
 function actor(user: any) { return { id: user.id, name: actorName(user), email: user.email || null }; }
-function receiptStatus(items: any[], draftCount: number) { const receivedAll = items.length > 0 && items.every((item: any) => Number(item.remaining_quantity || 0) <= 0); const hasAccepted = items.some((item: any) => Number(item.previously_accepted_quantity || 0) > 0); return receivedAll ? "fully_received" : hasAccepted ? "partially_received" : draftCount > 0 ? "receipt_in_progress" : "not_received"; }
 
 export async function GET(request: Request) {
   try {
     const access = await requireProcurementPermission(request, MODULE, "view");
     if ("response" in access) return access.response;
     const admin = adminClient();
-    let query: any = applyOrganizationAccess(admin.from("procurement_goods_receipts").select("*, company:companies!procurement_goods_receipts_company_id_fkey(id,company_name), site:sites(id,site_name), purchase_order:procurement_purchase_orders(id,po_number,vendor_name_snapshot,status)").order("created_at", { ascending: false }), access);
+    let query: any = applyOrganizationAccess(admin.from("procurement_goods_receipts").select("*, company:companies(id,company_name), site:sites(id,site_name), purchase_order:procurement_purchase_orders(id,po_number,vendor_name_snapshot,status)").order("created_at", { ascending: false }), access);
     query = query && applyCompanySiteAccess(query, access);
     const { data: grns, error } = query ? await query : { data: [], error: null };
     if (error) throw error;
@@ -39,7 +39,7 @@ export async function GET(request: Request) {
       }
       const items = (order.items || []).map((item: any) => { const accepted = Number(lineage.received.get(`${order.revision_family_id || order.id}:${item.revision_line_key || item.id}`) || 0); const totals = totalsByItem.get(item.id) || { received: accepted, accepted, rejected: 0, hold: 0 }; return { ...item, previously_accepted_quantity: accepted, finalized_received_quantity: totals.received, finalized_accepted_quantity: accepted, finalized_rejected_quantity: totals.rejected, finalized_hold_quantity: totals.hold, remaining_quantity: remainingQuantity(lineage.orders, item, lineage.received), received_quantity: 0, accepted_quantity: 0, rejected_quantity: 0, hold_quantity: 0, rejection_reason: "", remarks: "" }; });
       const totals = items.reduce((sum: any, item: any) => ({ po_quantity: sum.po_quantity + Number(item.quantity || 0), received: sum.received + Number(item.finalized_received_quantity || 0), accepted: sum.accepted + Number(item.finalized_accepted_quantity || 0), rejected: sum.rejected + Number(item.finalized_rejected_quantity || 0), hold: sum.hold + Number(item.finalized_hold_quantity || 0), remaining: sum.remaining + Number(item.remaining_quantity || 0) }), { po_quantity: 0, received: 0, accepted: 0, rejected: 0, hold: 0, remaining: 0 });
-      return { ...order, items, receipt_count: orderGrns.length, finalized_receipt_count: receiptIds.length, draft_receipt_count: draftCount, totals, receipt_status: receiptStatus(items, draftCount), draft_exists: draftCount > 0, grns: orderGrns };
+      return { ...order, items, receipt_count: orderGrns.length, finalized_receipt_count: receiptIds.length, draft_receipt_count: draftCount, totals, receipt_status: classifyGoodsReceiptStatus(items, draftCount), draft_exists: draftCount > 0, grns: orderGrns };
     }));
     const receipt_register = enrichedOrders;
     return NextResponse.json({ grns: grns || [], purchase_orders: enrichedOrders, receipt_register });
