@@ -8,7 +8,7 @@ const BODY_FONT = { name: "Arial", size: 10, color: { argb: "FF1F2937" } };
 
 const text = (value: unknown) => String(value ?? "").trim();
 const display = (value: unknown) => text(value) || "";
-const thinBorder = { top: { style: "thin", color: { argb: BORDER } }, left: { style: "thin", color: { argb: BORDER } }, bottom: { style: "thin", color: { argb: BORDER } }, right: { style: "thin", color: { argb: BORDER } } };
+const thinBorder: Partial<ExcelJS.Borders> = { top: { style: "thin", color: { argb: BORDER } }, left: { style: "thin", color: { argb: BORDER } }, bottom: { style: "thin", color: { argb: BORDER } }, right: { style: "thin", color: { argb: BORDER } } };
 
 const normalizeState = (value: unknown) => text(value).toLowerCase().replace(/[^a-z0-9]/g, "");
 
@@ -204,11 +204,8 @@ export async function renderVendorQuotationRequestWorkbook(row: any, addresses: 
   sheet.mergeCells(`B${signatureRow + 3}:L${signatureRow + 3}`);
   sheet.getCell(`B${signatureRow + 3}`).font = { name: "Arial", size: 9, italic: true, color: { argb: GREEN } };
 
-  sheet.freezePanes = { xSplit: 1, ySplit: 18 };
+  sheet.views = [{ state: "frozen", xSplit: 1, ySplit: 18, showGridLines: false }];
   sheet.autoFilter = { from: `B18`, to: `L${18 + Math.max(1, (row.items || []).length)}` };
-  sheet.pageSetup = { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9, horizontalDpi: 300, verticalDpi: 300 };
-  sheet.pageMargins = { left: 0.25, right: 0.25, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 };
-  sheet.printArea = `B2:L${signatureRow + 3}`;
-  sheet.printTitlesRow = "18:18";
+  sheet.pageSetup = { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9, horizontalDpi: 300, verticalDpi: 300, margins: { left: 0.25, right: 0.25, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 }, printArea: `B2:L${signatureRow + 3}`, printTitlesRow: "18:18" };
   return workbook.xlsx.writeBuffer();
 }

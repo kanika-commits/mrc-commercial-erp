@@ -31,7 +31,7 @@ assert.match(workbookSource, /gst_registration_id.*gst\.id/);
 assert.match(workbookSource, /site_id.*row\.site_id/);
 assert.doesNotMatch(workbookSource, /Requisition Reference|Buyer \/ Requesting Department|Delivery Site|Delivery Address \/ Location|Required delivery date/);
 assert.match(workbookSource, /wrapText: true/);
-assert.match(workbookSource, /printTitlesRow = "18:18"/);
+assert.match(workbookSource, /printTitlesRow: "18:18"/);
 assert.match(workbookSource, /GREEN = "1F6B4F"/);
 
 const rendererModule = new Module(`${process.cwd()}/lib/procurement/requisitionVendorQuotationWorkbook.server.ts`);
@@ -125,6 +125,6 @@ assert.match(workbookSource, /Payment Terms/);
 assert.match(workbookSource, /D13:L14/);
 assert.match(workbookSource, /Vendor Remarks/);
 assert.equal(sheet.pageSetup.orientation, "landscape");
-assert.match(workbookSource, /printArea = `B2:L\$\{signatureRow \+ 3\}`/);
-assert.match(workbookSource, /printTitlesRow = "18:18"/);
+assert.match(workbookSource, /printArea: `B2:L\$\{signatureRow \+ 3\}`/);
+assert.match(workbookSource, /printTitlesRow: "18:18"/);
 console.log("Vendor quotation workbook regression checks passed.");
