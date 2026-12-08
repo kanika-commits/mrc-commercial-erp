@@ -21,7 +21,7 @@ export async function addWorkOrderPackagePageNumbers(pdfBytes: Buffer, options: 
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const total = pdf.getPageCount();
   pdf.getPages().forEach((page, index) => {
-    const label = options.plain ? `${index + 1} of ${total}` : `Package Page ${index + 1} of ${total}`;
+    const label = options.plain ? `${index + 1} of ${total}` : `Page ${index + 1} of ${total}`;
     const size = 7;
     const x = page.getWidth() - font.widthOfTextAtSize(label, size) - 24;
     // Keep the package marker above the letterhead footer/contact band and out of the document footer area.

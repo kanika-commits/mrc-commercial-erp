@@ -48,6 +48,16 @@ export async function renderApprovedWorkOrderPdfById(
   if (approvalEventResult.error) throw approvalEventResult.error;
   const approvalEvent = approvalEventResult.data;
   const approverId = order.approved_by || approvalEvent?.created_by || null;
+  const approverEmployeeResult = approverId
+    ? await admin.from("hr_employees").select("id").eq("user_id", approverId).eq("organization_id", order.organization_id).eq("status", "active").maybeSingle()
+    : { data: null, error: null };
+  if (approverEmployeeResult.error) throw approverEmployeeResult.error;
+  const assignmentResult = approverEmployeeResult.data?.id
+    ? await admin.from("hr_employee_company_assignments").select("designation:hr_designations(designation_name)").eq("organization_id", order.organization_id).eq("employee_id", approverEmployeeResult.data.id).eq("company_id", order.company_id).eq("status", "active")
+    : { data: [], error: null };
+  if (assignmentResult.error) throw assignmentResult.error;
+  const companyDesignationNames = (assignmentResult.data || []).map((row: any) => value(row.designation?.designation_name)).filter(Boolean);
+  const companyDesignation = companyDesignationNames.length === 1 ? companyDesignationNames[0] : null;
   const approvalSignature = ["approved", "issued"].includes(String(order.approval_status || order.status || "").toLowerCase())
     ? await loadApprovalSignature(admin, approverId)
     : { block: null, asset: null };
@@ -84,10 +94,11 @@ export async function renderApprovedWorkOrderPdfById(
   const bytes = await renderWorkOrderPdf({
     ...order,
     approved_by: approverId,
+    approved_by_designation_name: companyDesignation,
     approved_by_name: order.approved_by_name || approvalEvent?.created_by_name,
     approved_by_email: order.approved_by_email || approvalEvent?.created_by_email,
     approved_at: order.approved_at || approvalEvent?.created_at,
-    approval_signature_block: approvalSignature.block,
+    approval_signature_block: approvalSignature.block ? { ...approvalSignature.block, designation: companyDesignation, displayTitle: companyDesignation } : null,
     approval_signature_asset: approvalSignature.asset,
     company,
     site,

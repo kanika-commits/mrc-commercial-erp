@@ -14,4 +14,6 @@ assert.match(supporting, /copyPages\(source, source\.getPageIndices\(\)\)/);
 assert.match(supporting, /output\.addPage\(\[595, 842\]\)/);
 assert.match(numbering, /const total = pdf\.getPageCount\(\)/);
 assert.match(numbering, /pdf\.getPages\(\)\.forEach/);
+assert.match(numbering, /`Page \$\{index \+ 1\} of \$\{total\}`/);
+assert.doesNotMatch(numbering, /Package Page/);
 console.log("Work Order PDF package attachment/page-count contract: PASS");
