@@ -76,6 +76,11 @@ export async function GET(request: Request) {
 
     const workOrders = await safeQuery(query);
     const workOrderIds = workOrders.map((wo: any) => wo.id).filter(Boolean);
+    const vendorLinks = workOrderIds.length
+      ? await safeQuery(admin.from("work_order_vendors").select("work_order_id,vendors(vendor_name)").in("work_order_id", workOrderIds).eq("is_primary", true))
+      : [];
+    const vendorNameByWorkOrder = new Map((vendorLinks || []).map((link: any) => [link.work_order_id, link.vendors?.vendor_name || "-"]));
+    const workOrdersWithVendors = workOrders.map((wo: any) => ({ ...wo, vendor_name: vendorNameByWorkOrder.get(wo.id) || "-" }));
     const auditRows = workOrderIds.length
       ? await safeQuery(
           admin
@@ -119,7 +124,7 @@ export async function GET(request: Request) {
     ]);
 
     return NextResponse.json({
-      workOrders,
+      workOrders: workOrdersWithVendors,
       companies,
       sites,
       latestSendBackComments,

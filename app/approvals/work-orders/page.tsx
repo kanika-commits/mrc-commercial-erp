@@ -526,6 +526,7 @@ export default function WorkOrderApprovalPage() {
             <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
                 <th className="px-4 py-3 font-semibold">Company / Site</th>
+                <th className="px-4 py-3 font-semibold">Vendor</th>
                 <th className="px-4 py-3 font-semibold">WO Number</th>
                 <th className="px-4 py-3 font-semibold">WO Details</th>
                 <th className="w-[18%] px-4 py-3 font-semibold">Description</th>
@@ -541,13 +542,13 @@ export default function WorkOrderApprovalPage() {
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={10} className="p-8 text-center text-slate-500">
+                  <td colSpan={11} className="p-8 text-center text-slate-500">
                     Loading work orders...
                   </td>
                 </tr>
               ) : pendingWorkOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="p-8 text-center text-slate-500">
+                  <td colSpan={11} className="p-8 text-center text-slate-500">
                     No pending work orders found.
                   </td>
                 </tr>
@@ -566,6 +567,10 @@ export default function WorkOrderApprovalPage() {
                         <div className="mt-1 text-base text-slate-600">
                           {sites.get(wo.site_id) || "-"}
                         </div>
+                      </td>
+
+                      <td className="px-4 py-5 text-sm font-medium text-slate-800">
+                        {wo.vendor_name || "-"}
                       </td>
 
                       <td className="whitespace-nowrap px-4 py-5">
