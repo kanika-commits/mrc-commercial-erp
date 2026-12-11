@@ -95,57 +95,15 @@ export default function SiteDetailPage() {
       setLoading(true);
       setMessage("");
 
-      const { data: siteData, error: siteError } = await supabase
-        .from("sites")
-        .select("id, organization_id, site_name, site_code, location, state, status, created_at")
-        .eq("id", siteId)
-        .single();
-
-      if (siteError) {
-        setMessage(siteError.message);
-        setLoading(false);
-        return;
-      }
-
-      if (!isOrganizationAllowed(access, siteData.organization_id)) {
-        setMessage("Site not found.");
-        setLoading(false);
-        return;
-      }
-
-      const { data: workOrderData, error: workOrderError } = await supabase
-        .from("work_orders")
-        .select("id, wo_number, company_id, wo_value, status, approval_status")
-        .eq("site_id", siteId)
-        .order("created_at", { ascending: false });
-
-      if (workOrderError) {
-        setMessage(workOrderError.message);
-        setSite(siteData as Site);
-        setLoading(false);
-        return;
-      }
-
-      const orders = (workOrderData || []) as WorkOrder[];
-      const companyIds = Array.from(new Set(orders.map((order) => order.company_id).filter(Boolean)));
-      let companies = new Map<string, Company>();
-
-      if (companyIds.length) {
-        const { data: companyData, error: companyError } = await supabase
-          .from("companies")
-          .select("id, company_name, company_code")
-          .in("id", companyIds);
-
-        if (companyError) {
-          setMessage(companyError.message);
-        } else {
-          companies = new Map(((companyData || []) as Company[]).map((company) => [company.id, company]));
-        }
-      }
-
-      setSite(siteData as Site);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error("Your session expired. Please log in again.");
+      const response = await fetch(`/api/sites/${encodeURIComponent(siteId)}`, { headers: { Authorization: `Bearer ${session.access_token}` } });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Site not found.");
+      const orders = (result.workOrders || []) as WorkOrder[];
+      setSite(result.site as Site);
       setWorkOrders(orders);
-      setCompanyMap(companies);
+      setCompanyMap(result.company ? new Map([[result.company.id, result.company as Company]]) : new Map());
       setLoading(false);
     }
 

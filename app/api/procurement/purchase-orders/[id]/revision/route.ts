@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError, requireProcurementPermission } from "@/lib/serverProcurementAccess";
+import { adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError } from "@/lib/serverProcurementAccess";
+import { requirePurchaseOrderPermission } from "@/lib/serverPurchaseOrderAccess";
 import { copyObjectsWithCompensation, createPrivateStorageAdapter, safeObjectKey } from "@/lib/storage/privateStorage";
 
 const excluded = new Set(["signed_po", "generated_po", "approved_po"]);
@@ -7,12 +8,12 @@ function actor(auth: any) { return { user_id: auth.user?.id || auth.user?.user_i
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const copied: Array<{ bucket: string; key: string }> = [];
   try {
-    const auth = await requireProcurementPermission(request, "procurement_purchase_orders", "edit");
+    const auth = await requirePurchaseOrderPermission(request, "procurement_purchase_orders", "edit");
     if ("response" in auth) return auth.response;
     const id = (await context.params).id; const admin = adminClient();
-    let query: any = applyCompanySiteAccess(applyOrganizationAccess(admin.from("procurement_purchase_orders").select("*").eq("id", id).maybeSingle(), auth), auth);
+    let query: any = applyCompanySiteAccess(applyOrganizationAccess(admin.from("procurement_purchase_orders").select("*").eq("id", id), auth), auth);
     if (!query) return jsonError("Purchase Order was not found.", 404);
-    const { data: po, error } = await query; if (error) throw error;
+    const { data: po, error } = await query.maybeSingle(); if (error) throw error;
     if (!po) return jsonError("Purchase Order was not found.", 404);
     if (po.status !== "approved") return jsonError("Only an Approved Purchase Order can be revised.", 409);
     const { data: docs, error: docError } = await admin.from("procurement_purchase_order_documents").select("*").eq("purchase_order_id", id).eq("organization_id", po.organization_id).eq("status", "active");

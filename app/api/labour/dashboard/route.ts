@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { jsonError, loadEligibleDeployments, requireLabourPermission, validateCompanySite } from "@/app/api/labour/_shared";
+import { jsonError, loadEligibleDeployments, requireLabourTenantPermission, validateLabourCompanySiteIndependent } from "@/app/api/labour/_shared";
 import { isoDate } from "@/lib/labour/operations";
 import { normalizeText } from "@/lib/labour/constants";
 
@@ -10,7 +10,7 @@ function text(value: unknown) {
 
 export async function GET(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_attendance", "view");
+    const access = await requireLabourTenantPermission(request, "labour_attendance", "view");
     if ("response" in access) return access.response;
     const { searchParams } = new URL(request.url);
     const organizationId = text(searchParams.get("organization_id")) || (Array.isArray(access.organizationScope) ? access.organizationScope[0] : null);
@@ -18,7 +18,7 @@ export async function GET(request: Request) {
     const siteId = text(searchParams.get("site_id"));
     const date = isoDate(searchParams.get("date"));
     if (!organizationId || !companyId || !siteId || !date) return jsonError("Company, site and date are required.");
-    const scopeCheck = await validateCompanySite(access, organizationId, companyId, siteId);
+    const scopeCheck = await validateLabourCompanySiteIndependent(access, organizationId, companyId, siteId);
     if ("error" in scopeCheck) return jsonError(scopeCheck.error || "Selected company/site is not available.", 403);
 
     const deployments = await loadEligibleDeployments(access, { organizationId, companyId, siteId, attendanceDate: date });

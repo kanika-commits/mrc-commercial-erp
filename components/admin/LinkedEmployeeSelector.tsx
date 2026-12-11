@@ -62,7 +62,11 @@ export default function LinkedEmployeeSelector({
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold">Linked Employee {required ? "*" : ""}</h2>
-          <p className="text-sm text-gray-500">Select an existing active employee for this ERP login.</p>
+          <p className="text-sm text-gray-500">
+            {required
+              ? "Select an existing active employee for this ERP login."
+              : "Optional HR link. Organization membership and access assignments are sufficient for tenant login."}
+          </p>
         </div>
         {selected && (
           <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-700">

@@ -92,50 +92,10 @@ export default function VendorDetailPage() {
       const mergedWorkOrders = (vendorResult.workOrders || []).sort((a: any, b: any) =>
         String(a.wo_number || "").localeCompare(String(b.wo_number || ""))
       );
-      const mergedWorkOrderIds = mergedWorkOrders.map((wo: any) => wo.id);
-
       setWorkOrders(mergedWorkOrders);
-
-      const { data: paymentData, error: paymentError } = mergedWorkOrderIds.length
-        ? await supabase
-            .from("payments")
-            .select("id, work_order_id, vendor_id, total_payment, payment_amount, transferred_amount")
-            .eq("vendor_id", vendorId)
-            .in("work_order_id", mergedWorkOrderIds)
-            .order("payment_date", { ascending: true })
-        : { data: [], error: null };
-
-      if (paymentError) throw paymentError;
-      setPayments(paymentData || []);
-
-      const companyIds = Array.from(
-        new Set(mergedWorkOrders.map((wo: any) => wo.company_id).filter(Boolean))
-      );
-      const siteIds = Array.from(
-        new Set(mergedWorkOrders.map((wo: any) => wo.site_id).filter(Boolean))
-      );
-
-      const [{ data: companyData, error: companyError }, { data: siteData, error: siteError }] =
-        await Promise.all([
-          companyIds.length
-            ? supabase
-                .from("companies")
-                .select("id, company_name, company_code")
-                .in("id", companyIds)
-            : Promise.resolve({ data: [], error: null }),
-          siteIds.length
-            ? supabase
-                .from("sites")
-                .select("id, site_name, site_code")
-                .in("id", siteIds)
-            : Promise.resolve({ data: [], error: null }),
-        ]);
-
-      if (companyError) throw companyError;
-      if (siteError) throw siteError;
-
-      setCompanies(companyData || []);
-      setSites(siteData || []);
+      setPayments(vendorResult.payments || []);
+      setCompanies(vendorResult.companies || []);
+      setSites(vendorResult.sites || []);
     } catch (error: any) {
       setMessage(error.message || "Failed to load vendor ledger.");
     } finally {

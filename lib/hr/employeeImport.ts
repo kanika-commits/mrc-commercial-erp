@@ -1276,7 +1276,7 @@ export async function executeImportRow(
     return { status: "skipped", employeeId: identityDecision.employee?.id, message: identityDecision.message || "Employee already exists." };
   }
 
-  const { data: generatedCode, error: codeError } = await admin.rpc("next_employee_code");
+  const { data: generatedCode, error: codeError } = await admin.rpc("next_employee_code_for_organization", { p_organization_id: String(row.organization_id || "") });
   if (codeError) throw codeError;
   const employeeCode = textValue(generatedCode);
   if (!employeeCode) throw new Error("Employee code could not be generated.");

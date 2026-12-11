@@ -1,13 +1,12 @@
 import crypto from "node:crypto";
 import { uploadDriveFile } from "@/src/lib/googleDrive";
+import { loadVerifiedOrganizationDriveOperations } from "@/lib/organizationDrive";
 
-export async function deletePilotDriveFile(fileId: string) {
-  const endpoint = process.env.GOOGLE_DRIVE_WORK_ORDER_WEB_APP_URL;
-  if (!endpoint) throw new Error("Missing GOOGLE_DRIVE_WORK_ORDER_WEB_APP_URL.");
-  const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "delete_file", file_id: fileId }) });
-  const result = await response.json().catch(() => null);
-  if (response.status === 404) return { deleted: true, idempotent: true };
-  if (!response.ok || !result?.success) throw new Error(result?.error || "Failed to delete the exact Pilot Drive file.");
+export async function deletePilotDriveFile(organizationId: string, fileId: string) {
+  const drive = await loadVerifiedOrganizationDriveOperations(organizationId);
+  const verified = await drive.provider.verifyOrganizationFile({ accessToken: drive.accessToken, rootId: drive.config.drive_root_id!, fileId, organizationId });
+  if (verified.fileId !== fileId) throw new Error("The Pilot Drive file is outside the verified organization root.");
+  await drive.provider.deleteFile({ accessToken: drive.accessToken, rootId: drive.config.drive_root_id!, fileId });
   return { deleted: true, idempotent: false };
 }
 
@@ -55,7 +54,7 @@ export async function filePilotRaBillCycleToDrive(admin: any, input: { bill: any
       if (saved.sha256 !== entry.sha256 || Number(saved.byte_length) !== entry.bytes.length) throw new Error(`Pilot Drive file ${entry.fileName} does not match the submitted cycle.`);
       continue;
     }
-    const uploaded = await uploadDriveFile({ targetFolderId: folderId, fileName: entry.fileName, mimeType: entry.mimeType, base64: entry.bytes.toString("base64") });
+    const uploaded = await uploadDriveFile({ organizationId: bill.organization_id, targetFolderId: folderId, fileName: entry.fileName, mimeType: entry.mimeType, base64: entry.bytes.toString("base64") });
     const inserted = await admin.from("work_order_pilot_ra_bill_drive_files").insert({ organization_id: bill.organization_id, ra_bill_id: bill.id, cycle_id: cycle.id, manifest_attachment_id: entry.manifest_attachment_id, kind: entry.kind, file_name: entry.fileName, drive_file_id: uploaded.file_id, drive_file_url: uploaded.file_url, sha256: entry.sha256, byte_length: entry.bytes.length }).select("*").single();
     if (inserted.error) throw inserted.error;
   }

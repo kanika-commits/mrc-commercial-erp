@@ -22,21 +22,34 @@ export default function AttendanceDateAccessPage() {
   async function load() {
     setLoading(true);
     const headers = { Authorization: `Bearer ${await token()}` };
-    const [lookupResponse, recordResponse] = await Promise.all([fetch("/api/labour/lookups", { headers }), fetch("/api/labour/attendance/date-access", { headers })]);
+    const [lookupResponse, recordResponse] = await Promise.all([fetch("/api/labour/lookups?purpose=attendance_date_access", { headers }), fetch("/api/labour/attendance/date-access", { headers })]);
     const lookupPayload = await lookupResponse.json(); const recordPayload = await recordResponse.json();
     if (!lookupResponse.ok || !recordResponse.ok) setMessage(lookupPayload.error || recordPayload.error || "Could not load attendance date access.");
     setLookups(lookupPayload); setRecords(recordPayload.records || []); setLoading(false);
   }
 
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    void load();
+    const form = document.querySelector("form");
+    if (form) form.noValidate = true;
+  }, []);
 
   async function openAccess(event: React.FormEvent) {
     event.preventDefault(); setSaving(true); setMessage("");
-    const expiry = form.expires_at ? new Date(form.expires_at) : null;
-    if (form.expires_at && (!expiry || Number.isNaN(expiry.getTime()) || expiry <= new Date())) {
+    const controls = Array.from((event.currentTarget as HTMLFormElement).querySelectorAll("select, input, textarea")) as HTMLInputElement[];
+    const submittedForm = {
+      attendance_type: controls[0]?.value || form.attendance_type,
+      site_id: controls[1]?.value || "",
+      from_date: controls[2]?.value || "",
+      to_date: controls[3]?.value || "",
+      expires_at: controls[4]?.value || "",
+      reason: controls[5]?.value || "",
+    };
+    const expiry = submittedForm.expires_at ? new Date(submittedForm.expires_at) : null;
+    if (submittedForm.expires_at && (!expiry || Number.isNaN(expiry.getTime()) || expiry <= new Date())) {
       setMessage("Access Valid Until must be a valid future date and time."); setSaving(false); return;
     }
-    const response = await fetch("/api/labour/attendance/date-access", { method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${await token()}` }, body: JSON.stringify({ ...form, expires_at: expiry ? expiry.toISOString() : null }) });
+    const response = await fetch("/api/labour/attendance/date-access", { method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${await token()}` }, body: JSON.stringify({ ...submittedForm, expires_at: expiry ? expiry.toISOString() : null }) });
     const payload = await response.json();
     setMessage(response.ok ? "Historical attendance access opened successfully." : payload.error || "Could not open access.");
     if (response.ok) { setForm({ attendance_type: "labour", site_id: "", from_date: "", to_date: "", reason: "", expires_at: "" }); await load(); }
@@ -58,6 +71,7 @@ export default function AttendanceDateAccessPage() {
     .filter((row) => row.status === "closed" || Boolean(isExpired(row)))
     .sort((left, right) => String(right.opened_at || "").localeCompare(String(left.opened_at || "")));
   const typeLabel = (row: any) => row.attendance_type === "employee" ? "Employee Attendance" : "Labour Attendance";
+  const updateField = (field: keyof typeof form, value: string) => setForm(current => ({ ...current, [field]: value }));
   const siteLabel = (row: any) => lookups.sites?.find((site: any) => site.id === row.site_id)?.site_name || row.site_id;
   const statusBadge = (label: string) => {
     const styles = label === "Open"

@@ -69,8 +69,8 @@ export default function ReimbursementDetailPage() {
 
   const labels = useMemo(() => {
     const employee = lookups.employees.find((item) => item.id === claim?.employee_id);
-    const company = lookups.companies.find((item) => item.id === claim?.company_id)?.label || "-";
-    const site = lookups.sites.find((item) => item.id === claim?.site_id)?.label || "-";
+    const company = lookups.companies.find((item) => item.id === (claim?.expense_company_id || claim?.company_id))?.label || "-";
+    const site = lookups.sites.find((item) => item.id === (claim?.expense_site_id || claim?.site_id))?.label || "-";
     return { employee, company, site };
   }, [claim, lookups]);
 
@@ -98,6 +98,22 @@ export default function ReimbursementDetailPage() {
       await load();
     } catch (error: any) {
       setMessage(error.message || "Action failed.");
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function retryDriveSync() {
+    if (!claim) return;
+    setWorking(true);
+    setMessage("");
+    setSuccess("");
+    try {
+      await apiFetch(`/api/hr/reimbursements/${claim.id}/drive-sync`, { method: "POST" });
+      setSuccess("Drive sync completed.");
+      await load();
+    } catch (error: any) {
+      setMessage(error.message || "Drive sync retry failed.");
     } finally {
       setWorking(false);
     }
@@ -204,6 +220,7 @@ export default function ReimbursementDetailPage() {
               {status === "pending" && canApprove && <button disabled={working} onClick={() => runAction("approve")} className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"><CheckCircle2 className="h-4 w-4" />Approve</button>}
               {status === "pending" && canReject && <button disabled={working} onClick={() => runAction("reject")} className="rounded-xl border border-red-200 bg-white px-4 py-2 text-sm font-semibold text-red-600 disabled:opacity-60">Reject</button>}
               {status === "approved" && canMarkPaid && <button disabled={working} onClick={() => runAction("mark-paid")} className="rounded-xl bg-sky-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">Mark Paid</button>}
+              {status === "approved" && claim.drive_sync_status === "failed" && canApprove && <button disabled={working} onClick={retryDriveSync} className="rounded-xl border border-amber-300 bg-white px-4 py-2 text-sm font-semibold text-amber-800 disabled:opacity-60">Retry Drive sync</button>}
             </div>
           </section>
 

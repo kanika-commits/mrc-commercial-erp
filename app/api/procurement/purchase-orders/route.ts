@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
-import { adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError, requireProcurementPermission, text, validateOrganizationSiteAccess } from "@/lib/serverProcurementAccess";
+import { adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError, text, validateOrganizationSiteAccess } from "@/lib/serverProcurementAccess";
+import { requirePurchaseOrderPermission } from "@/lib/serverPurchaseOrderAccess";
 import { createPrivateStorageAdapter } from "@/lib/storage/privateStorage";
 import { attachCurrentSendBackComments } from "@/lib/procurement/poSendBackPresentation";
+import { trackDisposableProcurementRecord } from "@/lib/disposableProcurementCleanup.server";
 
 const MODULE = "procurement_purchase_orders";
 const PO_PURPOSES = new Set(["General Purchase", "Asset Purchase", "Recover from contractor"]);
@@ -32,9 +34,9 @@ function normalizeAdditionalCharges(value: unknown) {
 
 export async function GET(request: Request) {
   try {
-    const auth = await requireProcurementPermission(request, MODULE, "view"); if ("response" in auth) return auth.response;
+    const auth = await requirePurchaseOrderPermission(request, MODULE, "view"); if ("response" in auth) return auth.response;
     const params = new URL(request.url).searchParams;
-    const admin = adminClient(); let query: any = applyOrganizationAccess(admin.from("procurement_purchase_orders").select("*, company:companies!procurement_purchase_orders_company_id_fkey(id,company_name,company_code), site:sites(id,site_name,site_code), items:procurement_purchase_order_items(*)").order("created_at", { ascending: false }), auth);
+    const admin = adminClient(); let query: any = applyOrganizationAccess(admin.from("procurement_purchase_orders").select("*, company:companies!procurement_purchase_orders_company_id_fkey(id,company_name,company_code), site:sites(id,site_name,site_code), items:procurement_purchase_order_items!procurement_po_items_purchase_order_org_fk(*)").order("created_at", { ascending: false }), auth);
     query = query && applyCompanySiteAccess(query, auth); if (!query) return NextResponse.json({ purchase_orders: [] });
     if (text(params.get("source_type"))) query = query.eq("source_type", text(params.get("source_type")));
     if (text(params.get("status"))) query = query.eq("status", text(params.get("status")));
@@ -99,7 +101,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const auth = await requireProcurementPermission(request, MODULE, "add"); if ("response" in auth) return auth.response;
+    const auth = await requirePurchaseOrderPermission(request, MODULE, "add"); if ("response" in auth) return auth.response;
     const body = await request.json().catch(() => ({}));
     const sourceType = text(body.source_type) || "direct";
     const admin = adminClient();
@@ -175,6 +177,7 @@ export async function POST(request: Request) {
     if (createdId) {
       const persistedRecoveryFields = await admin.from("procurement_purchase_orders").update(purpose === "Recover from contractor" ? { purpose, recovery_work_order_id: recoveryWorkOrderId, recovery_vendor_id: recoveryVendorId } : { purpose }).eq("id", createdId).eq("organization_id", organizationId);
       if (persistedRecoveryFields.error) throw persistedRecoveryFields.error;
+      await trackDisposableProcurementRecord(admin, organizationId, "procurement_purchase_orders", createdId);
     }
     return NextResponse.json({ result: result.data }, { status: 201 });
   } catch (error: any) { return jsonError(error.message || "Failed to create Purchase Order.", 500); }

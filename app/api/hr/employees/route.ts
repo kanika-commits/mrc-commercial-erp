@@ -9,9 +9,18 @@ import {
 } from "@/lib/serverOrganizationScope";
 import { eventDateForField } from "@/lib/hr/employmentHistory";
 import { insertErpAuditLog } from "@/lib/serverAudit";
+import { requireHrTenantPermission } from "@/app/api/hr/employees/_shared";
+import { trackHrLabourRecordIfActive } from "@/lib/disposableHrLabourCleanup.server";
 
 const MODULE_CODE = "hr_employees";
 const PHOTO_BUCKET = "employee-photos";
+
+function isMissingHrSchemaError(error: any) {
+  const code = String(error?.code || "");
+  const message = String(error?.message || "").toLowerCase();
+  return code === "42703" || code === "PGRST204" || code === "PGRST205" ||
+    message.includes("does not exist") || message.includes("schema cache");
+}
 
 function adminClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -143,7 +152,8 @@ async function validateCompanyAndSite(
   admin: ReturnType<typeof adminClient>,
   auth: ServerPermissionContext,
   companyId: string,
-  siteId: string | null | undefined
+  siteId: string | null | undefined,
+  trustedOrganizationId?: string | null,
 ) {
   const organizationScope = await loadActorOrganizationScope(admin, auth);
 
@@ -163,7 +173,7 @@ async function validateCompanyAndSite(
     return { error: "Selected company was not found.", status: 404 } as const;
   }
 
-  if (!isInOrganizationScope(organizationScope, company.organization_id)) {
+  if (!isInOrganizationScope(organizationScope, company.organization_id) || (trustedOrganizationId && company.organization_id !== trustedOrganizationId)) {
     return {
       error: "Selected company is not available for this organization.",
       status: 403,
@@ -269,9 +279,9 @@ async function validateHrParents(
 
 export async function GET(request: Request) {
   try {
-    const auth = await requirePermission(request, MODULE_CODE, "view");
-
-    if ("response" in auth) return auth.response;
+    const access = await requireHrTenantPermission(request, MODULE_CODE, "view");
+    if ("response" in access) return access.response;
+    const { auth, admin, tenant } = access;
 
     const { searchParams } = new URL(request.url);
     const search = searchParams.get("search")?.trim();
@@ -287,8 +297,7 @@ export async function GET(request: Request) {
     const pageSize = Math.min(100, Math.max(1, pageSizeParam));
     const from = (page - 1) * pageSize;
     const to = from + pageSize - 1;
-    const admin = adminClient();
-    const organizationScope = await loadActorOrganizationScope(admin, auth);
+    const organizationScope = tenant.organizationId ? [tenant.organizationId] : [];
     const assignments = isGlobalScope(organizationScope)
       ? { companyIds: [], siteIds: [] }
       : await loadActorAssignments(admin, auth.user.id);
@@ -346,6 +355,12 @@ export async function GET(request: Request) {
       page_size: pageSize,
     });
   } catch (error: any) {
+    if (isMissingHrSchemaError(error)) {
+      return NextResponse.json(
+        { error: "HR Employees is not configured in this workspace. Install the HR employee schema before using this page.", code: "HR_SCHEMA_UNAVAILABLE" },
+        { status: 503 },
+      );
+    }
     return NextResponse.json(
       { error: error.message || "Failed to load employees." },
       { status: 500 }
@@ -355,12 +370,11 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const auth = await requirePermission(request, MODULE_CODE, "add");
-
-    if ("response" in auth) return auth.response;
+    const access = await requireHrTenantPermission(request, MODULE_CODE, "add");
+    if ("response" in access) return access.response;
+    const { auth, admin, tenant } = access;
 
     const payload = await request.json().catch(() => ({}));
-    const admin = adminClient();
     const companyId = requireText(payload.company_id);
     const siteId = requireText(payload.site_id);
     const employeeName = requireText(payload.employee_name);
@@ -411,7 +425,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: dateError }, { status: 400 });
     }
 
-    const companyResult = await validateCompanyAndSite(admin, auth, companyId, siteId);
+    const companyResult = await validateCompanyAndSite(admin, auth, companyId, siteId, tenant.organizationId);
     if ("error" in companyResult) {
       return NextResponse.json(
         { error: companyResult.error },
@@ -432,7 +446,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const { data: generatedCode, error: codeError } = await admin.rpc("next_employee_code");
+    const { data: generatedCode, error: codeError } = await admin.rpc("next_employee_code_for_organization", { p_organization_id: companyResult.organizationId });
     if (codeError) throw codeError;
     const employeeCode = requireText(generatedCode);
     if (!employeeCode) throw new Error("Employee code could not be generated.");
@@ -497,6 +511,16 @@ export async function POST(request: Request) {
 
     if (error) throw error;
 
+    // Disposable HR/Labour runs may delete only rows explicitly recorded in
+    // their persistent manifest. Record the exact employee ID immediately
+    // after the successful insert; ordinary runs are a no-op.
+    try {
+      await trackHrLabourRecordIfActive(admin, companyResult.organizationId, "hr_employees", data.id);
+    } catch (trackingError: any) {
+      await admin.from("hr_employees").delete().eq("id", data.id).eq("organization_id", companyResult.organizationId);
+      throw new Error(`Disposable exact-run tracking failed; employee rolled back: ${trackingError?.message || "unknown tracker error"}`);
+    }
+
     await insertErpAuditLog(admin, auth.user, {
       organizationId: companyResult.organizationId,
       companyId,
@@ -554,6 +578,12 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ employee_id: data.id, employee_code: data.employee_code });
   } catch (error: any) {
+    if (isMissingHrSchemaError(error)) {
+      return NextResponse.json(
+        { error: "HR Employees is not configured in this workspace. Install the HR employee schema before using this page.", code: "HR_SCHEMA_UNAVAILABLE" },
+        { status: 503 },
+      );
+    }
     return NextResponse.json(
       { error: error.message || "Failed to create employee." },
       { status: 500 }

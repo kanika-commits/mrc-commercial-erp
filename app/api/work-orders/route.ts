@@ -9,12 +9,17 @@ import {
   isInOrganizationScope,
   loadOrganizationScopeForUser,
 } from "@/lib/serverOrganizationScope";
-import { optimizeUploadFile } from "@/lib/fileOptimization";
-import { createWorkOrderDriveFolder } from "@/src/lib/googleDrive";
+import {
+  removeWorkOrderStorageObjects,
+  uploadPendingWorkOrderDocument,
+  WORK_ORDER_DOCUMENT_BUCKET,
+} from "@/lib/workOrderDocumentLifecycle.server";
 import { insertNotificationOnce, resolveNotificationRecipients } from "@/lib/serverNotificationRecipients";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
+import { allocateWorkOrderDriveSerial } from "@/lib/workOrderDriveSerial.server";
+import { trackHrLabourRecordIfActive, trackHrLabourStorageObjectIfActive } from "@/lib/disposableHrLabourCleanup.server";
 
 const MODULE_CODE = "work_orders";
-const DOCUMENT_BUCKET = "work-order-documents";
 
 function adminClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -51,71 +56,6 @@ async function requireUser(request: Request) {
   return { user };
 }
 
-function safeFileName(name: string) {
-  return name.replace(/[^a-zA-Z0-9._-]/g, "_");
-}
-
-function requireDriveFolderValue(value: unknown, label: string) {
-  const text = String(value || "").trim();
-
-  if (!text) {
-    throw new Error(`Google Drive Work Order folder response missing ${label}.`);
-  }
-
-  return text;
-}
-
-function validateWorkOrderDriveFolder(driveFolder: any) {
-  return {
-    drive_folder_id: requireDriveFolderValue(driveFolder?.folder_id, "folder_id"),
-    drive_folder_name: requireDriveFolderValue(
-      driveFolder?.folder_name,
-      "folder_name"
-    ),
-    ra_bills_folder_id: requireDriveFolderValue(
-      driveFolder?.ra_bills_folder_id,
-      "ra_bills_folder_id"
-    ),
-    invoices_folder_id: requireDriveFolderValue(
-      driveFolder?.invoices_folder_id,
-      "invoices_folder_id"
-    ),
-    debit_notes_folder_id: requireDriveFolderValue(
-      driveFolder?.debit_notes_folder_id,
-      "debit_notes_folder_id"
-    ),
-    contractor_docs_folder_id: requireDriveFolderValue(
-      driveFolder?.contractor_docs_folder_id,
-      "contractor_docs_folder_id"
-    ),
-    work_order_file_id: requireDriveFolderValue(
-      driveFolder?.work_order_file_id,
-      "work_order_file_id"
-    ),
-    work_order_file_url: requireDriveFolderValue(
-      driveFolder?.work_order_file_url,
-      "work_order_file_url"
-    ),
-    work_order_file_name:
-      String(driveFolder?.work_order_file_name || "").trim() || null,
-  };
-}
-
-async function fileToOptimizedDrivePayload(file: File) {
-  const fileBuffer = Buffer.from(await file.arrayBuffer());
-  const optimized = await optimizeUploadFile(
-    fileBuffer,
-    file.type || "application/octet-stream",
-    file.name
-  );
-
-  return {
-    fileName: optimized.fileName,
-    mimeType: optimized.mimeType,
-    base64: optimized.buffer.toString("base64"),
-  };
-}
-
 async function readDeletionReason(request: Request) {
   const contentType = request.headers.get("content-type") || "";
 
@@ -143,7 +83,7 @@ function normalizeStoragePath(value: string | null) {
   if (!raw) return "";
   if (!raw.startsWith("http")) return raw.replace(/^\/+/, "");
 
-  const marker = `/storage/v1/object/public/${DOCUMENT_BUCKET}/`;
+  const marker = `/storage/v1/object/public/${WORK_ORDER_DOCUMENT_BUCKET}/`;
   const markerIndex = raw.indexOf(marker);
 
   if (markerIndex >= 0) {
@@ -278,11 +218,9 @@ async function generateWorkOrderNumber(
 async function cleanupWorkOrder(
   admin: ReturnType<typeof adminClient>,
   workOrderId?: string,
-  filePath?: string
+  filePaths: string[] = [],
 ) {
-  if (filePath) {
-    await admin.storage.from("work-order-documents").remove([filePath]);
-  }
+  await removeWorkOrderStorageObjects(admin, filePaths);
 
   if (workOrderId) {
     await admin
@@ -390,6 +328,8 @@ export async function POST(request: Request) {
     }
 
     const admin = adminClient();
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
 
     const { data: company, error: companyError } = await admin
       .from("companies")
@@ -408,7 +348,7 @@ export async function POST(request: Request) {
 
     const { data: site, error: siteError } = await admin
       .from("sites")
-      .select("id, site_code")
+      .select("id, organization_id, site_code")
       .eq("id", siteId)
       .maybeSingle();
 
@@ -437,7 +377,7 @@ export async function POST(request: Request) {
 
     const { data: vendor, error: vendorError } = await admin
       .from("vendors")
-      .select("id, vendor_name")
+      .select("id, organization_id, vendor_name")
       .eq("id", vendorId)
       .maybeSingle();
 
@@ -451,6 +391,12 @@ export async function POST(request: Request) {
     }
 
     const organizationId = company.organization_id;
+    const access: any = auth;
+    const companyAllowed = (access.companies || []).length === 0 || access.companies.includes(company.id);
+    const siteAllowed = (access.sites || []).length === 0 || access.sites.includes(site.id);
+    if (tenant.organizationId !== organizationId || site.organization_id !== organizationId || vendor.organization_id !== organizationId || !companyAllowed || !siteAllowed) {
+      return NextResponse.json({ error: "Selected records are outside the active authorized organization scope." }, { status: 403 });
+    }
     const normalizedWONumber = woNumber.toLowerCase();
 
     const { data: duplicates, error: duplicateError } = await admin
@@ -480,6 +426,7 @@ export async function POST(request: Request) {
       "Platform Owner";
 
     let createdWorkOrderId = "";
+    let pendingFilePaths: string[] = [];
     try {
       const { data: workOrder, error: woError } = await admin
         .from("work_orders")
@@ -505,6 +452,9 @@ export async function POST(request: Request) {
       if (woError) throw woError;
 
       createdWorkOrderId = workOrder.id;
+      await trackHrLabourRecordIfActive(admin, organizationId, "work_orders", workOrder.id);
+
+      await allocateWorkOrderDriveSerial(admin, organizationId, workOrder.id);
 
       const { data: vendorLink, error: vendorLinkError } = await admin
         .from("work_order_vendors")
@@ -519,6 +469,7 @@ export async function POST(request: Request) {
         .single();
 
       if (vendorLinkError) throw vendorLinkError;
+      await trackHrLabourRecordIfActive(admin, organizationId, "work_order_vendors", vendorLink.id);
 
       if (!vendorLink?.id) {
         throw new Error("Work Order vendor link was not created.");
@@ -539,48 +490,32 @@ export async function POST(request: Request) {
         throw new Error("Work Order vendor link could not be verified.");
       }
 
-      const driveFilePayload = await fileToOptimizedDrivePayload(file);
-      const driveFolder = validateWorkOrderDriveFolder(
-        await createWorkOrderDriveFolder(woNumber, driveFilePayload)
+      const pendingDocument = await uploadPendingWorkOrderDocument(
+        admin,
+        organizationId,
+        workOrder.id,
+        file,
       );
-
-      const { error: driveFolderError } = await admin
-        .from("work_order_drive_folders")
-        .upsert(
-          {
-            organization_id: organizationId,
-            work_order_id: workOrder.id,
-            drive_folder_id: driveFolder.drive_folder_id,
-            drive_folder_name: driveFolder.drive_folder_name,
-            ra_bills_folder_id: driveFolder.ra_bills_folder_id,
-            invoices_folder_id: driveFolder.invoices_folder_id,
-            debit_notes_folder_id: driveFolder.debit_notes_folder_id,
-            contractor_docs_folder_id: driveFolder.contractor_docs_folder_id,
-            created_at: new Date().toISOString(),
-          },
-          { onConflict: "work_order_id" }
-        );
-
-      if (driveFolderError) {
-        throw new Error(
-          `Google Drive folder was created but ERP folder metadata could not be saved: ${driveFolderError.message}`
-        );
-      }
+      pendingFilePaths.push(pendingDocument.filePath);
+      await trackHrLabourStorageObjectIfActive(admin, organizationId, WORK_ORDER_DOCUMENT_BUCKET, pendingDocument.filePath);
 
       const { data: document, error: documentError } = await admin
         .from("work_order_documents")
         .insert({
           organization_id: organizationId,
           work_order_id: workOrder.id,
-          file_name: driveFolder.work_order_file_name || driveFilePayload.fileName,
-          file_url: driveFolder.work_order_file_url,
-          file_path: driveFolder.work_order_file_id,
+          file_name: pendingDocument.fileName,
+          file_url: pendingDocument.filePath,
+          file_path: pendingDocument.filePath,
           uploaded_at: new Date().toISOString(),
+          drive_sync_key: "pending-work-order",
+          drive_sync_status: "pending",
         })
         .select("id, file_name, file_path")
         .single();
 
       if (documentError) throw documentError;
+      await trackHrLabourRecordIfActive(admin, organizationId, "work_order_documents", document.id);
 
       if (!document?.file_name || !document?.file_path) {
         throw new Error("Work Order file metadata was not saved.");
@@ -646,7 +581,7 @@ export async function POST(request: Request) {
 
       return NextResponse.json({ workOrder });
     } catch (error) {
-      await cleanupWorkOrder(admin, createdWorkOrderId);
+      await cleanupWorkOrder(admin, createdWorkOrderId, pendingFilePaths);
       throw error;
     }
   } catch (error: any) {
@@ -687,6 +622,8 @@ export async function DELETE(request: Request) {
     }
 
     const admin = adminClient();
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
     const permission = await requireDeletePermission(
       admin,
       auth.user,
@@ -720,7 +657,7 @@ export async function DELETE(request: Request) {
       loadActorAssignments(admin, auth.user.id),
     ]);
 
-    if (!isWorkOrderInActorScope(workOrder, organizationScope, assignments)) {
+    if (tenant.organizationId !== workOrder.organization_id || !isWorkOrderInActorScope(workOrder, organizationScope, assignments)) {
       return NextResponse.json(
         { error: "You do not have access to this Work Order." },
         { status: 403 }
@@ -838,7 +775,7 @@ export async function DELETE(request: Request) {
           work_order_files: fileRows,
         },
         fileSnapshot: {
-          bucket: DOCUMENT_BUCKET,
+          bucket: WORK_ORDER_DOCUMENT_BUCKET,
           paths: filePaths,
         },
         deleteSnapshot: {
@@ -856,7 +793,7 @@ export async function DELETE(request: Request) {
             work_order_files: fileRows,
           },
           fileSnapshot: {
-            bucket: DOCUMENT_BUCKET,
+          bucket: WORK_ORDER_DOCUMENT_BUCKET,
             paths: filePaths,
           },
         },

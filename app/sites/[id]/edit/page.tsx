@@ -51,25 +51,12 @@ export default function EditSitePage() {
         return;
       }
 
-      const { data, error } = await supabase
-        .from("sites")
-        .select("id, organization_id, site_name, site_code, location, state, status")
-        .eq("id", siteId)
-        .single();
-
-      if (error) {
-        setMessage(error.message);
-        setLoading(false);
-        return;
-      }
-
-      const site = data as Site;
-
-      if (!isOrganizationAllowed(currentAccess, site.organization_id)) {
-        setMessage("Site was not found.");
-        setLoading(false);
-        return;
-      }
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error("Your session expired. Please log in again.");
+      const response = await fetch(`/api/sites/${encodeURIComponent(siteId)}`, { headers: { Authorization: `Bearer ${session.access_token}` } });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Site was not found.");
+      const site = result.site as Site;
 
       setSiteName(site.site_name || "");
       setSiteCode(site.site_code || "");

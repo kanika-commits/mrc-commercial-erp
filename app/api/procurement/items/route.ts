@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { recordAuditEvent } from "@/lib/auditEvent";
-import { loadActorOrganizationScope, resolveWriteOrganizationId } from "@/lib/serverOrganizationScope";
-import { adminClient, applyOrganizationAccess, createActorFields, ITEM_MODULE, jsonError, requireProcurementPermission, text } from "@/lib/serverProcurementAccess";
+import { adminClient, applyOrganizationAccess, createActorFields, ITEM_MODULE, jsonError, text } from "@/lib/serverProcurementAccess";
+import { requirePurchaseOrderPermission } from "@/lib/serverPurchaseOrderAccess";
+import { trackDisposableProcurementRecord } from "@/lib/disposableProcurementCleanup.server";
 
 export async function GET(request: Request) {
   try {
-    const auth = await requireProcurementPermission(request, ITEM_MODULE, "view");
+    const auth = await requirePurchaseOrderPermission(request, ITEM_MODULE, "view");
     if ("response" in auth) return auth.response;
     const { searchParams } = new URL(request.url);
     const search = text(searchParams.get("search")).toLowerCase();
@@ -13,7 +14,9 @@ export async function GET(request: Request) {
     const groupId = text(searchParams.get("item_group_id"));
     const status = text(searchParams.get("status"));
     const admin = adminClient();
-    let query = applyOrganizationAccess(admin.from("procurement_items").select("*, default_uom:procurement_uoms(id, uom_code, uom_name), item_type:procurement_item_types(id, type_code, type_name), item_group:procurement_item_groups(id, group_code, group_name)").neq("status", "deleted").order("item_code"), auth);
+    // Keep the register query flat.  The clone's PostgREST relationship cache
+    // can stall on the optional lookup joins even when the base table is empty.
+    let query = applyOrganizationAccess(admin.from("procurement_items").select("*").neq("status", "deleted").order("item_code"), auth);
     if (!query) return NextResponse.json({ items: [], total_all: 0 });
     if (typeId && typeId !== "all") query = query.eq("item_type_id", typeId);
     if (groupId && groupId !== "all") query = query.eq("item_group_id", groupId);
@@ -30,12 +33,11 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const auth = await requireProcurementPermission(request, ITEM_MODULE, "add");
+    const auth = await requirePurchaseOrderPermission(request, ITEM_MODULE, "add");
     if ("response" in auth) return auth.response;
     const payload = await request.json().catch(() => ({}));
     const admin = adminClient();
-    const organizationScope = await loadActorOrganizationScope(admin, auth);
-    const organizationId = resolveWriteOrganizationId(organizationScope, payload.organization_id);
+    const organizationId = auth.tenantContext?.organizationId || null;
     if (!organizationId) return jsonError("You cannot create items outside your organization.", 403);
     const itemName = text(payload.item_name);
     const itemTypeId = text(payload.item_type_id);
@@ -64,6 +66,7 @@ export async function POST(request: Request) {
     const insertPayload = { organization_id: organizationId, item_code: code, item_name: itemName, item_type_id: itemTypeId, item_group_id: itemGroupId, item_category: groupResult.data.group_name, default_uom_id: defaultUomId, description: text(payload.description) || null, hsn_sac: text(payload.hsn_sac) || null, status: text(payload.status) || "active", ...createActorFields(auth.user) };
     const { data, error } = await admin.from("procurement_items").insert(insertPayload).select("id, item_code").single();
     if (error) throw error;
+    await trackDisposableProcurementRecord(admin, organizationId, "procurement_items", data.id);
     try { await recordAuditEvent(admin, auth.user, { organizationId, moduleCode: ITEM_MODULE, entityType: "procurement_item", recordId: data.id, recordNumber: data.item_code, action: "create", actionCategory: "create", activityLabel: "Created Item", description: `Created item ${itemName}.`, newValues: insertPayload }, request); } catch (auditError) { console.error("[Procurement Audit] Item create audit failed", auditError); }
     return NextResponse.json({ item_id: data.id, item_code: data.item_code });
   } catch (error: any) {

@@ -3,9 +3,10 @@ import { createClient } from "@supabase/supabase-js";
 import { requirePermission } from "@/lib/serverPermissions";
 import {
   applyOrganizationScope,
-  loadActorOrganizationScope,
   type OrganizationScope,
 } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
+import { verifyWorkOrderDriveDocument } from "@/lib/workOrderDocumentLifecycle.server";
 
 const DOCUMENT_BUCKET = "work-order-documents";
 const PAGE_SIZE_DEFAULT = 50;
@@ -230,11 +231,13 @@ function applyWorkOrderScope(
   restrictedSiteIds: string[],
   organizationScope: OrganizationScope,
   pilotOnly = false,
+  organizationId?: string,
 ) {
   const lifecycleFilter = pilotOnly
     ? "and(approval_status.in.(draft,pending,approved,sent_back),status.eq.active),status.ilike.suspended,status.ilike.cancelled,approval_status.ilike.suspended,approval_status.ilike.cancelled"
     : "and(approval_status.ilike.approved,status.eq.active),status.ilike.suspended,status.ilike.cancelled,approval_status.ilike.suspended,approval_status.ilike.cancelled";
   let next = query.or(lifecycleFilter);
+  if (organizationId) next = next.eq("organization_id", organizationId);
   next = applyOrganizationScope(next, organizationScope);
 
   if (!next) return null;
@@ -280,6 +283,7 @@ function isDriveUrl(value: string | null | undefined) {
 async function loadDocumentsForPage(
   admin: ReturnType<typeof adminClient>,
   workOrderIds: string[],
+  organizationId: string,
 ) {
   if (workOrderIds.length === 0) return new Map<string, any[]>();
 
@@ -287,6 +291,7 @@ async function loadDocumentsForPage(
     .from("work_order_documents")
     .select("id, organization_id, work_order_id, file_name, file_url, file_path, uploaded_at")
     .in("work_order_id", workOrderIds)
+    .eq("organization_id", organizationId)
     .order("uploaded_at", { ascending: false });
 
   if (error) throw error;
@@ -294,6 +299,11 @@ async function loadDocumentsForPage(
   const signedDocuments = await Promise.all(
     (data || []).map(async (document) => {
       if (isDriveUrl(document.file_url)) {
+        await verifyWorkOrderDriveDocument(
+          document.organization_id,
+          document.file_url,
+          document.file_path,
+        );
         return {
           ...document,
           signed_url: document.file_url,
@@ -336,13 +346,15 @@ async function loadDocumentsForPage(
 async function loadDocumentCountsForPage(
   admin: ReturnType<typeof adminClient>,
   workOrderIds: string[],
+  organizationId: string,
 ) {
   if (workOrderIds.length === 0) return new Map<string, number>();
 
   const { data, error } = await admin
     .from("work_order_documents")
     .select("work_order_id")
-    .in("work_order_id", workOrderIds);
+    .in("work_order_id", workOrderIds)
+    .eq("organization_id", organizationId);
 
   if (error) throw error;
 
@@ -357,6 +369,7 @@ async function loadDocumentCountsForPage(
 async function loadVendorsForWorkOrders(
   admin: ReturnType<typeof adminClient>,
   workOrderIds: string[],
+  organizationId: string,
 ) {
   if (workOrderIds.length === 0) return new Map<string, any>();
 
@@ -364,6 +377,7 @@ async function loadVendorsForWorkOrders(
     .from("work_order_vendors")
     .select("id, work_order_id, vendor_id, vendor_role, is_primary, vendors(id, vendor_name)")
     .in("work_order_id", workOrderIds)
+    .eq("organization_id", organizationId)
     .order("is_primary", { ascending: false });
 
   if (!embeddedResult.error) {
@@ -402,6 +416,7 @@ async function loadVendorsForWorkOrders(
     .from("work_order_vendors")
     .select("id, work_order_id, vendor_id, vendor_role, is_primary")
     .in("work_order_id", workOrderIds)
+    .eq("organization_id", organizationId)
     .order("is_primary", { ascending: false });
 
   if (linksError) throw linksError;
@@ -417,7 +432,7 @@ async function loadVendorsForWorkOrders(
     new Set((links || []).map((link) => link.vendor_id).filter(Boolean)),
   );
   const { data: vendors, error: vendorsError } = vendorIds.length
-    ? await admin.from("vendors").select("id, vendor_name").in("id", vendorIds)
+    ? await admin.from("vendors").select("id, vendor_name").in("id", vendorIds).eq("organization_id", organizationId)
     : { data: [], error: null };
 
   if (vendorsError) throw vendorsError;
@@ -465,12 +480,14 @@ async function loadFilterMetadataUncached(
   restrictedSiteIds: string[],
   organizationScope: OrganizationScope,
   pilotOnly: boolean,
+  organizationId: string,
 ) {
   const scopedQuery = applyWorkOrderScope(
     admin.from("work_orders").select("company_id, site_id, status, wo_type"),
     restrictedSiteIds,
     organizationScope,
     pilotOnly,
+    organizationId,
   );
 
   if (!scopedQuery) {
@@ -504,10 +521,10 @@ async function loadFilterMetadataUncached(
       ? admin
           .from("companies")
           .select("id, company_name, company_code")
-          .in("id", companyIds)
+          .in("id", companyIds).eq("organization_id", organizationId)
       : Promise.resolve({ data: [], error: null }),
     siteIds.length
-      ? admin.from("sites").select("id, site_name, site_code").in("id", siteIds)
+      ? admin.from("sites").select("id, site_name, site_code").in("id", siteIds).eq("organization_id", organizationId)
       : Promise.resolve({ data: [], error: null }),
   ]);
 
@@ -552,8 +569,9 @@ async function loadFilterMetadata(
   restrictedSiteIds: string[],
   organizationScope: OrganizationScope,
   pilotOnly: boolean,
+  organizationId: string,
 ) {
-  const cacheKey = filterMetadataCacheKey(restrictedSiteIds, organizationScope, pilotOnly);
+  const cacheKey = `${organizationId}|${filterMetadataCacheKey(restrictedSiteIds, organizationScope, pilotOnly)}`;
   const cached = filterMetadataCache.get(cacheKey);
 
   if (cached && cached.expiresAt > Date.now()) {
@@ -565,6 +583,7 @@ async function loadFilterMetadata(
     restrictedSiteIds,
     organizationScope,
     pilotOnly,
+    organizationId,
   );
   filterMetadataCache.set(cacheKey, {
     expiresAt: Date.now() + FILTER_METADATA_TTL_MS,
@@ -730,6 +749,7 @@ async function loadPageRows({
   sortDirection,
   from,
   to,
+  organizationId,
 }: {
   admin: ReturnType<typeof adminClient>;
   restrictedSiteIds: string[];
@@ -739,6 +759,7 @@ async function loadPageRows({
   sortDirection: "asc" | "desc";
   from: number;
   to: number;
+  organizationId: string;
 }) {
   let rows: WorkOrderRow[] = [];
   let total = 0;
@@ -754,6 +775,7 @@ async function loadPageRows({
         restrictedSiteIds,
         organizationScope,
         commonFilters.pilotOnly,
+        organizationId,
       ),
       commonFilters,
     );
@@ -766,6 +788,7 @@ async function loadPageRows({
       const allVendorMap = await loadVendorsForWorkOrders(
         admin,
         allRows.map((row) => row.id),
+        organizationId,
       );
       const sortedRows = sortRowsByVendor(allRows, allVendorMap, sortDirection);
       total = sortedRows.length;
@@ -780,6 +803,7 @@ async function loadPageRows({
         restrictedSiteIds,
         organizationScope,
         commonFilters.pilotOnly,
+        organizationId,
       ),
       commonFilters,
     );
@@ -798,8 +822,11 @@ async function loadPageRows({
 }
 
 export async function GET(request: Request) {
+  const startedAt = Date.now();
+  console.info("[G-runtime] work-orders-register GET start");
   try {
     const auth = await requirePermission(request, "work_orders", "view");
+    console.info(`[G-runtime] work-orders-register auth ${Date.now() - startedAt}ms`);
 
     if ("response" in auth) {
       return auth.response;
@@ -819,7 +846,11 @@ export async function GET(request: Request) {
       String(searchParams.get("sort_direction") || "asc").toLowerCase() === "desc"
         ? "desc"
         : "asc";
-    const organizationScope = await loadActorOrganizationScope(admin, auth);
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    console.info(`[G-runtime] work-orders-register tenant ${Date.now() - startedAt}ms`);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    if (!tenant.organizationId) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    const organizationScope: OrganizationScope = [tenant.organizationId];
     const restrictedSiteIds = await getRestrictedSiteIds(admin, auth.user.id);
 
     const selectedCompanyLabels = parseList(searchParams, "company", "companies");
@@ -839,7 +870,9 @@ export async function GET(request: Request) {
       restrictedSiteIds,
       organizationScope,
       pilotOnly,
+      tenant.organizationId,
     );
+    console.info(`[G-runtime] work-orders-register data start ${Date.now() - startedAt}ms`);
     const needsMetadataForFilters =
       (selectedCompanyLabels.length > 0 && explicitCompanyIds.length === 0) ||
       (selectedSiteLabels.length > 0 && explicitSiteIds.length === 0) ||
@@ -847,16 +880,11 @@ export async function GET(request: Request) {
     let contractorWorkOrderIds: string[] | null = null;
 
     if (contractorSearch) {
-      const vendorSearchQuery = applyOrganizationScope(
-        admin
-          .from("vendors")
-          .select("id")
-          .ilike("vendor_name", `%${contractorSearch}%`),
-        organizationScope,
-      );
-      const { data: matchingVendors, error: vendorSearchError } = vendorSearchQuery
-        ? await vendorSearchQuery
-        : { data: [], error: null };
+      const { data: matchingVendors, error: vendorSearchError } = await admin
+        .from("vendors")
+        .select("id")
+        .ilike("vendor_name", `%${contractorSearch}%`)
+        .eq("organization_id", tenant.organizationId);
 
       if (vendorSearchError) throw vendorSearchError;
 
@@ -870,7 +898,8 @@ export async function GET(request: Request) {
         const { data: matchingLinks, error: matchingLinksError } = await admin
           .from("work_order_vendors")
           .select("work_order_id")
-          .in("vendor_id", vendorIds);
+          .in("vendor_id", vendorIds)
+          .eq("organization_id", tenant.organizationId);
 
         if (matchingLinksError) throw matchingLinksError;
 
@@ -918,6 +947,7 @@ export async function GET(request: Request) {
         sortDirection,
         from,
         to,
+        organizationId: tenant.organizationId,
       });
       rows = pageRows.rows;
       total = pageRows.total;
@@ -940,6 +970,7 @@ export async function GET(request: Request) {
         sortDirection,
         from,
         to,
+        organizationId: tenant.organizationId,
       });
       const [nextMetadata, pageRows] = await Promise.all([
         metadataPromise,
@@ -958,29 +989,32 @@ export async function GET(request: Request) {
     );
     const workOrderIds = rows.map((row) => row.id);
     const includeDocuments = String(searchParams.get("include_documents") || "page");
+    console.info(`[G-runtime] work-orders-register rows ready ${Date.now() - startedAt}ms count=${rows.length}`);
     const companySitePromise = Promise.all([
       companyIdsForRows.length
         ? admin
             .from("companies")
             .select("id, company_name, company_code, organization_id")
             .in("id", companyIdsForRows)
+            .eq("organization_id", tenant.organizationId)
         : Promise.resolve({ data: [], error: null }),
       siteIdsForRows.length
         ? admin
             .from("sites")
             .select("id, site_name, site_code, organization_id")
             .in("id", siteIdsForRows)
+            .eq("organization_id", tenant.organizationId)
         : Promise.resolve({ data: [], error: null }),
     ]);
 
     const documentPromise =
       includeDocuments === "page"
-        ? loadDocumentsForPage(admin, workOrderIds).then((documentsMap) => ({
+        ? loadDocumentsForPage(admin, workOrderIds, tenant.organizationId).then((documentsMap) => ({
             documentsMap,
             documentCountMap: new Map<string, number>(),
           }))
         : includeDocuments === "count"
-        ? loadDocumentCountsForPage(admin, workOrderIds).then((documentCountMap) => ({
+        ? loadDocumentCountsForPage(admin, workOrderIds, tenant.organizationId).then((documentCountMap) => ({
             documentsMap: new Map<string, any[]>(),
             documentCountMap,
           }))
@@ -991,12 +1025,13 @@ export async function GET(request: Request) {
 
     const [[companiesResult, sitesResult], vendorMap, documentResult, auditResult] = await Promise.all([
       companySitePromise,
-      loadVendorsForWorkOrders(admin, workOrderIds),
+      loadVendorsForWorkOrders(admin, workOrderIds, tenant.organizationId),
       documentPromise,
       pilotOnly && workOrderIds.length
         ? admin.from("erp_audit_logs").select("record_id,description,created_at,action,new_values").in("action", ["reject", "send_back"]).eq("entity_type", "work_order").in("record_id", workOrderIds).order("created_at", { ascending: false })
         : Promise.resolve({ data: [], error: null }),
     ]);
+    console.info(`[G-runtime] work-orders-register enrichment complete ${Date.now() - startedAt}ms docs=${documentResult?.documentsMap?.size || documentResult?.documentCountMap?.size || 0}`);
 
     if (companiesResult.error) throw companiesResult.error;
     if (sitesResult.error) throw sitesResult.error;
@@ -1024,6 +1059,7 @@ export async function GET(request: Request) {
       last_updated: new Date().toISOString(),
     };
 
+    console.info(`[G-runtime] work-orders-register complete ${Date.now() - startedAt}ms`);
     return NextResponse.json(responseBody);
   } catch (error: any) {
     return NextResponse.json(

@@ -15,7 +15,9 @@ export type CurrentUserAccess = {
   organizations: string[];
   companies: string[];
   sites: string[];
+  enabledModules: string[];
   isGlobalAccess?: boolean;
+  tenantContext?: { scope?: "organization" | "platform"; organizationId?: string | null } | null;
 };
 
 export async function getCurrentUserAccess(): Promise<CurrentUserAccess> {
@@ -31,6 +33,7 @@ export async function getCurrentUserAccess(): Promise<CurrentUserAccess> {
       organizations: [],
       companies: [],
       sites: [],
+      enabledModules: [],
     };
   }
 
@@ -61,6 +64,7 @@ export async function getCurrentUserAccess(): Promise<CurrentUserAccess> {
         organizations: [],
         companies: [],
         sites: [],
+        enabledModules: [],
       };
     }
   }
@@ -75,6 +79,7 @@ export async function getCurrentUserAccess(): Promise<CurrentUserAccess> {
     organizations: [],
     companies: [],
     sites: [],
+    enabledModules: [],
     isGlobalAccess: false,
   };
 }
@@ -101,13 +106,41 @@ export function hasGlobalAccess(access: CurrentUserAccess | null | undefined) {
 
   return (
     access.isGlobalAccess === true ||
-    access.roleCodes.includes("platform_owner") ||
-    access.permissions.some(
+    (Array.isArray(access.roleCodes) && access.roleCodes.includes("platform_owner")) ||
+    (Array.isArray(access.permissions) && access.permissions.some(
       (permission) =>
         permission.allowed === true &&
         permission.module_code === "*" &&
         permission.action_code === "*"
-    )
+    ))
+  );
+}
+
+export const PLATFORM_OWNER_CONTROL_PLANE_MODULES = new Set([
+  "organizations",
+  "companies",
+  "sites",
+  "users",
+  "roles",
+  "permissions",
+  "tenant_branding",
+  "system_activity",
+  "organization_drive",
+]);
+
+export function isPlatformOwnerControlPlaneModule(moduleCode: string) {
+  return PLATFORM_OWNER_CONTROL_PLANE_MODULES.has(moduleCode);
+}
+
+export function hasEnabledModule(access: CurrentUserAccess | null | undefined, moduleCode: string) {
+  const enabledModules = Array.isArray(access?.enabledModules) ? access.enabledModules : [];
+  return Boolean(
+    access &&
+      (moduleCode === "settings_password" ||
+        (access.tenantContext?.scope === "platform" &&
+          hasGlobalAccess(access) &&
+          isPlatformOwnerControlPlaneModule(moduleCode)) ||
+        enabledModules.includes(moduleCode)),
   );
 }
 
@@ -116,7 +149,7 @@ export function isPlatformOwner(access: CurrentUserAccess) {
 }
 
 export function isOrganizationAdmin(access: CurrentUserAccess) {
-  return access.roleCodes.includes("super_admin");
+  return Array.isArray(access.roleCodes) && access.roleCodes.includes("super_admin");
 }
 
 export function hasSiteRestriction(access: CurrentUserAccess) {

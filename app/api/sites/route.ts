@@ -4,8 +4,10 @@ import { recordAuditEvent } from "@/lib/auditEvent";
 import { requirePermission } from "@/lib/serverPermissions";
 import {
   loadActorOrganizationScope,
-  resolveWriteOrganizationId,
+  resolveActiveOrganizationSelection,
+  resolveTrustedHostOrganization,
 } from "@/lib/serverOrganizationScope";
+import { trackHrLabourRecordIfActive } from "@/lib/disposableHrLabourCleanup.server";
 
 function adminClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -29,10 +31,7 @@ export async function POST(request: Request) {
     const payload = await request.json().catch(() => ({}));
     const admin = adminClient();
     const organizationScope = await loadActorOrganizationScope(admin, permission);
-    const organizationId = resolveWriteOrganizationId(
-      organizationScope,
-      payload.organization_id
-    );
+    const organizationId = await resolveActiveOrganizationSelection(admin, organizationScope, payload.organization_id);
     const siteName = String(payload.site_name || "").trim();
     const siteCode = String(payload.site_code || "").trim();
     const location = String(payload.location || "").trim();
@@ -74,6 +73,7 @@ export async function POST(request: Request) {
       .single();
 
     if (error) throw error;
+    await trackHrLabourRecordIfActive(admin, organizationId, "sites", data.id);
 
     try {
       await recordAuditEvent(admin, permission.user, {
@@ -115,6 +115,13 @@ export async function GET(request: Request) {
     if ("response" in auth) return auth.response;
     const admin = adminClient();
     const scope = await loadActorOrganizationScope(admin, auth);
+    let selectedOrganizationId = new URL(request.url).searchParams.get("organization_id");
+    if (!selectedOrganizationId && scope === null) selectedOrganizationId = await resolveTrustedHostOrganization(admin, request);
+    const selected = await resolveActiveOrganizationSelection(admin, scope, selectedOrganizationId);
+    // A trusted tenant hostname is an equivalent, server-verified organization
+    // selection. Do not reject it merely because the client omitted org_id.
+    if (scope === null && !selected) return NextResponse.json({ error: "An organization_id is required." }, { status: 400 });
+    if (selectedOrganizationId && !selected) return NextResponse.json({ error: "The selected organization is not active or authorized." }, { status: 404 });
     let query = admin
       .from("sites")
       .select("id, organization_id, site_name, site_code, location, state, status, created_at, company_id")
@@ -122,10 +129,11 @@ export async function GET(request: Request) {
       .order("created_at", { ascending: false });
     if (scope !== null) {
       if (scope.length === 0) return NextResponse.json({ sites: [] });
-      query = query.in("organization_id", scope);
-    }
+      query = selected ? query.eq("organization_id", selected) : query.in("organization_id", scope);
+    } else query = query.eq("organization_id", selected!);
     const { data, error } = await query;
     if (error) throw error;
+    console.info("[hr_lookup]", { lookup: "sites", outcome: "success", status: 200, count: (data || []).length });
     return NextResponse.json({ sites: data || [] });
   } catch {
     return NextResponse.json({ error: "Could not load sites." }, { status: 500 });

@@ -15,6 +15,7 @@ import {
   valuesDiffer,
 } from "@/lib/hr/employmentHistory";
 import { insertErpAuditLog } from "@/lib/serverAudit";
+import { requireHrTenantPermission } from "../_shared";
 
 const MODULE_CODE = "hr_employees";
 const PHOTO_BUCKET = "employee-photos";
@@ -163,8 +164,10 @@ async function withPhotoSignedUrl(admin: ReturnType<typeof adminClient>, employe
 async function canAccessEmployee(
   admin: ReturnType<typeof adminClient>,
   auth: ServerPermissionContext,
-  employee: any
+  employee: any,
+  trustedOrganizationId?: string | null,
 ) {
+  if (trustedOrganizationId && employee.organization_id !== trustedOrganizationId) return false;
   const organizationScope = await loadActorOrganizationScope(admin, auth);
 
   if (!isInOrganizationScope(organizationScope, employee.organization_id)) {
@@ -396,12 +399,11 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await requirePermission(request, MODULE_CODE, "view");
-
-    if ("response" in auth) return auth.response;
+    const access = await requireHrTenantPermission(request, MODULE_CODE, "view");
+    if ("response" in access) return access.response;
+    const { auth, admin, tenant } = access;
 
     const { id } = await context.params;
-    const admin = adminClient();
     const { data: employee, error } = await admin
       .from("hr_employees")
       .select("*")
@@ -415,7 +417,7 @@ export async function GET(
       return NextResponse.json({ error: "Employee was not found." }, { status: 404 });
     }
 
-    if (!(await canAccessEmployee(admin, auth, employee))) {
+    if (!(await canAccessEmployee(admin, auth, employee, tenant.organizationId))) {
       return NextResponse.json(
         { error: "You do not have access to this employee." },
         { status: 403 }
@@ -436,17 +438,17 @@ export async function PUT(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await requirePermission(request, MODULE_CODE, "edit");
-
-    if ("response" in auth) return auth.response;
+    const access = await requireHrTenantPermission(request, MODULE_CODE, "edit");
+    if ("response" in access) return access.response;
+    const { auth, admin, tenant } = access;
 
     const { id } = await context.params;
     const payload = await request.json().catch(() => ({}));
-    const admin = adminClient();
     const { data: existing, error: existingError } = await admin
       .from("hr_employees")
       .select("*")
       .eq("id", id)
+      .eq("organization_id", tenant.organizationId)
       .neq("status", "deleted")
       .maybeSingle();
 
@@ -456,7 +458,7 @@ export async function PUT(
       return NextResponse.json({ error: "Employee was not found." }, { status: 404 });
     }
 
-    if (!(await canAccessEmployee(admin, auth, existing))) {
+    if (!(await canAccessEmployee(admin, auth, existing, tenant.organizationId))) {
       return NextResponse.json(
         { error: "You do not have access to this employee." },
         { status: 403 }
@@ -471,7 +473,6 @@ export async function PUT(
     const designationId = requireText(payload.designation_id);
     const reportingManagerId =
       textValue(payload.reporting_manager_id);
-    const userId = textValue(payload.user_id);
     const dateOfJoining = dateValue(payload.date_of_joining);
     const dateOfBirth = dateValue(payload.date_of_birth);
     const confirmationDate = dateValue(payload.confirmation_date);
@@ -551,21 +552,6 @@ export async function PUT(
       );
     }
 
-    const linkedUserError = await validateLinkedUser(
-      admin,
-      companyResult.organizationId,
-      id,
-      existing.user_id,
-      userId,
-    );
-
-    if (linkedUserError) {
-      return NextResponse.json(
-        { error: linkedUserError.error },
-        { status: linkedUserError.status },
-      );
-    }
-
     const updatePayload = {
       organization_id: companyResult.organizationId,
       company_id: companyId,
@@ -605,7 +591,6 @@ export async function PUT(
       department_id: departmentId,
       designation_id: designationId,
       reporting_manager_id: reportingManagerId,
-      user_id: userId,
       date_of_joining: dateOfJoining,
       employment_type: textValue(payload.employment_type),
       shift: textValue(payload.shift),
@@ -639,7 +624,8 @@ export async function PUT(
     const { error } = await admin
       .from("hr_employees")
       .update(updatePayload)
-      .eq("id", id);
+      .eq("id", id)
+      .eq("organization_id", tenant.organizationId);
 
     if (error) throw error;
 
@@ -691,14 +677,6 @@ export async function PUT(
       if (historyError) throw historyError;
     }
 
-    const profileLinkChanged = (existing.user_id || null) !== (userId || null);
-    const [previousProfile, nextProfile] = profileLinkChanged
-      ? await Promise.all([
-          loadProfileForAudit(admin, existing.user_id),
-          loadProfileForAudit(admin, userId),
-        ])
-      : [null, null];
-
     await insertErpAuditLog(admin, auth.user, {
       organizationId: companyResult.organizationId,
       companyId,
@@ -715,39 +693,6 @@ export async function PUT(
       source: "system",
     }, request);
 
-    if (profileLinkChanged) {
-      const action = existing.user_id && userId
-        ? "erp_profile_changed"
-        : userId
-          ? "erp_profile_linked"
-          : "erp_profile_unlinked";
-      await insertErpAuditLog(admin, auth.user, {
-        organizationId: companyResult.organizationId,
-        companyId,
-        siteId,
-        moduleCode: "hr_employees",
-        entityType: "hr_employee",
-        recordId: id,
-        action,
-        description: userId
-          ? `Employee ${employeeCode} linked to ERP profile ${nextProfile?.email || userId}.`
-          : `Employee ${employeeCode} unlinked from ERP profile ${previousProfile?.email || existing.user_id}.`,
-        oldValues: {
-          employee_id: id,
-          employee_code: existing.employee_code,
-          employee_name: existing.employee_name,
-          profile: profileAuditValue(previousProfile),
-        },
-        newValues: {
-          employee_id: id,
-          employee_code: employeeCode,
-          employee_name: employeeName,
-          profile: profileAuditValue(nextProfile),
-        },
-        source: "system",
-      }, request);
-    }
-
     return NextResponse.json({ employee_id: id });
   } catch (error: any) {
     return NextResponse.json(
@@ -762,16 +707,16 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await requirePermission(request, MODULE_CODE, "delete");
-
-    if ("response" in auth) return auth.response;
+    const access = await requireHrTenantPermission(request, MODULE_CODE, "delete");
+    if ("response" in access) return access.response;
+    const { auth, admin, tenant } = access;
 
     const { id } = await context.params;
-    const admin = adminClient();
     const { data: employee, error: employeeError } = await admin
       .from("hr_employees")
       .select("id, organization_id, company_id, site_id")
       .eq("id", id)
+      .eq("organization_id", tenant.organizationId)
       .neq("status", "deleted")
       .maybeSingle();
 
@@ -781,7 +726,7 @@ export async function DELETE(
       return NextResponse.json({ error: "Employee was not found." }, { status: 404 });
     }
 
-    if (!(await canAccessEmployee(admin, auth, employee))) {
+    if (!(await canAccessEmployee(admin, auth, employee, tenant.organizationId))) {
       return NextResponse.json(
         { error: "You do not have access to this employee." },
         { status: 403 }
@@ -821,7 +766,8 @@ export async function DELETE(
         updated_by_email: auth.user.email || null,
         updated_at: new Date().toISOString(),
       })
-      .eq("id", id);
+      .eq("id", id)
+      .eq("organization_id", tenant.organizationId);
 
     if (error) throw error;
 

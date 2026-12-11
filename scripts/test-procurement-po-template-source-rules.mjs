@@ -4,6 +4,7 @@ import fs from "node:fs";
 const migration = fs.readFileSync("supabase/migrations/202608310001_procurement_purchase_order_templates.sql", "utf8");
 const masterData = fs.readFileSync("app/api/procurement/purchase-orders/master-data/route.ts", "utf8");
 const sourceRoute = fs.readFileSync("app/api/procurement/purchase-orders/template-source/route.ts", "utf8");
+const masterDataGet = fs.readFileSync("app/api/procurement/purchase-orders/master-data/route.ts", "utf8");
 const page = fs.readFileSync("app/settings/purchase-order-masters/po-templates/page.tsx", "utf8");
 
 assert.match(migration, /public\.procurement_purchase_order_template_versions/);
@@ -18,6 +19,9 @@ assert.match(sourceRoute, /createSignedUploadUrl\(path\)/);
 assert.match(sourceRoute, /MIMES\.has\(mimeType\)/);
 assert.match(sourceRoute, /sizeBytes > MAX_BYTES/);
 assert.match(sourceRoute, /createSignedUrl\(version\.data\.source_storage_path, 600\)/);
+assert.match(masterDataGet, /procurement_purchase_order_template_versions/);
+assert.match(masterDataGet, /versionsByTemplate/);
+assert.match(masterDataGet, /versions: versionsByTemplate\.get\(template\.id\) \|\| \[\]/);
 assert.match(page, /uploadToSignedUrl\(prepared\.path, prepared\.token, selected\)/);
 assert.match(page, /Template File/);
 assert.doesNotMatch(page, /Create New Version/);

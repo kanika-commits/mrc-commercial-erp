@@ -42,12 +42,12 @@ function formatDateTime(value: string | null | undefined) {
     hour: "numeric",
     minute: "2-digit",
     hour12: true,
-  }).format(new Date(value));
+  }).format(new Date(value)).replace(", ", "-").replaceAll(" ", "-");
 }
 
 function formatDate(value?: string | null) {
   if (!value) return "-";
-  return new Date(`${value}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+  return new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(`${value}T00:00:00`)).replaceAll(" ", "-");
 }
 
 function paymentModelLabel(value?: string | null) {
@@ -122,6 +122,7 @@ export default function LabourWorkerDetailPage() {
   const canChangeDeployment = global || can(permissions, "labour_workers", "change_deployment");
   const canChangeRate = global || can(permissions, "labour_workers", "change_rate");
   const canDeploy = canChangeDeployment || canChangeRate;
+  const canReactivate = global && canChangeDeployment;
   const canUpload = global || can(permissions, "labour_workers", "upload");
   const canDeleteDocs = global || can(permissions, "labour_documents", "delete");
   const canDelete = global || can(permissions, "labour_workers", "delete");
@@ -265,7 +266,7 @@ export default function LabourWorkerDetailPage() {
     await load();
   }
 
-  async function saveDeployment() {
+  async function saveDeployment(rateChange: { base_rate: string; effective_from: string; reason: string } | null = null) {
     setDeploymentError("");
     setSuccess("");
     if (currentDeployment && deploymentForm.effective_from && deploymentForm.effective_from <= currentDeployment.effective_from) {
@@ -294,7 +295,7 @@ export default function LabourWorkerDetailPage() {
     const response = await fetch(`/api/labour/workers/${params.id}/deployments`, {
       method: "POST",
       headers: { "content-type": "application/json", Authorization: `Bearer ${await token()}` },
-      body: JSON.stringify(deploymentForm),
+      body: JSON.stringify({ ...deploymentForm, ...(rateChange ? { rate_change: rateChange } : {}) }),
     });
     const payload = await parsePayload(response);
     if (!response.ok) return setDeploymentError(payload.error || "Failed to save deployment.");
@@ -349,12 +350,24 @@ export default function LabourWorkerDetailPage() {
     ].some(([next, current]) => String(next || "") !== String(current || ""));
     const currentRate = Number(currentDeployment?.wage_rate ?? currentDeployment?.daily_rate ?? 0);
     const nextRate = Number(deploymentForm.wage_rate || 0);
+    if (worker.status === "inactive" && !canReactivate) {
+      return setDeploymentError("Only Platform Owner can reactivate an inactive labourer.");
+    }
+    if (worker.status === "inactive" && !window.confirm("This worker is inactive. Continue to create a new assignment and a reactivation history entry? Previous history will be preserved.")) {
+      return;
+    }
     if (manageStatus === "inactive") {
       if (assignmentChanged || nextRate !== currentRate) return setDeploymentError("Status and assignment/rate changes cannot be saved together. Save the assignment first, then change status.");
       return deactivateWorker();
     }
     if (worker.status === "inactive" || !currentDeployment) return saveDeployment();
-    if (assignmentChanged && nextRate !== currentRate) return setDeploymentError("Assignment and rate changes cannot be saved together. Save the assignment first, then update the rate.");
+    if (assignmentChanged && nextRate !== currentRate) {
+      if (deploymentForm.commercial_model !== "daily_wage") return setDeploymentError("Combined assignment and rate changes require a Daily Wage deployment.");
+      if (!/^[0-9]+$/.test(deploymentForm.wage_rate) || nextRate <= 0) return setDeploymentError("New Daily Rate must be a positive whole rupee amount.");
+      const reason = deploymentForm.deployment_reason.trim();
+      if (reason.length < 10) return setDeploymentError("Enter a rate and transfer reason of at least 10 characters.");
+      return saveDeployment({ base_rate: deploymentForm.wage_rate, effective_from: deploymentForm.effective_from, reason });
+    }
     if (assignmentChanged) return saveDeployment();
     if (nextRate !== currentRate) {
       if (deploymentForm.commercial_model !== "daily_wage") return setDeploymentError("Rate changes are supported only for Daily Wage deployments.");
@@ -391,9 +404,9 @@ export default function LabourWorkerDetailPage() {
   }
 
   useEffect(() => {
-    if (worker?.status !== "inactive" || searchParams.get("activate") !== "1" || !canChangeDeployment || showDeploymentForm) return;
+    if (worker?.status !== "inactive" || searchParams.get("activate") !== "1" || !canReactivate || showDeploymentForm) return;
     openDeploymentForm();
-  }, [worker?.id, worker?.status, canChangeDeployment, showDeploymentForm, searchParams]);
+  }, [worker?.id, worker?.status, canReactivate, showDeploymentForm, searchParams]);
 
   const deployments = data?.deployments || [];
   const documents = data?.documents || [];
@@ -484,7 +497,7 @@ export default function LabourWorkerDetailPage() {
           </div>
           <div className="flex flex-wrap gap-2">
             {worker.current_contractor_profile_id && <Link href={`/labour/contractors/${worker.current_contractor_profile_id}`} className="inline-flex h-11 items-center rounded-lg border bg-white px-4 text-sm font-semibold">Open Contractor</Link>}
-            {(canDeploy || (canEdit && worker.status === "active")) && <button onClick={openDeploymentForm} className="inline-flex h-11 items-center gap-2 rounded-lg border bg-white px-4 text-sm font-semibold"><Plus className="h-4 w-4" />Manage Work</button>}
+            {((worker.status === "inactive" ? canReactivate : canDeploy) || (canEdit && worker.status === "active")) && <button onClick={openDeploymentForm} className="inline-flex h-11 items-center gap-2 rounded-lg border bg-white px-4 text-sm font-semibold"><Plus className="h-4 w-4" />Manage Work</button>}
             {canEdit && <Link href={`/labour/workers/${worker.id}/edit`} className="inline-flex h-11 items-center gap-2 rounded-lg bg-slate-950 px-4 text-sm font-semibold text-white"><Pencil className="h-4 w-4" /> Edit Personal Info</Link>}
             {canDelete && <button type="button" onClick={() => deleteWorker(worker)} className="inline-flex h-11 items-center gap-2 rounded-lg border border-red-200 bg-white px-4 text-sm font-semibold text-red-600"><Trash2 className="h-4 w-4" /> Delete</button>}
           </div>
@@ -609,6 +622,7 @@ export default function LabourWorkerDetailPage() {
           <div className="mb-4 flex items-start justify-between gap-3">
             <div>
               <h2 className="text-xl font-semibold">Manage Work</h2><p className="mt-1 text-sm text-slate-500">Manage assignment, daily rate, transfer, deactivation, or reactivation while preserving work history.</p>
+              {worker.status === "inactive" && <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><strong>This worker is inactive.</strong> Continuing will create a new assignment and a reactivation history entry; prior assignments and wage-rate history will be preserved.</div>}
               {currentDeployment && <p className="mt-1 text-sm text-slate-500">Current deployment started on {formatDate(currentDeployment.effective_from)}. New deployment must start after {formatDate(currentDeployment.effective_from)}.</p>}
             </div>
             {worker.status !== "inactive" && <button onClick={closeDeploymentForm} className="rounded-lg border px-3 py-2 text-sm font-semibold">Cancel</button>}

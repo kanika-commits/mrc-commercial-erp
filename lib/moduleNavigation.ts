@@ -1,4 +1,4 @@
-import { can, getCurrentUserAccess } from "@/lib/accessControl";
+import { can, getCurrentUserAccess, hasEnabledModule } from "@/lib/accessControl";
 
 type ModuleGroupRow = {
   module_code: string;
@@ -12,7 +12,7 @@ type ModuleRow = {
 };
 
 export async function getVisibleModuleGroups() {
-  const { permissions } = await getCurrentUserAccess();
+  const access = await getCurrentUserAccess();
 
   const response = await fetch("/api/admin/module-navigation");
 
@@ -23,7 +23,7 @@ export async function getVisibleModuleGroups() {
   const moduleRows = modules as ModuleRow[];
 
   const visibleModules = (moduleRows ?? []).filter((module) =>
-    can(permissions, module.module_code, "view")
+    hasEnabledModule(access, module.module_code) && can(access?.permissions || [], module.module_code, "view")
   );
 
   return (moduleGroups ?? [])
@@ -42,7 +42,7 @@ export async function getVisibleModuleGroups() {
 }
 
 export async function getVisibleModulePages(groupCode: string) {
-  const { permissions } = await getCurrentUserAccess();
+  const access = await getCurrentUserAccess();
 
   const response = await fetch("/api/admin/module-navigation");
 
@@ -54,6 +54,6 @@ export async function getVisibleModulePages(groupCode: string) {
   );
 
   return (data ?? []).filter((module) =>
-    can(permissions, module.module_code, "view")
+    hasEnabledModule(access, module.module_code) && can(access.permissions, module.module_code, "view")
   );
 }

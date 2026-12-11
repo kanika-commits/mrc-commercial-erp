@@ -5,13 +5,14 @@ import { isInOrganizationScope, loadActorOrganizationScope, resolveWriteOrganiza
 import { loadWorkOrderLetterheadAssets, renderWorkOrderPdf } from "@/lib/workOrderPdfRenderer.server";
 import { addWorkOrderDraftWatermark, addWorkOrderPackagePageNumbers } from "@/lib/workOrderPdfPackage.server";
 import { appendWorkOrderSupportingPdfs, validateWorkOrderSupportingFiles } from "@/lib/workOrderSupportingDocuments.server";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 export const maxDuration = 30;
 
 const text = (value: unknown, fallback = "—") => { const result = String(value ?? "").trim(); return result || fallback; };
 const money = (value: unknown) => `Rs. ${Number(value || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-async function loadAuthorizedPreviewData(admin: any, auth: any, request: Request, body: any) {
+async function loadAuthorizedPreviewData(admin: any, auth: any, request: Request, body: any, tenant: { organizationId: string | null }) {
   const companyId = text(body.company_id, "");
   const siteId = text(body.site_id, "");
   const vendorId = text(body.vendor_id, "");
@@ -33,7 +34,7 @@ async function loadAuthorizedPreviewData(admin: any, auth: any, request: Request
   const globalAccess = hasGlobalProcurementAccess(auth);
   const companyAllowed = globalAccess || (access.companies || []).length === 0 || access.companies.includes(company.id);
   const siteAllowed = globalAccess || (access.sites || []).length === 0 || access.sites.includes(site.id);
-  if (!activeOrganizationId || !isInOrganizationScope(scope, company.organization_id) || company.organization_id !== site.organization_id || company.organization_id !== vendor.organization_id || !companyAllowed || !siteAllowed) {
+  if (tenant.organizationId !== company.organization_id || !activeOrganizationId || !isInOrganizationScope(scope, company.organization_id) || company.organization_id !== site.organization_id || company.organization_id !== vendor.organization_id || !companyAllowed || !siteAllowed) {
     throw new Error("Selected company, site, or vendor is outside the authorized organization scope.");
   }
 
@@ -101,7 +102,9 @@ export async function POST(request: Request) {
     validateWorkOrderSupportingFiles(supportingFiles);
     if (!text(body.wo_number, "")) return NextResponse.json({ error: "Work Order Number is required for preview." }, { status: 400 });
     const admin = adminClient();
-    const authorized = await loadAuthorizedPreviewData(admin, auth, request, body);
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    const authorized = await loadAuthorizedPreviewData(admin, auth, request, body, tenant);
     const items = (Array.isArray(body.items) ? body.items : []).map((item: any, index: number) => {
       if (text(body.wo_type, "") === "Daily Wage") {
         const description = text(item.description, "");

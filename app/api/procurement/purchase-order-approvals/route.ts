@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
-import { requireProcurementAny, adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError } from "@/lib/serverProcurementAccess";
+import { adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError } from "@/lib/serverProcurementAccess";
+import { requirePurchaseOrderAny } from "@/lib/serverPurchaseOrderAccess";
 
 const MODULE = "procurement_purchase_orders";
 
 export async function GET(request: Request) {
   try {
-    const auth = await requireProcurementAny(request, [
+    const auth = await requirePurchaseOrderAny(request, [
       { moduleCode: MODULE, actionCode: "view" },
       { moduleCode: MODULE, actionCode: "approve" },
     ]);

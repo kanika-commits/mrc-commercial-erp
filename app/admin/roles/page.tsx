@@ -8,6 +8,9 @@ export default function RolesPage() {
   const [roles, setRoles] = useState<any[]>([]);
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState("");
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     loadRoles();
@@ -17,33 +20,49 @@ export default function RolesPage() {
     setLoading(true);
     setMessage("");
 
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
 
-    if (!session?.access_token) {
-      setMessage("Your session expired. Please log in again.");
+      if (!session?.access_token) {
+        setMessage("Your session expired. Please log in again.");
+        setRoles([]);
+        return;
+      }
+
+      const response = await fetch("/api/admin/roles", {
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
+      const result = await response.json();
+
+      if (!response.ok) {
+        setMessage(result.error || "Failed to load roles.");
+        setRoles([]);
+        return;
+      }
+
+      setRoles(Array.isArray(result.roles) ? result.roles : []);
+    } catch (error: any) {
       setRoles([]);
+      setMessage(error?.message || "Failed to load roles.");
+    } finally {
       setLoading(false);
-      return;
     }
+  }
 
-    const response = await fetch("/api/admin/roles", {
-      headers: {
-        Authorization: `Bearer ${session.access_token}`,
-      },
-    });
-    const result = await response.json();
-
-    if (!response.ok) {
-      setMessage(result.error || "Failed to load roles.");
-      setRoles([]);
-      setLoading(false);
-      return;
-    }
-
-    setRoles(result.roles || []);
-    setLoading(false);
+  async function mutateRole(id: string, method: "PATCH" | "DELETE", body?: unknown) {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) return setMessage("Your session expired. Please log in again.");
+    setSaving(true); setMessage("");
+    try {
+      const response = await fetch(`/api/admin/roles/${id}`, { method, headers: { Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "Role operation failed.");
+      setEditing(null); await loadRoles();
+    } catch (error: any) { setMessage(error.message || "Role operation failed."); } finally { setSaving(false); }
   }
 
   return (
@@ -102,13 +121,18 @@ export default function RolesPage() {
                   <td className="p-3">{role.role_code}</td>
                   <td className="p-3">{role.is_system_role ? "Yes" : "No"}</td>
                   <td className="p-3">{role.status || "active"}</td>
-                  <td className="p-3">
+                    <td className="p-3 space-x-2">
                     <Link
                       href={`/admin/permissions?role_id=${role.id}`}
                       className="rounded border px-3 py-1"
                     >
                       Permissions
                     </Link>
+                    {!role.is_system_role && !["platform_owner", "super_admin"].includes(role.role_code) && <>
+                      <button type="button" disabled={saving} onClick={() => { setEditing(role.id); setDraftName(role.role_name); }} className="rounded border px-3 py-1">Edit</button>
+                      <button type="button" disabled={saving} onClick={() => { if (window.confirm(`Delete ${role.role_name}?`)) void mutateRole(role.id, "DELETE"); }} className="rounded border border-red-200 px-3 py-1 text-red-700">Delete</button>
+                    </>}
+                    {editing === role.id && <div className="mt-2 flex gap-2"><input value={draftName} onChange={(event) => setDraftName(event.target.value)} className="rounded border px-2 py-1" /><button type="button" disabled={saving || !draftName.trim()} onClick={() => void mutateRole(role.id, "PATCH", { role_name: draftName })} className="rounded bg-blue-600 px-3 py-1 text-white">Save</button><button type="button" onClick={() => setEditing(null)} className="rounded border px-3 py-1">Cancel</button></div>}
                   </td>
                 </tr>
               ))

@@ -57,7 +57,13 @@ export default function DeleteOrganizationButton({
       const result = await response.json().catch(() => ({}));
 
       if (!response.ok) {
-        throw new Error(result.error || "Failed to delete organization.");
+        const linkedCounts = result.linked_counts
+          ? Object.entries(result.linked_counts)
+              .filter(([, count]) => Number(count) > 0)
+              .map(([name, count]) => `${name.replaceAll("_", " ")}: ${count}`)
+              .join(", ")
+          : "";
+        throw new Error(`${result.error || "Failed to delete organization."}${linkedCounts ? ` Linked records — ${linkedCounts}.` : ""}`);
       }
 
       onDeleted?.();

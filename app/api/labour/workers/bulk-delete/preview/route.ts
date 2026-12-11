@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { jsonError, loadScopedWorker, requireLabourPermission } from "@/app/api/labour/_shared";
+import { jsonError, loadScopedWorker, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 
 const checks = [
   ["labour_attendance", "Attendance exists", "labour_worker_id"],
@@ -26,7 +26,7 @@ async function countReference(admin: any, table: string, column: string, id: str
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_workers", "hard_delete");
+    const access = await requireLabourTenantPermission(request, "labour_workers", "hard_delete");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     const rawIds = Array.isArray(payload.labour_worker_ids) ? payload.labour_worker_ids : [];

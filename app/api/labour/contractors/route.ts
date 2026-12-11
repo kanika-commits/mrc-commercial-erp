@@ -5,11 +5,12 @@ import {
   audit,
   assertSameOrgVendor,
   jsonError,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   resolveOrganizationId,
 } from "@/app/api/labour/_shared";
 import { CONTRACTOR_STATUSES, isValidActionValue, normalizeIdentifier, normalizeText } from "@/lib/labour/constants";
 import { applyOrganizationScope } from "@/lib/serverOrganizationScope";
+import { trackHrLabourRecordIfActive } from "@/lib/disposableHrLabourCleanup.server";
 
 const MODULE = "labour_contractors";
 
@@ -57,7 +58,7 @@ async function loadVendorContacts(admin: any, vendorIds: string[]) {
 
 export async function GET(request: Request) {
   try {
-    const access = await requireLabourPermission(request, MODULE, "view");
+    const access = await requireLabourTenantPermission(request, MODULE, "view");
     if ("response" in access) return access.response;
     const { searchParams } = new URL(request.url);
     const search = searchParams.get("search")?.trim();
@@ -127,7 +128,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, MODULE, "add");
+    const access = await requireLabourTenantPermission(request, MODULE, "add");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     const organizationId = await resolveOrganizationId(access, payload.organization_id);
@@ -144,6 +145,7 @@ export async function POST(request: Request) {
       .from("labour_contractor_profiles")
       .select("id")
       .eq("vendor_id", vendorId)
+      .eq("organization_id", organizationId)
       .maybeSingle();
     if (existingProfileError) throw existingProfileError;
     if (existingProfile) return jsonError("Vendor is already enabled as a Labour Contractor.", 409);
@@ -181,6 +183,7 @@ export async function POST(request: Request) {
 
     const { data, error } = await access.admin.from("labour_contractor_profiles").insert(insertPayload).select("id").single();
     if (error) throw error;
+    await trackHrLabourRecordIfActive(access.admin, organizationId, "labour_contractor_profiles", data.id);
 
     await audit(access, request, {
       moduleCode: MODULE,

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { recordAuditEvent } from "@/lib/auditEvent";
+import { requirePermission } from "@/lib/serverPermissions";
 import {
   isInOrganizationScope,
   loadOrganizationScopeForUser,
@@ -17,7 +18,18 @@ function adminClient() {
   return createClient(supabaseUrl, serviceRoleKey);
 }
 
-async function assertSitePermission(request: Request, actionCode: "edit" | "delete") {
+async function assertSitePermission(request: Request, actionCode: "view" | "edit" | "delete") {
+  const shared = await requirePermission(request, "sites", actionCode);
+  if ("response" in shared) {
+    const body = await shared.response.clone().json().catch(() => ({}));
+    return { error: body.error || "You do not have permission to access sites.", status: shared.response.status };
+  }
+  if (!shared.user) return { error: "User not found.", status: 401 };
+  return { user: shared.user! };
+
+  // Kept below as historical context for the prior route-local permission
+  // implementation; the shared check above is now authoritative so detail
+  // routes receive trusted-host and organization-module enforcement too.
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
@@ -31,12 +43,13 @@ async function assertSitePermission(request: Request, actionCode: "edit" | "dele
   const admin = createClient(supabaseUrl, serviceRoleKey);
 
   const {
-    data: { user },
+    data: { user: rawUser },
     error: userError,
   } = await authClient.auth.getUser(token);
 
   if (userError) throw userError;
 
+  const user = rawUser!;
   if (!user) {
     return { error: "User not found.", status: 401 };
   }
@@ -110,6 +123,33 @@ async function assertSitePermission(request: Request, actionCode: "edit" | "dele
   return { user };
 }
 
+export async function GET(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  try {
+    const access = await assertSitePermission(request, "view");
+    if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
+    const { id } = await params;
+    const admin = adminClient();
+    const scope = await loadOrganizationScopeForUser(admin, access.user.id);
+    let siteQuery = admin.from("sites").select("id, organization_id, company_id, site_name, site_code, location, state, status, created_at").eq("id", id);
+    if (scope !== null) siteQuery = siteQuery.in("organization_id", scope);
+    const { data: site, error: siteError } = await siteQuery.maybeSingle();
+    if (siteError) throw siteError;
+    if (!site) return NextResponse.json({ error: "Site was not found." }, { status: 404 });
+    const [company, workOrdersResult] = await Promise.all([
+      admin.from("companies").select("id, company_name, company_code").eq("id", site.company_id).eq("organization_id", site.organization_id).maybeSingle(),
+      admin.from("work_orders").select("id, wo_number, company_id, wo_value, status, approval_status").eq("site_id", id).eq("organization_id", site.organization_id).order("created_at", { ascending: false }),
+    ]);
+    if (company.error) throw company.error;
+    if (workOrdersResult.error && !["42P01", "PGRST205"].includes(workOrdersResult.error.code || "")) throw workOrdersResult.error;
+    return NextResponse.json({ site, company: company.data, workOrders: workOrdersResult.error ? [] : (workOrdersResult.data || []) });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Could not load site." }, { status: 500 });
+  }
+}
+
 export async function PUT(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
@@ -164,7 +204,8 @@ export async function PUT(
         state,
         status,
       })
-      .eq("id", id);
+      .eq("id", id)
+      .eq("organization_id", site.organization_id);
 
     if (updateError) throw updateError;
 
@@ -402,7 +443,11 @@ export async function DELETE(
       );
     }
 
-    const { error: deleteError } = await supabase.from("sites").delete().eq("id", id);
+    const { error: deleteError } = await supabase
+      .from("sites")
+      .delete()
+      .eq("id", id)
+      .eq("organization_id", site.organization_id);
 
     if (deleteError) throw deleteError;
 

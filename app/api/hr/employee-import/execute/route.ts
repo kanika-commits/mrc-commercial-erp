@@ -23,6 +23,7 @@ async function attachEmployeeImportDocuments(admin: ReturnType<typeof adminClien
 
   for (const entry of entries) {
     const driveFile = await downloadDriveFile({
+      organizationId: batch.organization_id,
       fileId: entry.source_drive_file_id,
       maxSizeBytes: MAX_DOCUMENT_IMPORT_FILE_SIZE,
     });
@@ -33,6 +34,7 @@ async function attachEmployeeImportDocuments(admin: ReturnType<typeof adminClien
       .from("employee_documents")
       .select("id, version")
       .eq("employee_id", employeeId)
+      .eq("organization_id", batch.organization_id)
       .eq("document_type", entry.document_type)
       .order("version", { ascending: false });
     if (versionError) throw versionError;
@@ -88,7 +90,8 @@ async function attachEmployeeImportDocuments(admin: ReturnType<typeof adminClien
             updated_by_email: actor.email,
             updated_at: new Date().toISOString(),
           })
-          .in("id", previousActiveIds);
+          .in("id", previousActiveIds)
+          .eq("organization_id", batch.organization_id);
         if (deactivateError) throw deactivateError;
       }
 
@@ -146,6 +149,13 @@ export async function POST(request: Request) {
       return jsonError("No Ready employee rows are available to import.", 409);
     }
 
+    const hasDriveSources = (rows || []).some((row: any) =>
+      Object.values(row.normalized_data?.document_manifest || {}).some((entry: any) => entry?.source_drive_file_id),
+    );
+    if (hasDriveSources) {
+      return jsonError("Employee import Drive sources cannot be verified for this organization until the Drive mapping stage is complete.", 503);
+    }
+
     const actor = importedBy(auth);
     const { error: executingError } = await admin
       .from("employee_import_batches")
@@ -191,7 +201,7 @@ export async function POST(request: Request) {
           const documentIds = await attachEmployeeImportDocuments(admin, auth, batchResult.batch, row, rowResult.employeeId, request);
           rowResult.documents = documentIds.length;
         } catch (documentError: any) {
-          await admin.from("hr_employees").delete().eq("id", rowResult.employeeId);
+          await admin.from("hr_employees").delete().eq("id", rowResult.employeeId).eq("organization_id", batchResult.batch.organization_id);
           await admin
             .from("employee_import_rows")
             .update({

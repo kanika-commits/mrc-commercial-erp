@@ -405,6 +405,15 @@ export function prepareVisiblePermissionModules<T extends PermissionModuleRow>(m
   if (!registryModules.some((module) => module.module_code === "credit_notes")) {
     registryModules.push({ module_code: "credit_notes", module_group: "project_management", module_name: "Credit Notes", sort_order: 21, status: "active" } as T);
   }
+  // Site Contacts is a supported permission module even when an older clone
+  // catalog snapshot does not contain its erp_modules row. Keep the supported
+  // editor usable without fabricating an entitlement or changing assignments.
+  if (!registryModules.some((module) => module.module_code === "procurement_site_contact_master")) {
+    registryModules.push({ module_code: "procurement_site_contact_master", module_group: "settings", module_name: "Masters - Site Contacts", sort_order: 61, status: "active" } as T);
+  }
+  if (!registryModules.some((module) => module.module_code === "labour_attendance_unlock")) {
+    registryModules.push({ module_code: "labour_attendance_unlock", module_group: "labour_management", module_name: "Attendance Date Access", sort_order: 162, status: "active" } as T);
+  }
   const visibleModules = filterVisiblePermissionModules(registryModules)
     .map(presentVisiblePermissionModule);
 

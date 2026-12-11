@@ -5,6 +5,7 @@ import {
   isInOrganizationScope,
   loadOrganizationScopeForUser,
 } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 function adminClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -28,7 +29,10 @@ export async function GET(
 
     const { id } = await params;
     const supabase = adminClient();
-    const organizationScope = await loadOrganizationScopeForUser(supabase, access.user.id);
+    const tenant = await resolveTenantContextForRequest(supabase, request, access.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    if (!tenant.organizationId) return NextResponse.json({ error: "Tenant organization could not be verified." }, { status: 403 });
+    const organizationScope = [tenant.organizationId];
 
     const { data: vendor, error: vendorError } = await supabase
       .from("vendors")
@@ -38,7 +42,7 @@ export async function GET(
 
     if (vendorError) throw vendorError;
 
-    if (!vendor || !isInOrganizationScope(organizationScope, vendor.organization_id)) {
+    if (!vendor || !isInOrganizationScope(organizationScope, vendor.organization_id) || vendor.organization_id !== tenant.organizationId) {
       return NextResponse.json({ error: "Vendor was not found." }, { status: 404 });
     }
 
@@ -48,6 +52,7 @@ export async function GET(
         "id, vendor_id, organization_id, action, changed_by_user_id, changed_by_email, changed_by_name, changed_at, changed_fields, old_values, new_values, restore_snapshot, note"
       )
       .eq("vendor_id", id)
+      .eq("organization_id", tenant.organizationId)
       .order("changed_at", { ascending: false });
 
     if (logsError) throw logsError;

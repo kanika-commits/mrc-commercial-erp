@@ -4,7 +4,7 @@ import {
   audit,
   jsonError,
   loadScopedWorker,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   validateTrade,
   validateWorkOrder,
 } from "@/app/api/labour/_shared";
@@ -31,7 +31,7 @@ function wholeRupee(value: unknown) {
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, "labour_workers", "change_rate");
+    const access = await requireLabourTenantPermission(request, "labour_workers", "change_rate");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const worker = await loadScopedWorker(access, id);
@@ -40,6 +40,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       .from("labour_wage_rates")
       .select("*, labour_trades(trade_name, trade_code), work_orders(wo_number)")
       .eq("labour_worker_id", id)
+      .eq("organization_id", worker.organization_id)
       .order("effective_from", { ascending: false });
     if (error) throw error;
     return NextResponse.json({ wage_rates: data || [] });
@@ -50,7 +51,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, "labour_workers", "change_rate");
+    const access = await requireLabourTenantPermission(request, "labour_workers", "change_rate");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const worker = await loadScopedWorker(access, id);
@@ -75,6 +76,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       .from("labour_wage_rates")
       .select("id, base_rate, effective_from, effective_to, status")
       .eq("labour_worker_id", id)
+      .eq("organization_id", worker.organization_id)
       .neq("status", "cancelled");
     if (existingError) throw existingError;
     const currentRate = (existing || []).find((rate: any) => rate.effective_from <= effectiveFrom && (!rate.effective_to || rate.effective_to >= effectiveFrom));
@@ -90,7 +92,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       const { error: closeError } = await access.admin
         .from("labour_wage_rates")
         .update({ effective_to: previousDay(effectiveFrom), updated_at: new Date().toISOString(), ...actorFields(access.auth, "updated") })
-        .eq("id", closePreviousRate.id);
+        .eq("id", closePreviousRate.id)
+        .eq("organization_id", worker.organization_id);
       if (closeError) throw closeError;
     }
 
@@ -98,6 +101,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       .from("labour_deployments")
       .select("id, contractor_profile_id, company_id, site_id, work_order_id, labour_trade_id, skill_level")
       .eq("labour_worker_id", id)
+      .eq("organization_id", worker.organization_id)
       .eq("status", "active")
       .is("effective_to", null)
       .maybeSingle();

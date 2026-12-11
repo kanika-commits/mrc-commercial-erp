@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/serverPermissions";
 import { adminClient, hasGlobalProcurementAccess } from "@/lib/serverProcurementAccess";
 import { isInOrganizationScope, loadActorOrganizationScope, resolveWriteOrganizationId } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 const text = (value: unknown) => String(value ?? "").trim();
 
@@ -14,6 +15,8 @@ export async function GET(request: Request) {
   if (!companyId || !siteId) return NextResponse.json({ error: "Company and site are required." }, { status: 400 });
 
   const admin = adminClient();
+  const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+  if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
   const scope = await loadActorOrganizationScope(admin, auth);
   const [{ data: company, error: companyError }, { data: site, error: siteError }] = await Promise.all([
     admin.from("companies").select("id,organization_id,company_code,status").eq("id", companyId).maybeSingle(),
@@ -26,7 +29,7 @@ export async function GET(request: Request) {
   const globalAccess = hasGlobalProcurementAccess(auth);
   const companyAllowed = globalAccess || (access.companies || []).length === 0 || access.companies.includes(companyId);
   const siteAllowed = globalAccess || (access.sites || []).length === 0 || access.sites.includes(siteId);
-  if (!company || !site || !activeOrganizationId || company.status !== "active" || site.status !== "active" || company.organization_id !== site.organization_id || company.organization_id !== activeOrganizationId || !isInOrganizationScope(scope, company.organization_id) || !companyAllowed || !siteAllowed) {
+  if (!company || !site || tenant.organizationId !== company?.organization_id || !activeOrganizationId || company.status !== "active" || site.status !== "active" || company.organization_id !== site.organization_id || company.organization_id !== activeOrganizationId || !isInOrganizationScope(scope, company.organization_id) || !companyAllowed || !siteAllowed) {
     return NextResponse.json({ error: "Selected company and site are not in the authorized scope." }, { status: 403 });
   }
   if (!company.company_code || !site.site_code) return NextResponse.json({ error: "Selected company and site must have codes." }, { status: 400 });

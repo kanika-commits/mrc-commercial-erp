@@ -318,10 +318,11 @@ export default function DailyAttendancePage() {
     try {
       const results = [];
       for (let index = 0; index < periodIds.length; index += 1) {
+        const periodId = periodIds[index];
         try {
-          results.push(await apiFetch(`/api/hr/attendance/periods/${periodIds[index]}/submit`, { method: "POST", body: JSON.stringify({ attendance_date: date }) }));
+          results.push(await apiFetch(`/api/hr/attendance/periods/${periodId}/submit`, { method: "POST", body: JSON.stringify({ attendance_date: date }) }));
         } catch (error: any) {
-          const submittedPeriod = (saved.periods || periods).find((item: any) => item.id === periodIds[index]);
+          const submittedPeriod = (saved.periods || periods).find((item: any) => item.id === periodId);
           const label = lookups.companies.find((company) => company.id === submittedPeriod?.company_id)?.label || submittedPeriod?.company_id || "the selected company";
           throw new Error(`Attendance submission failed for ${label}: ${error.message || "request failed"}`);
         }

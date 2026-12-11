@@ -39,14 +39,14 @@ export async function GET(request: Request) {
       .order("company_name");
     const sitesQuery = supabase
       .from("sites")
-      .select("id, company_id, site_name, site_code")
+      .select("id, organization_id, company_id, site_name, site_code")
       .eq("status", "active")
       .order("site_name");
 
     const [roles, organizations, companies, sites, employeeOptions] = await Promise.all([
       supabase
         .from("roles")
-        .select("id, role_name, role_code")
+        .select("id, organization_id, role_name, role_code")
         .eq("status", "active")
         .order("role_name"),
       actorOrganizationIds ? organizationsQuery.in("id", actorOrganizationIds) : organizationsQuery,

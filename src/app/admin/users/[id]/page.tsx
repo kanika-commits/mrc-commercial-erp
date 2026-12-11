@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { supabase } from "@/lib/supabase";
+import { apiFetchWithToken, getAccessToken } from "@/components/hr/hrClient";
 
 const actions = ["view", "add", "edit", "delete", "approve", "reject", "upload"];
 
@@ -40,109 +40,31 @@ export default function EditUserAccessPage() {
     try {
       setLoading(true);
       setMessage("");
+      const token = await getAccessToken();
+      const data = await apiFetchWithToken(`/api/admin/users/${encodeURIComponent(userId)}`, token);
 
-      const { data: profileData, error: profileError } = await supabase
-        .from("profiles")
-        .select("id, email, full_name, status")
-        .eq("id", userId)
-        .single();
+      setProfile(data.profile);
+      setRoles(data.roles || []);
+      setSelectedRoleIds((data.userRoles || []).map((item: any) => item.role_id));
 
-      if (profileError) throw profileError;
-
-      const { data: roleData, error: roleError } = await supabase
-        .from("roles")
-        .select("id, role_name, role_code, status, is_system_role")
-        .eq("status", "active")
-        .order("role_name");
-
-      if (roleError) throw roleError;
-
-      const { data: userRoleData, error: userRoleError } = await supabase
-        .from("user_roles")
-        .select("role_id")
-        .eq("user_id", userId);
-
-      if (userRoleError) throw userRoleError;
-
-      const { data: orgData, error: orgError } = await supabase
-        .from("organizations")
-        .select("id, name, code, status")
-        .eq("status", "active")
-        .order("name");
-
-      if (orgError) throw orgError;
-
-      const { data: companyData, error: companyError } = await supabase
-        .from("companies")
-        .select("id, organization_id, company_name, company_code, status")
-        .eq("status", "active")
-        .order("company_name");
-
-      if (companyError) throw companyError;
-
-      const { data: siteData, error: siteError } = await supabase
-        .from("sites")
-        .select("id, company_id, site_name, site_code, status")
-        .eq("status", "active")
-        .order("site_name");
-
-      if (siteError) throw siteError;
-
-      const { data: accessData, error: accessError } = await supabase
-        .from("user_access_assignments")
-        .select("organization_id, company_id, site_id")
-        .eq("user_id", userId);
-
-      if (accessError) throw accessError;
-
-      const { data: moduleData, error: moduleError } = await supabase
-        .from("erp_modules")
-        .select("id, module_group, module_code, module_name, route, sort_order, status")
-        .eq("status", "active");
-
-      if (moduleError) throw moduleError;
-
-      const { data: allRolePerms, error: rolePermError } = await supabase
-        .from("role_permissions")
-        .select("role_id, module_code, action_code, allowed");
-
-      if (rolePermError) throw rolePermError;
-
-      const { data: overrideData, error: overrideError } = await supabase
-        .from("user_permission_overrides")
-        .select("module_code, action_code, allowed")
-        .eq("user_id", userId);
-
-      if (overrideError) throw overrideError;
-
-      setProfile(profileData);
-      setRoles(roleData || []);
-      setSelectedRoleIds((userRoleData || []).map((item: any) => item.role_id));
-
-      setOrganizations(orgData || []);
-      setCompanies(companyData || []);
-      setSites(siteData || []);
+      setOrganizations(data.organizations || []);
+      setCompanies(data.companies || []);
+      setSites(data.sites || []);
 
       setSelectedOrganizationIds(
-        Array.from(
-          new Set((accessData || []).map((item: any) => item.organization_id).filter(Boolean))
-        )
+        Array.from(new Set((data.accessRows || []).map((item: any) => item.organization_id).filter(Boolean)))
       );
 
       setSelectedCompanyIds(
-        Array.from(
-          new Set((accessData || []).map((item: any) => item.company_id).filter(Boolean))
-        )
+        Array.from(new Set((data.accessRows || []).map((item: any) => item.company_id).filter(Boolean)))
       );
 
       setSelectedSiteIds(
-        Array.from(
-          new Set((accessData || []).map((item: any) => item.site_id).filter(Boolean))
-        )
+        Array.from(new Set((data.accessRows || []).map((item: any) => item.site_id).filter(Boolean)))
       );
 
       setModules(
-        (moduleData || []).sort((a: any, b: any) => {
+        (data.modules || []).sort((a: any, b: any) => {
           if (a.module_group === b.module_group) {
             return Number(a.sort_order || 0) - Number(b.sort_order || 0);
           }
@@ -150,8 +72,8 @@ export default function EditUserAccessPage() {
         })
       );
 
-      setRolePermissions(allRolePerms || []);
-      setUserOverrides(overrideData || []);
+      setRolePermissions(data.rolePermissions || []);
+      setUserOverrides(data.userPermissions || []);
     } catch (error: any) {
       setMessage(error.message || "Failed to load user access.");
     } finally {
@@ -294,15 +216,11 @@ export default function EditUserAccessPage() {
   }
 
   async function updateStatus(status: string) {
-    const { error } = await supabase
-      .from("profiles")
-      .update({ status })
-      .eq("id", userId);
-
-    if (error) {
-      setMessage(error.message);
-      return;
-    }
+    const token = await getAccessToken();
+    await apiFetchWithToken(`/api/admin/users/${encodeURIComponent(userId)}`, token, {
+      method: "PATCH",
+      body: JSON.stringify({ action: "update_status", status }),
+    });
 
     await loadData();
     setMessage("User status updated.");
@@ -312,75 +230,19 @@ export default function EditUserAccessPage() {
     try {
       setSaving(true);
       setMessage("");
-
-      const { error: deleteRoleError } = await supabase
-        .from("user_roles")
-        .delete()
-        .eq("user_id", userId);
-
-      if (deleteRoleError) throw deleteRoleError;
-
-      if (selectedRoleIds.length > 0) {
-        const roleRows = selectedRoleIds.map((roleId) => ({
-          user_id: userId,
-          role_id: roleId,
-        }));
-
-        const { error: insertRoleError } = await supabase
-          .from("user_roles")
-          .insert(roleRows);
-
-        if (insertRoleError) throw insertRoleError;
-      }
-
-      const { error: deleteAccessError } = await supabase
-        .from("user_access_assignments")
-        .delete()
-        .eq("user_id", userId);
-
-      if (deleteAccessError) throw deleteAccessError;
-
-      const accessRows = selectedSiteIds.map((siteId) => {
-        const site = sites.find((item) => item.id === siteId);
-        const company = companies.find((item) => item.id === site?.company_id);
-
-        return {
-          user_id: userId,
-          organization_id: company?.organization_id || null,
-          company_id: company?.id || null,
-          site_id: siteId,
-        };
+      const token = await getAccessToken();
+      await apiFetchWithToken(`/api/admin/users/${encodeURIComponent(userId)}`, token, {
+        method: "PUT",
+        body: JSON.stringify({
+          role_ids: selectedRoleIds,
+          organization_ids: selectedOrganizationIds,
+          company_ids: selectedCompanyIds,
+          site_ids: selectedSiteIds,
+          user_permissions: userOverrides,
+          visible_module_codes: modules.map((item: any) => item.module_code),
+          visible_permission_keys: rolePermissions.map((item: any) => `${item.module_code}.${item.action_code}`),
+        }),
       });
-
-      if (accessRows.length > 0) {
-        const { error: insertAccessError } = await supabase
-          .from("user_access_assignments")
-          .insert(accessRows);
-
-        if (insertAccessError) throw insertAccessError;
-      }
-
-      const { error: deleteOverridesError } = await supabase
-        .from("user_permission_overrides")
-        .delete()
-        .eq("user_id", userId);
-
-      if (deleteOverridesError) throw deleteOverridesError;
-
-      if (userOverrides.length > 0) {
-        const overrideRows = userOverrides.map((item) => ({
-          user_id: userId,
-          module_code: item.module_code,
-          action_code: item.action_code,
-          allowed: item.allowed,
-        }));
-
-        const { error: insertOverridesError } = await supabase
-          .from("user_permission_overrides")
-          .insert(overrideRows);
-
-        if (insertOverridesError) throw insertOverridesError;
-      }
 
       await loadData();
       setMessage("User access saved successfully.");

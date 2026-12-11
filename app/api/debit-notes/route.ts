@@ -10,7 +10,9 @@ import {
   loadActorOrganizationScope,
   loadOrganizationScopeForUser,
 } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 import { loadApprovalScope, loadAllowedWorkOrderIds, applyWorkOrderScope } from "@/app/api/approvals/_shared";
+import { trackDisposableProcurementStorageObject } from "@/lib/disposableProcurementCleanup.server";
 
 const DOCUMENT_BUCKET = "debit-note-documents";
 const MODULE_CODE = "debit_notes";
@@ -102,6 +104,11 @@ function documentStoragePath(document: any) {
   }
 
   return normalizeStoragePath(filePath || fileUrl);
+}
+
+function debitDocumentOwned(document: any, note: any) {
+  const path = documentStoragePath(document);
+  return !path || path.startsWith(`${note.organization_id}/pending/${note.id}/`);
 }
 
 function mimeTypeFromFileName(fileName: string) {
@@ -227,6 +234,8 @@ export async function GET(request: Request) {
     const auth = await requirePermission(request, MODULE_CODE, "view");
     if ("response" in auth) return auth.response;
     const admin = adminClient();
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
     const { organizationScope, assignments } = await loadApprovalScope(admin, auth);
     const allowedWorkOrderIds = await loadAllowedWorkOrderIds(admin, organizationScope, assignments);
     if (allowedWorkOrderIds !== null && allowedWorkOrderIds.length === 0) {
@@ -325,6 +334,8 @@ export async function POST(request: Request) {
     }
 
     const admin = adminClient();
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
 
     const { data: workOrder, error: workOrderError } = await admin
       .from("work_orders")
@@ -341,6 +352,7 @@ export async function POST(request: Request) {
         { error: "Selected Work Order was not found." },
         { status: 404 },
       );
+    if (!tenant || !workOrder || tenant!.organizationId !== workOrder!.organization_id || (tenant!.companyAccess.length > 0 && !tenant!.companyAccess.includes(workOrder!.company_id)) || (tenant!.siteAccess.length > 0 && !tenant!.siteAccess.includes(workOrder!.site_id))) return NextResponse.json({ error: "Work Order is outside the verified tenant or assignment scope." }, { status: 403 });
     }
 
     const workOrderStatus = String(workOrder.status || "")
@@ -514,6 +526,7 @@ export async function POST(request: Request) {
         if (uploadError) throw uploadError;
 
         uploadedPaths.push(filePath);
+        await trackDisposableProcurementStorageObject(admin, workOrder.organization_id, DOCUMENT_BUCKET, filePath);
 
         const { error: documentError } = await admin
           .from("debit_note_documents")
@@ -640,6 +653,8 @@ export async function PATCH(request: Request) {
   }
 
   const admin = adminClient();
+  const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+  if (!tenant) return fail("Tenant context could not be verified.", 403);
   const { data: debitNote, error: debitNoteError } = await admin
     .from("debit_notes")
     .select("*")
@@ -653,6 +668,7 @@ export async function PATCH(request: Request) {
   if (!debitNote) {
     return fail("Debit Note was not found.", 404);
   }
+  if (tenant.organizationId !== debitNote.organization_id) return fail("Debit Note is outside the verified tenant.", 403);
 
   if (normalizedAction === "approved" && debitNote.source_purchase_order_id) {
     const { data: sourcePurchaseOrder, error: sourcePurchaseOrderError } = await admin
@@ -681,6 +697,7 @@ export async function PATCH(request: Request) {
   if (documentsError) {
     return fail("Failed to load Debit Note documents.", 500, documentsError);
   }
+  if ((documents || []).some((document: any) => !debitDocumentOwned(document, debitNote))) return fail("Debit Note document ownership could not be verified.", 403);
 
   const userEmail = auth.user.email || "";
   const userName =
@@ -693,8 +710,9 @@ export async function PATCH(request: Request) {
   if (normalizedAction === "approved") {
     const { data: driveFolder, error: driveFolderError } = await admin
       .from("work_order_drive_folders")
-      .select("debit_notes_folder_id")
+      .select("organization_id, debit_notes_folder_id")
       .eq("work_order_id", debitNote.work_order_id)
+      .eq("organization_id", debitNote.organization_id)
       .maybeSingle();
 
     if (driveFolderError) {
@@ -746,6 +764,7 @@ export async function PATCH(request: Request) {
         fileName,
       );
       const driveFile = await uploadDriveFile({
+        organizationId: debitNote.organization_id,
         targetFolderId: driveFolder.debit_notes_folder_id,
         fileName,
         mimeType: optimizedFile.mimeType || mimeTypeFromFileName(fileName),
@@ -790,7 +809,8 @@ export async function PATCH(request: Request) {
         approved_by_email: userEmail,
         approved_at: now,
       })
-      .eq("id", debitNoteId);
+      .eq("id", debitNoteId)
+      .eq("organization_id", debitNote.organization_id);
 
     if (approvalError) {
       return fail("Failed to approve Debit Note.", 500, approvalError);
@@ -908,7 +928,8 @@ export async function PATCH(request: Request) {
   const { error: debitNoteDeleteError } = await admin
     .from("debit_notes")
     .delete()
-    .eq("id", debitNoteId);
+    .eq("id", debitNoteId)
+    .eq("organization_id", debitNote.organization_id);
 
   if (debitNoteDeleteError) {
     return fail(
@@ -1020,6 +1041,9 @@ export async function DELETE(request: Request) {
     return fail("permission_check", error);
   }
 
+  const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+  if (!tenant) return fail("tenant_context", { message: "Tenant context could not be verified." }, 403);
+
   const permission = await requireDeletePermission(
     admin,
     auth.user,
@@ -1050,6 +1074,7 @@ export async function DELETE(request: Request) {
       404,
     );
   }
+  if (tenant.organizationId !== debitNote.organization_id) return fail("fetch_debit_note", { message: "Debit Note is outside the verified tenant." }, 403);
 
   const organizationScope = await loadOrganizationScopeForUser(
     admin,
@@ -1086,6 +1111,7 @@ export async function DELETE(request: Request) {
   } else {
     documents = documentData || [];
   }
+  if (documents.some((document: any) => !debitDocumentOwned(document, debitNote))) return fail("fetch_related_documents", { message: "Debit Note document ownership could not be verified." }, 403);
 
   const paths = Array.from(
     new Set(documents.map(documentStoragePath).filter(Boolean)),
@@ -1115,7 +1141,8 @@ export async function DELETE(request: Request) {
   const { error: debitNoteDeleteError } = await admin
     .from("debit_notes")
     .delete()
-    .eq("id", debitNoteId);
+    .eq("id", debitNoteId)
+    .eq("organization_id", debitNote.organization_id);
 
   if (debitNoteDeleteError) {
     return fail("delete_debit_note", debitNoteDeleteError);

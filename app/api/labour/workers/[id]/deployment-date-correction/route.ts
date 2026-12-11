@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { audit, jsonError, loadScopedWorker, requireLabourPermission } from "@/app/api/labour/_shared";
+import { audit, jsonError, loadScopedWorker, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 
 function text(value: unknown) {
   const next = String(value || "").trim();
@@ -12,7 +12,7 @@ function isGlobalRole(roleCodes: string[]) {
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, "labour_workers", "edit");
+    const access = await requireLabourTenantPermission(request, "labour_workers", "edit");
     if ("response" in access) return access.response;
     if (!isGlobalRole(access.auth.roleCodes)) return jsonError("Only Platform Owner or Super Admin may correct deployment dates.", 403);
 
@@ -40,8 +40,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (deployment.effective_to && correctedDate > deployment.effective_to) return jsonError("Corrected effective date cannot be after the deployment end date.");
 
     const [{ data: previous }, { data: next }, { count: attendanceCount, error: attendanceError }, { count: snapshotCount, error: snapshotError }] = await Promise.all([
-      access.admin.from("labour_deployments").select("id, effective_from").eq("labour_worker_id", id).lt("effective_from", correctedDate).neq("id", deploymentId).order("effective_from", { ascending: false }).limit(1).maybeSingle(),
-      access.admin.from("labour_deployments").select("id, effective_from").eq("labour_worker_id", id).gt("effective_from", correctedDate).neq("id", deploymentId).order("effective_from", { ascending: true }).limit(1).maybeSingle(),
+      access.admin.from("labour_deployments").select("id, effective_from").eq("labour_worker_id", id).eq("organization_id", worker.organization_id).lt("effective_from", correctedDate).neq("id", deploymentId).order("effective_from", { ascending: false }).limit(1).maybeSingle(),
+      access.admin.from("labour_deployments").select("id, effective_from").eq("labour_worker_id", id).eq("organization_id", worker.organization_id).gt("effective_from", correctedDate).neq("id", deploymentId).order("effective_from", { ascending: true }).limit(1).maybeSingle(),
       access.admin.from("labour_attendance").select("id", { count: "exact", head: true }).eq("deployment_id", deploymentId),
       access.admin.from("labour_attendance_submission_version_rows").select("id", { count: "exact", head: true }).eq("deployment_id", deploymentId),
     ]);
@@ -58,6 +58,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       .update({ effective_from: correctedDate, updated_at: new Date().toISOString(), updated_by: actor.id, updated_by_name: actorName, updated_by_email: actor.email || null })
       .eq("id", deploymentId)
       .eq("labour_worker_id", id)
+      .eq("organization_id", worker.organization_id)
       .select("id, effective_from")
       .single();
     if (updateError) throw updateError;

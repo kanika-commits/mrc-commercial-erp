@@ -10,7 +10,9 @@ import { useHrLookups } from "@/components/hr/useHrLookups";
 
 export default function NewEmployeePage() {
   const router = useRouter();
-  const lookups = useHrLookups();
+  // Manager lookup is optional for a new employee. Avoid blocking the create
+  // form on the full employee list; the edit flow loads managers when needed.
+  const lookups = useHrLookups({ includeEmployees: false });
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [success, setSuccess] = useState("");

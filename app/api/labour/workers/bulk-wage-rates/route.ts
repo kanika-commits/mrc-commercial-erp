@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { actorFields, jsonError, loadScopedWorker, requireLabourPermission } from "@/app/api/labour/_shared";
+import { actorFields, jsonError, loadScopedWorker, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { normalizeText } from "@/lib/labour/constants";
 import { overlapsDateRange } from "@/lib/labour/operations";
 
@@ -79,7 +79,7 @@ async function buildPreviewRow(access: any, workerId: string, effectiveFrom: str
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_workers", "change_rate");
+    const access = await requireLabourTenantPermission(request, "labour_workers", "change_rate");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     const mode = payload.mode === "commit" ? "commit" : "preview";
@@ -117,8 +117,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, selected: workerIds.length, will_update: previewRows.length, unchanged: 0, errors: [], rows: previewRows });
     }
 
+    const organizationId = access.tenantContext?.organizationId || (Array.isArray(access.organizationScope) ? access.organizationScope[0] : null);
+    if (!organizationId) return jsonError("Tenant context could not be verified.", 403);
     const actor = actorFields(access.auth, "created");
     const { data: committed, error: commitError } = await access.admin.rpc("bulk_update_labour_daily_rates_atomic", {
+      p_organization_id: organizationId,
       p_worker_ids: workerIds,
       p_base_rate: newRate,
       p_effective_from: effectiveFrom,

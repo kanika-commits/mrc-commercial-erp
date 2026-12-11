@@ -20,17 +20,23 @@ const APPROVAL_PERMISSIONS = [
 ];
 
 export async function GET(request: Request) {
+  const startedAt = Date.now();
+  console.info("[G-runtime] approvals GET start");
   try {
     const auth = await requireAnyPermission(request, APPROVAL_PERMISSIONS);
+    console.info(`[G-runtime] approvals auth ${Date.now() - startedAt}ms`);
     if ("response" in auth) return auth.response;
 
     const admin = adminClient();
+    console.info(`[G-runtime] approvals scope start ${Date.now() - startedAt}ms`);
     const { organizationScope, assignments } = await loadApprovalScope(admin, auth);
+    console.info(`[G-runtime] approvals scope complete ${Date.now() - startedAt}ms`);
     const allowedWorkOrderIds = await loadAllowedWorkOrderIds(
       admin,
       organizationScope,
       assignments,
     );
+    console.info(`[G-runtime] approvals allowed work orders ${Date.now() - startedAt}ms count=${allowedWorkOrderIds?.length || 0}`);
 
     const canLoadApprovals = canAny(auth.permissions, "ra_approval", [
       "view",
@@ -119,6 +125,7 @@ export async function GET(request: Request) {
       safeQuery(debitQuery),
       safeQuery(creditQuery),
     ]);
+    console.info(`[G-runtime] approvals approval queries complete ${Date.now() - startedAt}ms`);
 
     const workOrderIds = Array.from(
       new Set(
@@ -181,7 +188,9 @@ export async function GET(request: Request) {
           : null,
       ),
     ]);
+    console.info(`[G-runtime] approvals lookups complete ${Date.now() - startedAt}ms`);
 
+    console.info(`[G-runtime] approvals complete ${Date.now() - startedAt}ms`);
     return NextResponse.json({
       bills: raBills,
       debitNotes,

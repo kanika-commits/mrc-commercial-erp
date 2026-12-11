@@ -6,6 +6,7 @@ import {
   isInOrganizationScope,
   loadActorOrganizationScope,
 } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 const MODULE_CODE = "hr_departments";
 
@@ -36,6 +37,8 @@ export async function PUT(
     const status = String(payload.status || "active").trim() || "active";
     const admin = adminClient();
     const organizationScope = await loadActorOrganizationScope(admin, auth);
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
 
     if (!departmentName) {
       return NextResponse.json(
@@ -56,7 +59,7 @@ export async function PUT(
       return NextResponse.json({ error: "Department was not found." }, { status: 404 });
     }
 
-    if (!isInOrganizationScope(organizationScope, department.organization_id)) {
+    if (department.organization_id !== tenant.organizationId || !isInOrganizationScope(organizationScope, department.organization_id)) {
       return NextResponse.json(
         { error: "You do not have access to this organization." },
         { status: 403 }
@@ -90,7 +93,8 @@ export async function PUT(
         status,
         updated_at: new Date().toISOString(),
       })
-      .eq("id", id);
+      .eq("id", id)
+      .eq("organization_id", department.organization_id);
 
     if (error) throw error;
 
@@ -117,6 +121,8 @@ export async function DELETE(
     const { id } = await context.params;
     const admin = adminClient();
     const organizationScope = await loadActorOrganizationScope(admin, auth);
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
 
     const { data: department, error: departmentError } = await admin
       .from("hr_departments")
@@ -130,7 +136,7 @@ export async function DELETE(
       return NextResponse.json({ error: "Department was not found." }, { status: 404 });
     }
 
-    if (!isInOrganizationScope(organizationScope, department.organization_id)) {
+    if (department.organization_id !== tenant.organizationId || !isInOrganizationScope(organizationScope, department.organization_id)) {
       return NextResponse.json(
         { error: "You do not have access to this organization." },
         { status: 403 }
@@ -155,7 +161,8 @@ export async function DELETE(
     const { error } = await admin
       .from("hr_departments")
       .update({ status: "deleted", updated_at: new Date().toISOString() })
-      .eq("id", id);
+      .eq("id", id)
+      .eq("organization_id", department.organization_id);
 
     if (error) throw error;
 

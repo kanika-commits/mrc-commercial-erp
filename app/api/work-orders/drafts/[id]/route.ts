@@ -3,6 +3,7 @@ import { PDFDocument } from "pdf-lib";
 import { readWorkOrderDraftSelections } from "@/lib/workOrderDraftSelections";
 import { loadAuthorizedWorkOrderDraft } from "@/lib/serverWorkOrderDraft";
 import { isInOrganizationScope, resolveWriteOrganizationId } from "@/lib/serverOrganizationScope";
+import { trackHrLabourRecordIfActive, trackHrLabourStorageObjectIfActive } from "@/lib/disposableHrLabourCleanup.server";
 
 const text = (value: unknown) => String(value ?? "").trim();
 const types = new Set(["Consultant", "Contractor (Labour)", "Contractor (SITC)", "Daily Wage", "Rental"]);
@@ -12,8 +13,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const result = await loadAuthorizedWorkOrderDraft(request, (await params).id);
     if ("response" in result) return result.response;
     const [vendorResult, itemsResult] = await Promise.all([
-      result.admin.from("work_order_vendors").select("vendor_id,vendor_role").eq("work_order_id", result.data.id).eq("is_primary", true).maybeSingle(),
-      result.admin.from("work_order_items").select("*").eq("work_order_id", result.data.id).order("sort_order"),
+      result.admin.from("work_order_vendors").select("vendor_id,vendor_role").eq("work_order_id", result.data.id).eq("organization_id", result.tenant.organizationId).eq("is_primary", true).maybeSingle(),
+      result.admin.from("work_order_items").select("*").eq("work_order_id", result.data.id).eq("organization_id", result.tenant.organizationId).order("sort_order"),
     ]);
     if (vendorResult.error || itemsResult.error) throw vendorResult.error || itemsResult.error;
     const selections = readWorkOrderDraftSelections(result.data);
@@ -60,9 +61,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const exclusions = Array.isArray(keyTerms.exclusions) ? keyTerms.exclusions.map(text).filter(Boolean) : [];
   if (type !== "Daily Wage" && (!inclusions.length || !exclusions.length)) return NextResponse.json({ error: "At least one Mandatory Inclusion and one Mandatory Exclusion are required." }, { status: 400 });
   const [companyResult, siteResult, vendorResult] = await Promise.all([
-    result.admin.from("companies").select("id,organization_id").eq("id", text(payload.company_id)).maybeSingle(),
-    result.admin.from("sites").select("id,organization_id,company_id").eq("id", text(payload.site_id)).maybeSingle(),
-    result.admin.from("vendors").select("id,organization_id").eq("id", text(payload.vendor_id)).maybeSingle(),
+    result.admin.from("companies").select("id,organization_id").eq("id", text(payload.company_id)).eq("organization_id", result.tenant.organizationId).maybeSingle(),
+    result.admin.from("sites").select("id,organization_id,company_id").eq("id", text(payload.site_id)).eq("organization_id", result.tenant.organizationId).maybeSingle(),
+    result.admin.from("vendors").select("id,organization_id").eq("id", text(payload.vendor_id)).eq("organization_id", result.tenant.organizationId).maybeSingle(),
   ]);
   if (companyResult.error || siteResult.error || vendorResult.error) throw companyResult.error || siteResult.error || vendorResult.error;
   const company = companyResult.data, site = siteResult.data, vendor = vendorResult.data;
@@ -108,8 +109,13 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   };
   const { data: updated, error: updateError } = await result.admin.from("work_orders").update({ wo_number: number, wo_type: type, description: text(payload.description) || null, wo_date: text(payload.wo_date), status: "active", approval_status: action ? "pending" : (result.data.approval_status === "sent_back" ? "sent_back" : "draft"), wo_value: basic, gst_percent: Number(payload.gst_percent || 0), total_basic_amount: basic, total_gst_amount: gst, total_amount: basic + gst, standard_terms_snapshot: payload.standard_terms_snapshot || result.data.standard_terms_snapshot, delivery_snapshot: persistedDeliverySnapshot, work_order_key_terms: { inclusions, exclusions, additional: Array.isArray(keyTerms.additional) ? keyTerms.additional : [] }, letterhead_snapshot: payload.letterhead_snapshot || result.data.letterhead_snapshot }).eq("id", result.data.id).eq("organization_id", result.data.organization_id).in("approval_status", ["draft", "sent_back"]).select("id,organization_id,wo_number,approval_status,total_basic_amount,total_gst_amount,total_amount").single();
   if (updateError) throw updateError;
-  const deleted = await result.admin.from("work_order_items").delete().eq("work_order_id", result.data.id); if (deleted.error) throw deleted.error;
+  const deleted = await result.admin.from("work_order_items").delete().eq("work_order_id", result.data.id).eq("organization_id", result.tenant.organizationId); if (deleted.error) throw deleted.error;
   const inserted = await result.admin.from("work_order_items").insert(normalized); if (inserted.error) throw inserted.error;
-  if (action) { const document = await result.admin.from("work_order_documents").insert({ organization_id: updated.organization_id, work_order_id: result.data.id, file_name: `${updated.wo_number}-reviewed-package.pdf`, file_url: reviewedPdfPath, file_path: reviewedPdfPath, uploaded_at: new Date().toISOString(), drive_sync_key: "pilot-reviewed-pdf", drive_sync_status: "succeeded" }); if (document.error) throw document.error; }
+  if (action) {
+    const document = await result.admin.from("work_order_documents").insert({ organization_id: updated.organization_id, work_order_id: result.data.id, file_name: `${updated.wo_number}-reviewed-package.pdf`, file_url: reviewedPdfPath, file_path: reviewedPdfPath, uploaded_at: new Date().toISOString(), drive_sync_key: "pilot-reviewed-pdf", drive_sync_status: "pending" }).select("id").single();
+    if (document.error) throw document.error;
+    await trackHrLabourRecordIfActive(result.admin, updated.organization_id, "work_order_documents", document.data.id);
+    await trackHrLabourStorageObjectIfActive(result.admin, updated.organization_id, "work-order-documents", reviewedPdfPath);
+  }
   return NextResponse.json({ workOrder: updated, ...(action ? { submitted: true } : { draft: true }) });
 }

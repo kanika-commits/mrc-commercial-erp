@@ -14,6 +14,7 @@ import { daysBefore, isAfterLabourDayEndLockCutoff, isAfterLabourPolicyLockCutof
 import { optionalFormattedAadhaar } from "@/lib/utils/aadhaar";
 import { hasActiveSiteHrAssignment } from "@/lib/serverSiteHr";
 import { supabaseServerFetch } from "@/lib/serverSupabase";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 export const LABOUR_DOCUMENT_BUCKET = "labour-documents";
 
@@ -29,10 +30,15 @@ export function jsonError(message: string, status = 400) {
 }
 
 export function hasLabourPermission(access: Pick<LabourAccess, "auth">, moduleCode: string, actionCode: string) {
+  // A tenant Super Admin has broad access only after requireLabourTenantPermission
+  // has established the selected organization and module entitlement. This keeps
+  // the role's broad access organization-scoped without requiring global or
+  // organization_id-null permission rows for every labour sub-action.
+  if (access.auth.roleCodes.includes("super_admin")) return true;
   return (access.auth.permissions || []).some((permission: any) =>
     permission.allowed === true &&
-    ((permission.module_code === "*" && permission.action_code === "*") ||
-      (permission.module_code === moduleCode && permission.action_code === actionCode)),
+    permission.module_code === moduleCode &&
+    permission.action_code === actionCode,
   );
 }
 
@@ -43,6 +49,20 @@ export async function requireLabourPermission(request: Request, moduleCode: stri
   const organizationScope = await loadActorOrganizationScope(admin, auth);
   const assignments = await loadCompanySiteAssignments(admin, auth, organizationScope);
   return { auth, admin, organizationScope, assignments } satisfies LabourAccess;
+}
+
+export async function requireLabourTenantPermission(request: Request, moduleCode: string, actionCode: string) {
+  const access = await requireLabourPermission(request, moduleCode, actionCode);
+  if ("response" in access) return access;
+  const tenant = access.auth.tenantContext || await resolveTenantContextForRequest(access.admin, request, access.auth.user);
+  if (!tenant?.organizationId) {
+    return { response: NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 }) } as const;
+  }
+  if (!isInOrganizationScope(access.organizationScope, tenant.organizationId)) {
+    return { response: NextResponse.json({ error: "Tenant is outside your organization access." }, { status: 403 }) } as const;
+  }
+  const assignments = await loadCompanySiteAssignments(access.admin, access.auth, [tenant.organizationId], tenant.organizationId);
+  return { ...access, organizationScope: [tenant.organizationId], assignments, tenantContext: tenant };
 }
 
 export type LabourAccess = {
@@ -56,15 +76,18 @@ export async function loadCompanySiteAssignments(
   admin: any,
   auth: Pick<ServerPermissionContext, "user" | "roleCodes">,
   organizationScope: OrganizationScope,
+  organizationId?: string,
 ): Promise<{ companyIds: string[] | null; siteIds: string[] | null }> {
-  if (organizationScope === null || auth.roleCodes.includes("super_admin")) {
+  if (organizationScope === null || auth.roleCodes.some((roleCode) => ["super_admin", "platform_owner"].includes(roleCode))) {
     return { companyIds: null, siteIds: null };
   }
 
-  const { data, error } = await admin
+  let query = admin
     .from("user_access_assignments")
     .select("company_id, site_id")
     .eq("user_id", auth.user.id);
+  if (organizationId) query = query.eq("organization_id", organizationId);
+  const { data, error } = await query;
 
   if (error) throw error;
 
@@ -183,12 +206,25 @@ export type LabourSiteAttendancePolicySummary = {
   attendance_system: "standard" | "site_in_engineer" | "unconfigured";
 };
 
+function isOptionalAttendancePolicyMissing(error: any) {
+  return ["42703", "42P01", "PGRST205"].includes(String(error?.code || "")) ||
+    /schema cache|does not exist/i.test(String(error?.message || ""));
+}
+
 export async function loadResolvedLabourSitePairs(access: LabourAccess): Promise<{
   companies: any[];
   sites: any[];
   site_attendance_policies: LabourSiteAttendancePolicySummary[];
   company_site_pairs: ResolvedLabourSitePair[];
 }> {
+  let accessPairsQuery: any = access.admin
+    .from("user_access_assignments")
+    .select("organization_id, company_id, site_id")
+    .eq("user_id", access.auth.user.id);
+  if (access.organizationScope !== null) {
+    accessPairsQuery = accessPairsQuery.in("organization_id", access.organizationScope);
+  }
+
   const [companiesResult, sitesResult, policiesResult, accessPairsResult] = await Promise.all([
     applyOrganizationScope(
       access.admin
@@ -217,14 +253,11 @@ export async function loadResolvedLabourSitePairs(access: LabourAccess): Promise
     ) || Promise.resolve({ data: [], error: null }),
     access.assignments.companyIds === null && access.assignments.siteIds === null
       ? Promise.resolve({ data: [], error: null })
-      : access.admin
-        .from("user_access_assignments")
-        .select("company_id, site_id")
-        .eq("user_id", access.auth.user.id),
+      : accessPairsQuery,
   ]);
   if (companiesResult.error) throw companiesResult.error;
   if (sitesResult.error) throw sitesResult.error;
-  if (policiesResult.error && policiesResult.error.code !== "42703" && policiesResult.error.code !== "42P01") throw policiesResult.error;
+  if (policiesResult.error && !isOptionalAttendancePolicyMissing(policiesResult.error)) throw policiesResult.error;
   if (accessPairsResult.error) throw accessPairsResult.error;
 
   const accessPairs = accessPairsResult.data || [];
@@ -315,6 +348,7 @@ export async function validateWorkOrder(access: LabourAccess, organizationId: st
     .from("work_orders")
     .select("id, organization_id, company_id, site_id, status, approval_status")
     .eq("id", id)
+    .eq("organization_id", organizationId)
     .maybeSingle();
   if (error) throw error;
   if (!data || data.organization_id !== organizationId || data.company_id !== companyId || data.site_id !== siteId || data.status !== "active") {
@@ -381,6 +415,7 @@ export async function validateTrade(access: LabourAccess, organizationId: string
     .from("labour_trades")
     .select("id, organization_id, trade_name, trade_code, status")
     .eq("id", id)
+    .eq("organization_id", organizationId)
     .maybeSingle();
   if (error) throw error;
   if (!data || data.organization_id !== organizationId || data.status !== "active") {
@@ -606,7 +641,7 @@ export async function loadLabourAttendanceDateAuthority(access: LabourAccess, in
   const { data: latestSubmitted, error } = input.period?.id
     ? await access.admin
         .from("labour_attendance_submission_versions")
-        .select("id,status,submission_version,submitted_at,submitted_by,submitted_by_name,submitted_by_email,provenance")
+        .select("id,status,submission_version,submitted_at,submitted_by,submitted_by_name,submitted_by_email")
         .eq("period_id", input.period.id)
         .eq("attendance_date", input.attendanceDate)
         .eq("status", "submitted")
@@ -1030,7 +1065,7 @@ export async function loadLabourEditLockBlocker(access: LabourAccess, input: {
 }
 
 export function isGlobalOrSuperAdmin(access: LabourAccess) {
-  return access.organizationScope === null || access.auth.roleCodes.includes("super_admin");
+  return access.organizationScope === null || access.auth.roleCodes.some((roleCode) => ["super_admin", "platform_owner"].includes(roleCode));
 }
 
 export function actorCanEditAttendanceDate(
@@ -1078,11 +1113,13 @@ export async function loadScopedContractor(access: LabourAccess, contractorId: s
 }
 
 export async function loadScopedLabourImportBatch(access: LabourAccess, batchId: string) {
-  const { data, error } = await access.admin
+  let query = access.admin
     .from("labour_import_batches")
     .select("*")
-    .eq("id", batchId)
-    .maybeSingle();
+    .eq("id", batchId);
+  const scoped = applyOrganizationScope(query, access.organizationScope);
+  if (!scoped) return null;
+  const { data, error } = await scoped.maybeSingle();
   if (error) throw error;
   if (!data) return null;
   if (access.organizationScope !== null && !access.organizationScope.includes(data.organization_id)) return null;
@@ -1097,6 +1134,7 @@ export async function assertSameOrgVendor(access: LabourAccess, organizationId: 
     .from("vendors")
     .select("id, organization_id, vendor_name, pan, gstin, status")
     .eq("id", vendorId)
+    .eq("organization_id", organizationId)
     .maybeSingle();
   if (error) throw error;
   if (!data || data.organization_id !== organizationId || !isInOrganizationScope(access.organizationScope, data.organization_id)) {

@@ -818,7 +818,7 @@ function presenceSummaryForSessions(sessions: any[]) {
   };
 }
 
-async function loadPresence(admin: any, account: any, activityUsers: any[], userFilter = "") {
+async function loadPresence(admin: any, account: any, activityUsers: any[], userFilter = "", organizationId?: string) {
   const scopedOrganizations = account.roleCodes.includes("platform_owner") ? [] : account.organizations || [];
   if (!account.roleCodes.includes("platform_owner") && scopedOrganizations.length === 0) {
     return { byUser: new Map<string, any>(), onlineUsers: [], sessionUsers: [] };
@@ -832,6 +832,7 @@ async function loadPresence(admin: any, account: any, activityUsers: any[], user
     .order("last_seen_at", { ascending: false })
     .limit(500);
   if (!account.roleCodes.includes("platform_owner")) onlineQuery = onlineQuery.in("organization_id", scopedOrganizations);
+  if (organizationId) onlineQuery = onlineQuery.eq("organization_id", organizationId);
 
   let sessionQuery = admin
     .from("user_session_activity")
@@ -839,6 +840,7 @@ async function loadPresence(admin: any, account: any, activityUsers: any[], user
     .order("last_seen_at", { ascending: false })
     .limit(FETCH_LIMIT);
   if (!account.roleCodes.includes("platform_owner")) sessionQuery = sessionQuery.in("organization_id", scopedOrganizations);
+  if (organizationId) sessionQuery = sessionQuery.eq("organization_id", organizationId);
 
   const [onlineResult, sessionResult] = await Promise.all([onlineQuery, sessionQuery]);
   if (onlineResult.error) throw onlineResult.error;
@@ -987,8 +989,7 @@ export async function GET(request: Request) {
 
     const account = await loadActiveAccountContext(admin, user);
     if ("response" in account) return account.response;
-    const allowed = account.roleCodes.includes("platform_owner") || account.roleCodes.includes("super_admin");
-    if (!allowed) return jsonError("Only Platform Owner and Super Admin can view system activity.", 403);
+    if (!account.roleCodes.includes("platform_owner")) return jsonError("Only Platform Owner can view system activity.", 403);
 
     const { searchParams } = new URL(request.url);
     const page = numberParam(searchParams.get("page"), 1);
@@ -997,10 +998,15 @@ export async function GET(request: Request) {
     const dateTo = text(searchParams.get("date_to"));
     const userFilter = safeLike(text(searchParams.get("user")));
     const mode = text(searchParams.get("mode"));
+    const organizationId = text(searchParams.get("organization_id"));
+    if (!organizationId) return jsonError("An organization_id is required.", 400);
+    const { data: selectedOrganization, error: selectedOrganizationError } = await admin.from("organizations").select("id, status").eq("id", organizationId).eq("status", "active").maybeSingle();
+    if (selectedOrganizationError) throw selectedOrganizationError;
+    if (!selectedOrganization) return jsonError("The selected organization is not active or does not exist.", 404);
 
     if (mode === "presence") {
       const userIds = unique(text(searchParams.get("user_ids")).split(","));
-      const presence = await loadPresence(admin, account, userIds.map((user_id) => ({ user_id })));
+      const presence = await loadPresence(admin, account, userIds.map((user_id) => ({ user_id })), "", organizationId);
       return NextResponse.json({
         online_users: presence.onlineUsers,
         users_presence: Object.fromEntries(Array.from(presence.byUser.entries())),
@@ -1025,8 +1031,8 @@ export async function GET(request: Request) {
         const emptySummary = buildSelectedSummary([]);
         return NextResponse.json({ users: [], online_users: [], selected_summary: emptySummary, today_summary: emptySummary, total_users: 0, page, page_size: pageSize, has_more: false, login_logout_tracking_enabled: true, online_threshold_minutes: ONLINE_THRESHOLD_MS / 60000 });
       }
-      auditQuery = auditQuery.in("organization_id", account.organizations);
-    }
+      auditQuery = auditQuery.eq("organization_id", organizationId);
+    } else auditQuery = auditQuery.eq("organization_id", organizationId);
     if (userFilter) auditQuery = auditQuery.or(`created_by_name.ilike.%${userFilter}%,created_by_email.ilike.%${userFilter}%`);
 
     let deletedQuery = admin
@@ -1036,7 +1042,7 @@ export async function GET(request: Request) {
       .gte("deleted_at", window.start)
       .lte("deleted_at", window.end)
       .limit(FETCH_LIMIT);
-    if (!account.roleCodes.includes("platform_owner")) deletedQuery = deletedQuery.in("organization_id", account.organizations);
+    deletedQuery = deletedQuery.eq("organization_id", organizationId);
     if (userFilter) deletedQuery = deletedQuery.or(`deleted_by_name.ilike.%${userFilter}%,deleted_by_email.ilike.%${userFilter}%`);
 
     // Pilot approval decisions are recorded in the immutable review-audit table.
@@ -1048,7 +1054,7 @@ export async function GET(request: Request) {
       .lte("created_at", window.end)
       .order("created_at", { ascending: false })
       .limit(FETCH_LIMIT);
-    if (!account.roleCodes.includes("platform_owner")) pilotReviewQuery = pilotReviewQuery.in("organization_id", account.organizations);
+    pilotReviewQuery = pilotReviewQuery.eq("organization_id", organizationId);
 
     const [auditResult, deletedResult, pilotReviewResult] = await Promise.all([auditQuery, deletedQuery, pilotReviewQuery]);
     const failedSources = [
@@ -1058,7 +1064,7 @@ export async function GET(request: Request) {
     ].filter(Boolean) as string[];
     const coreSourceFailure = Boolean(auditResult.error && deletedResult.error);
     if (coreSourceFailure) {
-      const presence = await loadPresence(admin, account, [], userFilter);
+      const presence = await loadPresence(admin, account, [], userFilter, organizationId);
       return NextResponse.json({
         users: [],
         online_users: presence.onlineUsers,
@@ -1108,7 +1114,7 @@ export async function GET(request: Request) {
       ...deletedRows.map((row: any) => mapDeletedRow(row, resolveActor)),
     ].sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
     const groupedUsers = groupByUser(activities);
-    const presence = await loadPresence(admin, account, groupedUsers, userFilter);
+    const presence = await loadPresence(admin, account, groupedUsers, userFilter, organizationId);
     const selectedSummary = buildSelectedSummary(activities);
     const users = mergeActivityAndSessionUsers(groupedUsers, presence);
     const start = (page - 1) * pageSize;

@@ -11,6 +11,7 @@ export const ORGANIZATION_SUPER_ADMIN_MODULE_ACTIONS: Record<string, string[]> =
   roles: ["view", "add"],
   permissions: ["view", "edit"],
   work_orders: ["view", "add", "edit", "delete", "approve", "reject"],
+  work_order_forms: ["view", "add", "edit"],
   wo_approval: ["view", "approve", "reject"],
   hr_employees: ["view", "add", "edit", "delete", "upload", "export"],
   reimbursements: ["view", "add", "edit", "delete", "upload", "submit", "approve", "reject", "mark_paid", "export"],
@@ -37,6 +38,7 @@ export const ORGANIZATION_SUPER_ADMIN_MODULE_ACTIONS: Record<string, string[]> =
   // only on the selected organization's Super Admin role; they are not a
   // wildcard and do not grant access to real organizations implicitly.
   ra_bills: ["view", "add", "edit", "delete", "approve", "reject"],
+  ra_bill_forms: ["view", "add", "edit"],
   ra_approval: ["view", "approve", "reject"],
   invoices: ["view", "add", "edit", "delete", "approve", "reject", "itc_claim"],
   itc_claims: ["view", "approve", "reject"],
@@ -80,8 +82,12 @@ export async function ensureOrganizationSuperAdminModulePermissions(
   admin: AdminClient,
   organizationId: string,
   moduleCode: string,
+  requestedActions?: string[],
 ) {
-  const actions = ORGANIZATION_SUPER_ADMIN_MODULE_ACTIONS[moduleCode] || [];
+  const configuredActions = ORGANIZATION_SUPER_ADMIN_MODULE_ACTIONS[moduleCode] || [];
+  const actions = requestedActions
+    ? requestedActions.filter((action) => configuredActions.includes(action))
+    : configuredActions;
   if (actions.length === 0) return;
 
   const roles = await admin

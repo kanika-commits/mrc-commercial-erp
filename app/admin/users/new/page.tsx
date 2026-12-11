@@ -2,13 +2,16 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { sortCompanies } from "@/lib/companyOrdering";
 import { supabase } from "@/lib/supabase";
 import LinkedEmployeeSelector from "@/components/admin/LinkedEmployeeSelector";
 
 export default function NewUserPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const disposableRunId = searchParams.get("disposable_run_id") || "";
+  const disposableOrganizationId = searchParams.get("disposable_organization_id") || "";
 
   const [roles, setRoles] = useState<any[]>([]);
   const [organizations, setOrganizations] = useState<any[]>([]);
@@ -167,6 +170,13 @@ export default function NewUserPage() {
     [filteredSites, unassignedSites]
   );
 
+  const visibleRoles = useMemo(
+    () => selectedOrganizationIds.length
+      ? roles.filter((role) => selectedOrganizationIds.includes(role.organization_id))
+      : roles,
+    [roles, selectedOrganizationIds],
+  );
+
   function selectVisibleSites() {
     setSelectedSiteIds((prev) => Array.from(new Set([...prev, ...visibleSiteIds])));
   }
@@ -190,10 +200,6 @@ export default function NewUserPage() {
         throw new Error("Your session expired. Please log in again.");
       }
 
-      if (!linkedEmployeeId) {
-        throw new Error("Select a linked employee.");
-      }
-
       const response = await fetch("/api/admin/create-user", {
         method: "POST",
         headers: {
@@ -208,7 +214,13 @@ export default function NewUserPage() {
           organization_ids: selectedOrganizationIds,
           company_ids: selectedCompanyIds,
           site_ids: selectedSiteIds,
-          linked_employee_id: linkedEmployeeId,
+          linked_employee_id: linkedEmployeeId || null,
+          ...(disposableRunId && disposableOrganizationId
+            ? {
+                disposable_run_id: disposableRunId,
+                disposable_organization_id: disposableOrganizationId,
+              }
+            : {}),
         }),
       });
 
@@ -249,13 +261,20 @@ export default function NewUserPage() {
         </div>
       )}
 
+      {disposableRunId && disposableOrganizationId && (
+        <div className="rounded-lg border border-blue-300 bg-blue-50 p-3 text-sm text-blue-800">
+          Run-scoped disposable provisioning is active for this exact organization and run.
+          Pre-existing user rows will be refused rather than overwritten.
+        </div>
+      )}
+
       <LinkedEmployeeSelector
         employees={employeeOptions}
         value={linkedEmployeeId}
         onChange={setLinkedEmployeeId}
         search={employeeSearch}
         onSearchChange={setEmployeeSearch}
-        required
+        required={false}
         disabled={saving}
       />
 
@@ -306,7 +325,7 @@ export default function NewUserPage() {
         <h2 className="mb-4 text-xl font-semibold">Roles</h2>
 
         <div className="grid gap-3 md:grid-cols-2">
-          {roles.map((role) => (
+          {visibleRoles.map((role) => (
             <label key={role.id} className="flex items-center gap-2 rounded border p-3">
               <input
                 type="checkbox"

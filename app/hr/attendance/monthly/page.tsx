@@ -52,7 +52,16 @@ export default function MonthlyAttendancePage() {
     apiFetch("/api/hr/attendance/lookups")
       .then((payload) => {
         if (!active) return;
-        setLookups({ companies: payload.companies || [], sites: payload.sites || [], error: "" });
+        const companies = Array.isArray(payload?.companies)
+          ? payload.companies
+          : Array.isArray(payload?.companies?.companies) ? payload.companies.companies : [];
+        const sites = Array.isArray(payload?.sites)
+          ? payload.sites
+          : Array.isArray(payload?.sites?.sites) ? payload.sites.sites : [];
+        setCompanyId("");
+        setSiteId("");
+        setResult(null);
+        setLookups({ companies, sites, error: "" });
       })
       .catch((error: any) => {
         if (!active) return;

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   jsonError,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   resolveOrganizationId,
   validateLabourCompanySiteIndependent,
 } from "@/app/api/labour/_shared";
@@ -509,7 +509,7 @@ async function processWithConcurrency<T, R>(items: T[], limit: number, worker: (
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_workers", "add");
+    const access = await requireLabourTenantPermission(request, "labour_workers", "add");
     if ("response" in access) return access.response;
     const formData = await request.formData();
     const organizationId = await resolveOrganizationId(access, normalizeText(formData.get("organization_id")));

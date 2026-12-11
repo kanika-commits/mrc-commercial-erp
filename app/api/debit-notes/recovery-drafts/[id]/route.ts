@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { adminClient, jsonError } from "@/lib/serverProcurementAccess";
 import { requirePermission } from "@/lib/serverPermissions";
 import { isInOrganizationScope, loadActorOrganizationScope } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 const editable = ["debit_note_number", "debit_note_date", "debit_note_type", "reason"] as const;
 
@@ -9,12 +10,15 @@ async function loadDraft(request: Request, id: string) {
   const auth = await requirePermission(request, "debit_notes", "edit");
   if ("response" in auth) return { response: auth.response } as const;
   const admin = adminClient();
+  const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+  if (!tenant) return { response: jsonError("Tenant context could not be verified.", 403) } as const;
   const { data: note, error } = await admin.from("debit_notes").select("*").eq("id", id).maybeSingle();
   if (error) throw error;
   if (!note) return { response: jsonError("Debit Note draft was not found.", 404) } as const;
   if (note.is_deleted || String(note.status || "").toLowerCase() !== "draft" || String(note.approval_status || "").toLowerCase() === "rejected" || !note.source_purchase_order_id) return { response: jsonError("Only active contractor-recovery Debit Note drafts are editable.", 409) } as const;
   const scope = await loadActorOrganizationScope(admin, auth);
   if (!isInOrganizationScope(scope, note.organization_id)) return { response: jsonError("You do not have access to this organization.", 403) } as const;
+  if (tenant.organizationId !== note.organization_id) return { response: jsonError("You do not have access to this organization.", 403) } as const;
   const { data: po, error: poError } = await admin.from("procurement_purchase_orders").select("id,organization_id,company_id,site_id,purpose,recovery_work_order_id,total_basic_amount,total_gst_amount,total_amount,po_number").eq("id", note.source_purchase_order_id).eq("organization_id", note.organization_id).maybeSingle();
   if (poError) throw poError;
   if (!po || po.purpose !== "Recover from contractor" || po.recovery_work_order_id !== note.work_order_id) return { response: jsonError("The Debit Note source Purchase Order linkage is invalid.", 409) } as const;

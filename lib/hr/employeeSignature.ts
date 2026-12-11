@@ -22,17 +22,27 @@ export async function getEmployeeSignatureBlock(
   admin: AdminClient,
   input: { employeeId?: string | null; userId?: string | null; signatureProfileId?: string | null; expiresIn?: number; includeSignedUrl?: boolean },
 ): Promise<EmployeeSignatureBlock | null> {
+  let linkedEmail: string | null = null;
+  if (input.userId) {
+    const { data: profile, error: profileError } = await admin
+      .from("profiles")
+      .select("email")
+      .eq("id", input.userId)
+      .maybeSingle();
+    if (profileError) throw profileError;
+    linkedEmail = profile?.email || null;
+  }
   let query = admin
     .from("hr_employees")
-    .select("id, user_id, employee_code, employee_name, organization_id, company:companies(company_name), site:sites(site_name), department:hr_departments(department_name), designation:hr_designations(designation_name)")
+    .select("id, email, employee_code, employee_name, organization_id, company:companies!hr_employees_company_organization_fkey(company_name), site:sites!hr_employees_site_organization_fkey(site_name), department:hr_departments!hr_employees_department_organization_fkey(department_name), designation:hr_designations!hr_employees_designation_organization_fkey(designation_name)")
     .neq("status", "deleted")
     .limit(1)
     .maybeSingle();
 
   if (input.employeeId) {
     query = query.eq("id", input.employeeId);
-  } else if (input.userId) {
-    query = query.eq("user_id", input.userId);
+  } else if (linkedEmail) {
+    query = query.eq("email", linkedEmail);
   } else {
     return null;
   }
@@ -62,7 +72,7 @@ export async function getEmployeeSignatureBlock(
 
   return {
     employeeId: employee.id,
-    userId: employee.user_id || null,
+    userId: input.userId || null,
     employeeName: employee.employee_name || null,
     employeeCode: employee.employee_code || null,
     designation: employee.designation?.designation_name || null,

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { audit, jsonError, requireLabourPermission } from "@/app/api/labour/_shared";
+import { audit, jsonError, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { calculateDailyWage, monthStart, shiftHoursFromTimes } from "@/lib/labour/operations";
 import { applyCompanySiteScope } from "@/app/api/labour/_shared";
 import { applyOrganizationScope } from "@/lib/serverOrganizationScope";
@@ -22,7 +22,7 @@ function monthEnd(periodMonth: string) {
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, "labour_wages", "add");
+    const access = await requireLabourTenantPermission(request, "labour_wages", "add");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const wagePeriod = await loadWagePeriod(access, id);
@@ -181,6 +181,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       review_required: linePayloads.filter((row: any) => row.calculation_details?.review_required).length,
     };
     const { error: replaceError } = await access.admin.rpc("replace_labour_wage_lines", {
+      p_organization_id: wagePeriod.organization_id,
       p_wage_period_id: id,
       p_lines: linePayloads,
       p_summary: summary,

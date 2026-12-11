@@ -10,6 +10,7 @@ import {
   loadActorOrganizationScope,
   loadOrganizationScopeForUser,
 } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 const MODULE_CODE = "payments";
 const DOCUMENT_BUCKET = "payment-documents";
@@ -122,6 +123,11 @@ function normalizeStoragePath(value: string | null) {
   }
 
   return raw;
+}
+
+function paymentDocumentOwned(document: any, payment: any) {
+  const path = normalizeStoragePath(document.file_path || document.file_url);
+  return !path || path.startsWith(`${payment.organization_id}/pending/${payment.id}/`);
 }
 
 function isMissingRelationError(error: any) {
@@ -265,6 +271,8 @@ export async function POST(request: Request) {
       }
 
       const admin = adminClient();
+      const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+      if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
       const { data: account, error: accountError } = await admin
         .from("company_bank_accounts")
         .select("id, organization_id, company_id, status")
@@ -351,6 +359,7 @@ export async function POST(request: Request) {
           { status: 403 }
         );
       }
+      if (tenant.organizationId !== organizationId) return NextResponse.json({ error: "Payment is outside the verified tenant." }, { status: 403 });
 
       if (account.organization_id !== organizationId) {
         return NextResponse.json(
@@ -574,6 +583,8 @@ export async function POST(request: Request) {
     }
 
     const admin = adminClient();
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
 
     const { data: invoice, error: invoiceError } = await admin
       .from("invoices")
@@ -856,6 +867,8 @@ export async function DELETE(request: Request) {
     }
 
     const admin = adminClient();
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
     const permission = await requireDeletePermission(
       admin,
       auth.user,
@@ -895,8 +908,10 @@ export async function DELETE(request: Request) {
         { status: 403 }
       );
     }
+    if (tenant.organizationId !== payment.organization_id) return NextResponse.json({ error: "Payment is outside the verified tenant." }, { status: 403 });
 
     const documents = await loadPaymentDocuments(admin, paymentId);
+    if (documents.some((document: any) => !paymentDocumentOwned(document, payment))) return NextResponse.json({ error: "Payment document ownership could not be verified." }, { status: 403 });
     const filePaths = Array.from(
       new Set(
         documents
@@ -931,7 +946,8 @@ export async function DELETE(request: Request) {
     const { error: deleteError } = await admin
       .from("payments")
       .delete()
-      .eq("id", paymentId);
+      .eq("id", paymentId)
+      .eq("organization_id", payment.organization_id);
 
     if (deleteError) throw deleteError;
 

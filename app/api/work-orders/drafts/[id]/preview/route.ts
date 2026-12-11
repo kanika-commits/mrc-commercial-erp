@@ -8,10 +8,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const result = await loadAuthorizedWorkOrderDraft(request, (await params).id);
     if ("response" in result) return result.response;
     const [companyResult, siteResult, vendorResult, itemsResult] = await Promise.all([
-      result.admin.from("companies").select("company_name").eq("id", result.data.company_id).maybeSingle(),
-      result.admin.from("sites").select("site_name").eq("id", result.data.site_id).maybeSingle(),
-      result.admin.from("work_order_vendors").select("vendor_id,vendor_role,vendors(*)").eq("work_order_id", result.data.id).eq("is_primary", true).maybeSingle(),
-      result.admin.from("work_order_items").select("*").eq("work_order_id", result.data.id).order("sort_order"),
+      result.admin.from("companies").select("company_name").eq("id", result.data.company_id).eq("organization_id", result.tenant.organizationId).maybeSingle(),
+      result.admin.from("sites").select("site_name").eq("id", result.data.site_id).eq("organization_id", result.tenant.organizationId).maybeSingle(),
+      result.admin.from("work_order_vendors").select("vendor_id,vendor_role,vendors(*)").eq("work_order_id", result.data.id).eq("organization_id", result.tenant.organizationId).eq("is_primary", true).maybeSingle(),
+      result.admin.from("work_order_items").select("*").eq("work_order_id", result.data.id).eq("organization_id", result.tenant.organizationId).order("sort_order"),
     ]);
     const queryError = companyResult.error || siteResult.error || vendorResult.error || itemsResult.error;
     if (queryError) throw queryError;

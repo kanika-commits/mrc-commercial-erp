@@ -1,14 +1,15 @@
 import { NextResponse } from "next/server";
-import { requirePermission } from "@/lib/serverPermissions";
 import {
   adminClient,
   calculateTotalAmount,
   ensureEmployeeInScope,
+  ensureExpenseLocationInScope,
   insertStatusHistory,
   isEditableClaim,
   jsonError,
   loadClaimForAccess,
   MODULE_CODE,
+  requireReimbursementPermission,
   normalizeStatus,
   userName,
   withComputedAmounts,
@@ -23,7 +24,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await requirePermission(request, MODULE_CODE, "view");
+    const auth = await requireReimbursementPermission(request, "view");
     if ("response" in auth) return auth.response;
 
     const { id } = await context.params;
@@ -45,7 +46,7 @@ export async function PUT(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await requirePermission(request, MODULE_CODE, "edit");
+    const auth = await requireReimbursementPermission(request, "edit");
     if ("response" in auth) return auth.response;
 
     const { id } = await context.params;
@@ -88,6 +89,12 @@ export async function PUT(
     }
 
     const { employee } = employeeResult;
+    const expenseCompanyId = clean(payload.expense_company_id) || claim.expense_company_id || employee.company_id;
+    const expenseSiteId = clean(payload.expense_site_id) || claim.expense_site_id || employee.site_id || "";
+    if (!expenseCompanyId) return jsonError("Expense company is required.", 400);
+    if (!expenseSiteId) return jsonError("Expense site is required.", 400);
+    const expenseLocation = await ensureExpenseLocationInScope(admin, auth, employee.organization_id, expenseCompanyId, expenseSiteId);
+    if ("error" in expenseLocation) return jsonError(expenseLocation.error || "Selected expense location is not available.", typeof expenseLocation.status === "number" ? expenseLocation.status : 403);
     const { data: duplicate, error: duplicateError } = await admin
       .from("reimbursement_claims")
       .select("id")
@@ -111,6 +118,8 @@ export async function PUT(
         organization_id: employee.organization_id,
         company_id: employee.company_id,
         site_id: employee.site_id || null,
+        expense_company_id: expenseCompanyId,
+        expense_site_id: expenseSiteId,
         employee_id: employee.id,
         claim_number: claimNumber,
         claim_date: claimDate,
@@ -159,7 +168,7 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await requirePermission(request, MODULE_CODE, "delete");
+    const auth = await requireReimbursementPermission(request, "delete");
     if ("response" in auth) return auth.response;
 
     const { id } = await context.params;

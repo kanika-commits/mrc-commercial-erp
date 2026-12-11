@@ -9,6 +9,7 @@ import {
   loadAllowedWorkOrderIds,
   loadApprovalScope,
 } from "@/app/api/approvals/_shared";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 const DOCUMENT_BUCKET = "debit-note-documents";
 
@@ -95,9 +96,11 @@ export async function GET(request: Request) {
     }
 
     const admin = adminClient();
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
     const { data: debitNotes, error: debitNotesError } = await admin
       .from("debit_notes")
-      .select("id, organization_id, work_order_id, company_id, site_id, source_purchase_order_id, source_purchase_order_documents")
+      .select("id, organization_id, work_order_id, source_purchase_order_id, source_purchase_order_documents")
       .in("id", debitNoteIds);
 
     if (debitNotesError) throw debitNotesError;
@@ -112,6 +115,7 @@ export async function GET(request: Request) {
     const organizationScope = await loadActorOrganizationScope(admin, auth);
     const outOfScope = (debitNotes || []).some(
       (debitNote) =>
+        debitNote.organization_id !== tenant.organizationId ||
         !isInOrganizationScope(organizationScope, debitNote.organization_id)
     );
 

@@ -2,9 +2,10 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { recordAuditEvent } from "@/lib/auditEvent";
 import { requirePermission } from "@/lib/serverPermissions";
+import { trackHrLabourRecordIfActive } from "@/lib/disposableHrLabourCleanup.server";
 import {
   loadActorOrganizationScope,
-  resolveWriteOrganizationId,
+  resolveActiveOrganizationSelection,
 } from "@/lib/serverOrganizationScope";
 
 function adminClient() {
@@ -20,19 +21,17 @@ function adminClient() {
 
 export async function POST(request: Request) {
   try {
-    const permission = await requirePermission(request, "companies", "add");
+    const payload = await request.json().catch(() => ({}));
+    const requestedOrganizationId = String(payload.organization_id || "").trim() || undefined;
+    const permission = await requirePermission(request, "companies", "add", requestedOrganizationId);
 
     if ("response" in permission) {
       return permission.response;
     }
 
-    const payload = await request.json().catch(() => ({}));
     const admin = adminClient();
     const organizationScope = await loadActorOrganizationScope(admin, permission);
-    const organizationId = resolveWriteOrganizationId(
-      organizationScope,
-      payload.organization_id
-    );
+    const organizationId = await resolveActiveOrganizationSelection(admin, organizationScope, payload.organization_id);
     const companyName = String(payload.company_name || "").trim();
     const companyCode = String(payload.company_code || "").trim();
     const status = String(payload.status || "active").trim() || "active";
@@ -70,6 +69,7 @@ export async function POST(request: Request) {
       .single();
 
     if (error) throw error;
+    await trackHrLabourRecordIfActive(admin, organizationId, "companies", data.id);
 
     try {
       await recordAuditEvent(admin, permission.user, {
@@ -105,10 +105,15 @@ export async function POST(request: Request) {
 
 export async function GET(request: Request) {
   try {
-    const auth = await requirePermission(request, "companies", "view");
+    const requestedOrganizationId = new URL(request.url).searchParams.get("organization_id") || undefined;
+    const auth = await requirePermission(request, "companies", "view", requestedOrganizationId);
     if ("response" in auth) return auth.response;
     const admin = adminClient();
     const scope = await loadActorOrganizationScope(admin, auth);
+    let selectedOrganizationId = requestedOrganizationId;
+    if (scope === null && !selectedOrganizationId) return NextResponse.json({ error: "An organization_id is required." }, { status: 400 });
+    const selected = await resolveActiveOrganizationSelection(admin, scope, selectedOrganizationId);
+    if (selectedOrganizationId && !selected) return NextResponse.json({ error: "The selected organization is not active or authorized." }, { status: 404 });
     let query = admin
       .from("companies")
       .select("id, organization_id, company_name, company_code, status, created_at")
@@ -116,8 +121,8 @@ export async function GET(request: Request) {
       .order("created_at", { ascending: false });
     if (scope !== null) {
       if (scope.length === 0) return NextResponse.json({ companies: [] });
-      query = query.in("organization_id", scope);
-    }
+      query = selected ? query.eq("organization_id", selected) : query.in("organization_id", scope);
+    } else query = query.eq("organization_id", selected!);
     const { data, error } = await query;
     if (error) throw error;
     const rows = data || [];
@@ -127,6 +132,7 @@ export async function GET(request: Request) {
       : { data: [], error: null };
     if (organizations.error) throw organizations.error;
     const organizationById = new Map((organizations.data || []).map((row: any) => [row.id, row]));
+    console.info("[hr_lookup]", { lookup: "companies", outcome: "success", status: 200, count: rows.length });
     return NextResponse.json({
       companies: rows.map((row: any) => ({
         ...row,

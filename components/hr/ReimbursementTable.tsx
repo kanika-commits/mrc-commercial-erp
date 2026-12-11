@@ -75,8 +75,8 @@ export default function ReimbursementTable({
                     </Link>
                   </td>
                   <td className="px-4 py-3">{employee?.employee_name || "-"}</td>
-                  <td className="px-4 py-3">{lookup(companies, claim.company_id)}</td>
-                  <td className="px-4 py-3">{lookup(sites, claim.site_id)}</td>
+                  <td className="px-4 py-3">{lookup(companies, claim.expense_company_id || claim.company_id)}</td>
+                  <td className="px-4 py-3">{lookup(sites, claim.expense_site_id || claim.site_id)}</td>
                   <td className="px-4 py-3">{formatDate(claim.claim_date)}</td>
                   <td className="px-4 py-3">{labelize(claim.claim_type)}</td>
                   <td className="px-4 py-3">{claim.description || "-"}</td>

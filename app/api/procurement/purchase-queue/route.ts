@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { applyCompanySiteAccess, applyOrganizationAccess, adminClient, requireProcurementAny } from "@/lib/serverProcurementAccess";
+import { applyCompanySiteAccess, applyOrganizationAccess, adminClient } from "@/lib/serverProcurementAccess";
+import { requirePurchaseOrderAny } from "@/lib/serverPurchaseOrderAccess";
 
 const QUEUE = "procurement_purchase_queue";
 
@@ -13,10 +14,10 @@ function relationOne(value: any) {
 
 export async function GET(request: Request) {
   try {
-    const auth = await requireProcurementAny(request, [{ moduleCode: QUEUE, actionCode: "view" }]);
+    const auth = await requirePurchaseOrderAny(request, [{ moduleCode: QUEUE, actionCode: "view" }]);
     if ("response" in auth) return auth.response;
     const admin = adminClient();
-    let query: any = applyOrganizationAccess(admin.from("purchase_requisitions").select("id,requisition_number,requisition_date,organization_id,company_id,site_id,requested_by_name,priority,purchase_pending_at,purchase_taken_up_at,company:companies(company_name),site:sites(site_name),items:purchase_requisition_items(line_key,item_code_snapshot,item_name_snapshot,quantity,sort_order)" ).eq("procurement_flow", "billing_engineer").neq("status", "deleted").order("created_at", { ascending: true }), auth);
+    let query: any = applyOrganizationAccess(admin.from("purchase_requisitions").select("id,requisition_number,requisition_date,organization_id,company_id,site_id,requested_by_name,priority,purchase_pending_at,purchase_taken_up_at,company:companies(company_name),site:sites(site_name),items:purchase_requisition_items!purchase_requisition_items_requisition_org_fk(line_key,item_code_snapshot,item_name_snapshot,quantity,sort_order)" ).in("procurement_flow", ["billing_engineer", "standard"]).neq("status", "deleted").order("created_at", { ascending: true }), auth);
     query = query && applyCompanySiteAccess(query, auth);
     if (!query) return NextResponse.json({ requisitions: [] });
     const { data, error } = await query;
@@ -26,7 +27,7 @@ export async function GET(request: Request) {
     const requisitionIds = rows.map((row: any) => row.id);
     const [lineStateResult, orderedResult] = await Promise.all([
       admin.from("purchase_requisition_line_approval_state").select("requisition_id,requisition_item_line_key,approval_status,current_approval_layer").in("requisition_id", requisitionIds),
-      admin.from("procurement_purchase_order_items").select("source_requisition_id,source_requisition_line_key,quantity,purchase_order:procurement_purchase_orders!inner(status)").in("source_requisition_id", requisitionIds),
+      admin.from("procurement_purchase_order_items").select("source_requisition_id,source_requisition_line_key,quantity,purchase_order:procurement_purchase_orders!procurement_po_items_purchase_order_org_fk!inner(organization_id,status)").eq("purchase_order.organization_id", auth.tenantContext?.organizationId || "").in("source_requisition_id", requisitionIds),
     ]);
     for (const result of [lineStateResult, orderedResult]) if (result.error) throw result.error;
     const quantitiesByLine = new Map<string, any>();

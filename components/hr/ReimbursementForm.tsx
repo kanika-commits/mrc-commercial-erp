@@ -6,6 +6,8 @@ import { formatCurrency } from "./hrClient";
 
 export type ReimbursementFormValues = {
   employee_id: string;
+  expense_company_id: string;
+  expense_site_id: string;
   claim_number: string;
   claim_date: string;
   claim_type: string;
@@ -18,12 +20,16 @@ export type ReimbursementFormValues = {
 type Props = {
   initialClaim?: ReimbursementClaim | null;
   employees: HrEmployee[];
+  companies: { id: string; label: string }[];
+  sites: { id: string; label: string }[];
   saving: boolean;
   onSubmit: (values: ReimbursementFormValues) => void;
 };
 
 const emptyValues: ReimbursementFormValues = {
   employee_id: "",
+  expense_company_id: "",
+  expense_site_id: "",
   claim_number: "",
   claim_date: "",
   claim_type: "travel",
@@ -36,6 +42,8 @@ const emptyValues: ReimbursementFormValues = {
 export default function ReimbursementForm({
   initialClaim,
   employees,
+  companies,
+  sites,
   saving,
   onSubmit,
 }: Props) {
@@ -45,6 +53,8 @@ export default function ReimbursementForm({
     if (!initialClaim) return;
     setForm({
       employee_id: initialClaim.employee_id || "",
+      expense_company_id: initialClaim.expense_company_id || initialClaim.company_id || "",
+      expense_site_id: initialClaim.expense_site_id || initialClaim.site_id || "",
       claim_number: initialClaim.claim_number || "",
       claim_date: initialClaim.claim_date || "",
       claim_type: initialClaim.claim_type || "travel",
@@ -90,8 +100,30 @@ export default function ReimbursementForm({
           <Field label="Claim Number *">
             <input name="claim_number" value={form.claim_number} onChange={handleChange} className="h-11 w-full rounded-xl border px-3 text-sm outline-none focus:border-slate-400" />
           </Field>
+          <Field label="Expense Company *">
+            <select name="expense_company_id" value={form.expense_company_id} onChange={handleChange} className="h-11 w-full rounded-xl border px-3 text-sm outline-none focus:border-slate-400">
+              <option value="">Select expense company</option>
+              {companies.map((company) => <option key={company.id} value={company.id}>{company.label}</option>)}
+            </select>
+          </Field>
+          <Field label="Expense Site *">
+            <select name="expense_site_id" value={form.expense_site_id} onChange={handleChange} className="h-11 w-full rounded-xl border px-3 text-sm outline-none focus:border-slate-400">
+              <option value="">Select expense site</option>
+              {sites.map((site) => <option key={site.id} value={site.id}>{site.label}</option>)}
+            </select>
+          </Field>
           <Field label="Expense Date *">
-            <input name="claim_date" type="date" value={form.claim_date} onChange={handleChange} className="h-11 w-full rounded-xl border px-3 text-sm outline-none focus:border-slate-400" />
+            <input
+              name="claim_date"
+              type="date"
+              value={form.claim_date}
+              onChange={handleChange}
+              onInput={(event) => {
+                const claimDate = event.currentTarget.value;
+                setForm((prev) => ({ ...prev, claim_date: claimDate }));
+              }}
+              className="h-11 w-full rounded-xl border px-3 text-sm outline-none focus:border-slate-400"
+            />
           </Field>
           <Field label="Type">
             <select name="claim_type" value={form.claim_type} onChange={handleChange} className="h-11 w-full rounded-xl border px-3 text-sm outline-none focus:border-slate-400">

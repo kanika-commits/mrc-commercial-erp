@@ -5,7 +5,7 @@ import {
   audit,
   jsonError,
   normalizeLabourIdentity,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   resolveOrganizationId,
   validateContractorProfile,
   validateTrade,
@@ -19,6 +19,7 @@ import {
   SKILL_LEVELS,
 } from "@/lib/labour/constants";
 import { createPrivateStorageAdapter } from "@/lib/storage/privateStorage";
+import { trackHrLabourRecordIfActive } from "@/lib/disposableHrLabourCleanup.server";
 
 const MODULE = "labour_workers";
 const TECHNICAL_WORKER_TYPE = "contractor_labour";
@@ -69,8 +70,11 @@ async function assertUniqueLabourCode(admin: any, organizationId: string, labour
 }
 
 export async function GET(request: Request) {
+  const startedAt = Date.now();
+  console.info("[G-runtime] labour-workers GET start");
   try {
-    const access = await requireLabourPermission(request, MODULE, "view");
+    const access = await requireLabourTenantPermission(request, MODULE, "view");
+    console.info(`[G-runtime] labour-workers auth ${Date.now() - startedAt}ms`);
     if ("response" in access) return access.response;
 
     const { searchParams } = new URL(request.url);
@@ -117,6 +121,7 @@ export async function GET(request: Request) {
 
     const { data, error, count } = await query.range(from, to);
     if (error) throw error;
+    console.info(`[G-runtime] labour-workers query complete ${Date.now() - startedAt}ms rows=${data?.length || 0}`);
     const workers = data || [];
     const workerIds = workers.map((worker: any) => worker.id);
     const contractorIds = uniqueIds(workers.map((worker: any) => worker.current_contractor_profile_id));
@@ -213,6 +218,7 @@ export async function GET(request: Request) {
       }
     }
 
+    console.info(`[G-runtime] labour-workers complete ${Date.now() - startedAt}ms rows=${workers?.length || 0}`);
     return NextResponse.json({
       workers: workers.map((worker: any) => {
         const contractor = contractorsById.get(worker.current_contractor_profile_id) || null;
@@ -282,11 +288,11 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, MODULE, "add");
+    const access = await requireLabourTenantPermission(request, MODULE, "add");
     if ("response" in access) return access.response;
 
     const payload = await request.json().catch(() => ({}));
-    const organizationId = await resolveOrganizationId(access, payload.organization_id);
+    const organizationId = access.tenantContext?.organizationId || await resolveOrganizationId(access, payload.organization_id);
     if (!organizationId) return jsonError("You cannot create labourers outside your organization.", 403);
 
     const labourCode = normalizeLabourCode(payload.labour_code);
@@ -347,6 +353,12 @@ export async function POST(request: Request) {
 
     const { data, error } = await access.admin.from("labour_workers").insert(insertPayload).select("id").single();
     if (error) throw error;
+    try {
+      await trackHrLabourRecordIfActive(access.admin, organizationId, "labour_workers", data.id);
+    } catch (trackingError: any) {
+      await access.admin.from("labour_workers").delete().eq("id", data.id).eq("organization_id", organizationId);
+      throw new Error(`Disposable exact-run tracking failed; labourer rolled back: ${trackingError?.message || "unknown tracker error"}`);
+    }
 
     await audit(access, request, {
       moduleCode: MODULE,

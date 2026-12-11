@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { randomUUID } from "node:crypto";
 import {
   DEFAULT_DOCUMENT_COLUMN_MAPPINGS,
   documentMappingForColumn,
@@ -111,9 +112,11 @@ export async function POST(request: Request) {
 
     const actor = actorName(auth);
     const summary = summarizeDocumentImportRows(rows);
+    const batchId = randomUUID();
     const { data: batch, error: batchError } = await admin
       .from("employee_document_import_batches")
       .insert({
+        id: batchId,
         organization_id: siteResult.organizationId,
         company_id: companyId,
         site_id: siteId,
@@ -139,7 +142,7 @@ export async function POST(request: Request) {
     if (rows.length > 0) {
       const { error: rowsError } = await admin
         .from("employee_document_import_rows")
-        .insert(rows.map((row) => ({ ...row, batch_id: batch.id })));
+        .insert(rows.map((row) => ({ ...row, batch_id: batchId })));
       if (rowsError) throw rowsError;
     }
 

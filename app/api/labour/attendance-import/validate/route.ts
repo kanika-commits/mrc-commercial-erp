@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireLabourPermission } from "@/app/api/labour/_shared";
+import { requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { isWithinAssignments, loadAttendanceImportEditBlockers, loadBatchRows, loadScopedAttendanceImportBatch } from "@/app/api/labour/attendance-import/_shared";
 import { jsonError } from "@/app/api/labour/_shared";
 import { normalizeLookup } from "@/lib/labour/constants";
@@ -8,7 +8,7 @@ import { normalizeAttendanceStatus } from "@/lib/labour/import";
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_attendance_import", "upload");
+    const access = await requireLabourTenantPermission(request, "labour_attendance_import", "upload");
     if ("response" in access) return access.response;
     const { batch_id } = await request.json().catch(() => ({}));
     if (!batch_id) return jsonError("Batch ID is required.");
@@ -165,7 +165,7 @@ export async function POST(request: Request) {
       blocked_rows: updates.filter((row) => row.validation_status === "blocked").length,
       warnings: updates.filter((row) => row.validation_status === "warning").length,
     };
-    await access.admin.from("labour_attendance_import_batches").update({ status: "validated", summary, updated_at: new Date().toISOString() }).eq("id", batch_id);
+    await access.admin.from("labour_attendance_import_batches").update({ status: "validated", summary, updated_at: new Date().toISOString() }).eq("id", batch_id).eq("organization_id", batch.organization_id);
     return NextResponse.json({ summary });
   } catch (error: any) {
     return jsonError(error.message || "Failed to validate labour attendance import.", 500);

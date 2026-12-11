@@ -91,9 +91,25 @@ create table if not exists public.manpower_work_orders (
   constraint manpower_work_orders_org_number_unique unique (organization_id, manpower_wo_number)
 );
 
-alter table public.labour_deployments
-  add constraint labour_deployments_manpower_wo_fk
-  foreign key (manpower_work_order_id) references public.manpower_work_orders(id) on delete set null;
+do $$
+declare
+  existing_definition text;
+begin
+  select pg_get_constraintdef(oid) into existing_definition
+  from pg_constraint
+  where conrelid = 'public.labour_deployments'::regclass
+    and conname = 'labour_deployments_manpower_wo_fk';
+  if existing_definition is not null then
+    if existing_definition <> 'FOREIGN KEY (manpower_work_order_id) REFERENCES manpower_work_orders(id) ON DELETE SET NULL' then
+      raise exception 'Existing labour_deployments_manpower_wo_fk differs: %', existing_definition;
+    end if;
+  else
+    alter table public.labour_deployments
+      add constraint labour_deployments_manpower_wo_fk
+      foreign key (manpower_work_order_id) references public.manpower_work_orders(id) on delete set null;
+  end if;
+end;
+$$;
 
 alter table public.labour_attendance
   add constraint labour_attendance_manpower_wo_fk

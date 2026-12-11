@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { actorFields, audit, jsonError, loadLabourEditLockBlocker, requireLabourPermission } from "@/app/api/labour/_shared";
+import { actorFields, audit, jsonError, loadLabourEditLockBlocker, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { isAllowed, LABOUR_OVERTIME_STATUSES, timeText } from "@/lib/labour/v2";
 import { normalizeText } from "@/lib/labour/constants";
 import { applyOrganizationScope } from "@/lib/serverOrganizationScope";
@@ -20,7 +20,7 @@ function minutesBetween(start?: string | null, end?: string | null) {
 
 export async function GET(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_overtime", "view");
+    const access = await requireLabourTenantPermission(request, "labour_overtime", "view");
     if ("response" in access) return access.response;
     let query = access.admin.from("labour_overtime_requests").select("*, labour_workers(labour_code, worker_name), labour_attendance(attendance_date, status)").order("created_at", { ascending: false });
     const scoped = applyOrganizationScope(query, access.organizationScope);
@@ -35,15 +35,16 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_overtime", "add");
+    const access = await requireLabourTenantPermission(request, "labour_overtime", "add");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     const attendanceId = text(payload.attendance_id);
     if (!attendanceId) return jsonError("Attendance row is required for overtime.");
-    const { data: attendance, error: attendanceError } = await access.admin.from("labour_attendance").select("*").eq("id", attendanceId).maybeSingle();
+    const organizationId = access.organizationScope?.[0];
+    if (!organizationId) return jsonError("Tenant organization is required.", 403);
+    const { data: attendance, error: attendanceError } = await access.admin.from("labour_attendance").select("*").eq("id", attendanceId).eq("organization_id", organizationId).maybeSingle();
     if (attendanceError) throw attendanceError;
     if (!attendance) return jsonError("Attendance row not found.", 404);
-    if (access.organizationScope !== null && !access.organizationScope.includes(attendance.organization_id)) return jsonError("Attendance row not found.", 404);
     const lockBlocker = await loadLabourEditLockBlocker(access, { organizationId: attendance.organization_id, companyId: attendance.company_id, siteId: attendance.site_id, contractorProfileId: attendance.contractor_profile_id, attendanceDate: attendance.attendance_date });
     if (lockBlocker) return jsonError(lockBlocker, 403);
     if (!["present", "half_day"].includes(attendance.status)) return jsonError("Overtime requires present or half-day attendance.");
@@ -83,19 +84,20 @@ export async function POST(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_overtime", "approve");
+    const access = await requireLabourTenantPermission(request, "labour_overtime", "approve");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     const id = text(payload.id);
     const action = text(payload.action);
     if (!id) return jsonError("Overtime request is required.");
-    const { data: overtime, error: loadError } = await access.admin.from("labour_overtime_requests").select("*").eq("id", id).maybeSingle();
+    const organizationId = access.organizationScope?.[0];
+    if (!organizationId) return jsonError("Tenant organization is required.", 403);
+    const { data: overtime, error: loadError } = await access.admin.from("labour_overtime_requests").select("*").eq("id", id).eq("organization_id", organizationId).maybeSingle();
     if (loadError) throw loadError;
     if (!overtime) return jsonError("Overtime request not found.", 404);
-    if (access.organizationScope !== null && !access.organizationScope.includes(overtime.organization_id)) return jsonError("Overtime request not found.", 404);
     if (access.assignments.companyIds?.length && !access.assignments.companyIds.includes(overtime.company_id)) return jsonError("Overtime request not found.", 404);
     if (access.assignments.siteIds?.length && !access.assignments.siteIds.includes(overtime.site_id)) return jsonError("Overtime request not found.", 404);
-    const { data: attendance, error: attendanceError } = await access.admin.from("labour_attendance").select("attendance_date, contractor_profile_id").eq("id", overtime.attendance_id).maybeSingle();
+    const { data: attendance, error: attendanceError } = await access.admin.from("labour_attendance").select("attendance_date, contractor_profile_id").eq("id", overtime.attendance_id).eq("organization_id", overtime.organization_id).maybeSingle();
     if (attendanceError) throw attendanceError;
     if (attendance?.attendance_date) {
       const lockBlocker = await loadLabourEditLockBlocker(access, { organizationId: overtime.organization_id, companyId: overtime.company_id, siteId: overtime.site_id, contractorProfileId: attendance.contractor_profile_id, attendanceDate: attendance.attendance_date });
@@ -158,10 +160,10 @@ export async function PATCH(request: Request) {
       patch.verified_by_email = access.auth.user.email || null;
       patch.verified_at = new Date().toISOString();
     }
-    const { error } = await access.admin.from("labour_overtime_requests").update(patch).eq("id", id);
+    const { error } = await access.admin.from("labour_overtime_requests").update(patch).eq("id", id).eq("organization_id", overtime.organization_id);
     if (error) throw error;
     if (action === "approve") {
-      await access.admin.from("labour_attendance").update({ approved_overtime_minutes: approvedMinutes, overtime_minutes: approvedMinutes }).eq("id", overtime.attendance_id);
+      await access.admin.from("labour_attendance").update({ approved_overtime_minutes: approvedMinutes, overtime_minutes: approvedMinutes }).eq("id", overtime.attendance_id).eq("organization_id", overtime.organization_id);
     }
     await audit(access, request, { moduleCode: "labour_overtime", action: "update", entityType: "labour_overtime_request", recordId: id, organizationId: overtime.organization_id, companyId: overtime.company_id, siteId: overtime.site_id, description: `Updated overtime request to ${nextStatus}.`, oldValues: { status: overtime.status, approved_minutes: overtime.approved_minutes }, newValues: { status: nextStatus, approved_minutes: approvedMinutes, reason: text(payload.reason) } });
     return NextResponse.json({ updated: true });

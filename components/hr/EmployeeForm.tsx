@@ -413,7 +413,7 @@ export default function EmployeeForm({
                 <input name="shift" value={form.shift} onChange={handleChange} className={inputClass} />
               </Field>
               <Field label="Joining Date *">
-                <input name="date_of_joining" type="date" value={form.date_of_joining} onChange={handleChange} className={inputClass} />
+                <input name="date_of_joining" type="date" value={form.date_of_joining} onChange={handleChange} onInput={(event) => handleChange(event as unknown as React.ChangeEvent<HTMLInputElement>)} className={inputClass} />
               </Field>
               <Field label="Confirmation Date">
                 <input name="confirmation_date" type="date" value={form.confirmation_date} onChange={handleChange} className={inputClass} />

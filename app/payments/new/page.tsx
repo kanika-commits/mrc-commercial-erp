@@ -8,6 +8,7 @@ import AlertMessage from "@/components/AlertMessage";
 
 const PAYMENT_TYPES = [
   "Work Order",
+  "Invoice",
   "Purchase Order",
   "Salary",
   "Local Purchase",
@@ -199,6 +200,26 @@ export default function NewPaymentPage() {
 
   function accountsForCompany(companyId: string) {
     return bankAccounts.filter((account) => account.company_id === companyId);
+  }
+
+  async function loadAccountsForCompany(companyId: string) {
+    if (!companyId) return;
+    try {
+      const response = await fetchWithToken(
+        `/api/payments/company-bank-accounts?company_id=${encodeURIComponent(companyId)}`,
+      );
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Failed to load company bank accounts.");
+      const accounts = (result.accounts || []).filter(
+        (account: any) => String(account.status || "active").toLowerCase() === "active",
+      );
+      setBankAccounts((current) => [
+        ...current.filter((account) => account.company_id !== companyId),
+        ...accounts,
+      ]);
+    } catch (error: any) {
+      setMessage(error.message || "Failed to load company bank accounts.");
+    }
   }
 
   function workOrdersForCompany(_companyId: string) {
@@ -657,9 +678,11 @@ export default function NewPaymentPage() {
                 <td className="px-3 py-3 align-top">
                   <select
                     value={row.company_id}
-                    onChange={(e) =>
-                      updateRow(index, "company_id", e.target.value)
-                    }
+                      onChange={(e) => {
+                        const companyId = e.target.value;
+                        updateRow(index, "company_id", companyId);
+                        void loadAccountsForCompany(companyId);
+                      }}
                     className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none transition focus:border-slate-400"
                   >
                     <option value="">Select Company</option>
@@ -689,7 +712,20 @@ export default function NewPaymentPage() {
                 </td>
 
                 <td className="px-3 py-3 align-top">
-                  {row.payment_type === "Work Order" ? (
+                  {row.payment_type === "Invoice" ? (
+                    <select
+                      value={row.invoice_id}
+                      onChange={(e) => handleInvoiceSelect(index, e.target.value)}
+                      className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none transition focus:border-slate-400"
+                    >
+                      <option value="">Select Invoice</option>
+                      {invoicesForCompany(row.company_id).map((invoice) => (
+                        <option key={invoice.id} value={invoice.id}>
+                          {invoiceLabel(invoice)}
+                        </option>
+                      ))}
+                    </select>
+                  ) : row.payment_type === "Work Order" ? (
                     <select
                       value={row.work_order_id}
                       onChange={(e) =>

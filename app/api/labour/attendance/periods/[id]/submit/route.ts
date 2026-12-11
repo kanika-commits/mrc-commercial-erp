@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { actorFields, applyCompanySiteScope, audit, getActiveHistoricalAttendanceAccess, isGlobalOrSuperAdmin, jsonError, loadAttendanceRowsForWorkers, loadAttendanceDeploymentsForDate, loadLabourAttendanceDateAuthority, originatingAttendanceSystem, requireLabourPermission } from "@/app/api/labour/_shared";
+import { actorFields, applyCompanySiteScope, audit, getActiveHistoricalAttendanceAccess, isGlobalOrSuperAdmin, jsonError, loadAttendanceRowsForWorkers, loadAttendanceDeploymentsForDate, loadLabourAttendanceDateAuthority, originatingAttendanceSystem, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { applyOrganizationScope } from "@/lib/serverOrganizationScope";
 import { daysBefore, isoDate, todayInIst } from "@/lib/labour/operations";
 import { hasActiveSiteHrAssignment } from "@/lib/serverSiteHr";
@@ -17,7 +17,7 @@ async function loadPeriod(access: any, id: string) {
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, "labour_attendance", "submit");
+    const access = await requireLabourTenantPermission(request, "labour_attendance", "submit");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const period = await loadPeriod(access, id);
@@ -117,7 +117,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       ...actorFields(access.auth, "submitted" as any),
       ...actorFields(access.auth, "updated"),
     };
-    const { error } = await access.admin.from("labour_attendance_periods").update(updatePayload).eq("id", id);
+    const { error } = await access.admin.from("labour_attendance_periods").update(updatePayload).eq("id", id).eq("organization_id", period.organization_id);
     if (error) throw error;
     await audit(access, request, {
       moduleCode: "labour_attendance",

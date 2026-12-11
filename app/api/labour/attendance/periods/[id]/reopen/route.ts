@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { actorFields, applyCompanySiteScope, audit, isGlobalOrSuperAdmin, jsonError, originatingAttendanceSystem, requireLabourPermission } from "@/app/api/labour/_shared";
+import { actorFields, applyCompanySiteScope, audit, isGlobalOrSuperAdmin, jsonError, originatingAttendanceSystem, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { normalizeText } from "@/lib/labour/constants";
 import { applyOrganizationScope } from "@/lib/serverOrganizationScope";
 
@@ -16,7 +16,7 @@ async function loadPeriod(access: any, id: string) {
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, "labour_daily_submission", "final_override");
+    const access = await requireLabourTenantPermission(request, "labour_daily_submission", "final_override");
     if ("response" in access) return access.response;
     if (!isGlobalOrSuperAdmin(access)) return jsonError("Only Platform Owner or Super Admin can reopen attendance periods.", 403);
     const { id } = await context.params;
@@ -39,7 +39,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       ...actorFields(access.auth, "reopened" as any),
       ...actorFields(access.auth, "updated"),
     };
-    const { error } = await access.admin.from("labour_attendance_periods").update(updatePayload).eq("id", id);
+    const { error } = await access.admin.from("labour_attendance_periods").update(updatePayload).eq("id", id).eq("organization_id", period.organization_id);
     if (error) throw error;
     await audit(access, request, {
       moduleCode: "labour_daily_submission",

@@ -99,7 +99,9 @@ export function writeSelectedLabourContext(context: SelectedLabourContext | null
 export function writeLabourWorkspaceSummary(summary: LabourWorkspaceSummary | null) {
   if (typeof window === "undefined") return;
   const safeSummary = summary || { pairs: [], attendance_systems: [] };
-  window.localStorage.setItem(LABOUR_WORKSPACE_STORAGE_KEY, JSON.stringify(safeSummary));
+  const serialized = JSON.stringify(safeSummary);
+  if (window.localStorage.getItem(LABOUR_WORKSPACE_STORAGE_KEY) === serialized) return;
+  window.localStorage.setItem(LABOUR_WORKSPACE_STORAGE_KEY, serialized);
   window.dispatchEvent(new CustomEvent(LABOUR_WORKSPACE_EVENT, { detail: safeSummary }));
 }
 

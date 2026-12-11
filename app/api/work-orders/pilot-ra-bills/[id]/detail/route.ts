@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { requirePermission } from "@/lib/serverPermissions";
 import { applyOrganizationScope, loadActorOrganizationScope } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 const db = () => createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -11,7 +12,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const auth = await requirePermission(request, "work_orders", "approve");
     if ("response" in auth) return auth.response;
     const admin = db();
-    const scope = await loadActorOrganizationScope(admin, auth);
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user); if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    const scope = tenant.organizationId ? [tenant.organizationId] : await loadActorOrganizationScope(admin, auth);
     const id = (await params).id;
     if (!isUuid(id)) return NextResponse.json({ error: "Pilot RA Bill not found." }, { status: 404 });
     let query = admin.from("work_order_pilot_ra_bills").select("*,work_order:work_orders!inner(id,organization_id,wo_number,approval_status,creation_request_id,wo_date,wo_value,companies(company_name),sites(site_name),work_order_vendors(is_primary,vendors(vendor_name))),items:work_order_pilot_ra_bill_items(*),cycles:work_order_pilot_ra_bill_review_cycles(id,cycle_number,status,reviewed_pdf_sha256,reviewed_pdf_byte_length,attachment_manifest,attachment_manifest_sha256,submitted_by,submitted_at,decided_by,decided_at,send_back_reason)").eq("id", id).in("status", ["draft", "submitted", "approved", "rejected", "sent_back"]).eq("work_order.approval_status", "approved").not("work_order.creation_request_id", "is", null);
@@ -21,10 +23,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     if (result.error) throw result.error;
     if (!result.data) return NextResponse.json({ error: "Pilot RA Bill not found." }, { status: 404 });
     const bill = result.data;
-    let auditQuery: any = admin.from("work_order_pilot_ra_bill_deletion_audit").select("id,actor_id,deleted_at,reason,prior_status,cleanup_status,cleanup_error,cleanup_updated_at").eq("ra_bill_id", id).eq("organization_id", bill.organization_id).maybeSingle();
+    let auditQuery: any = admin.from("work_order_pilot_ra_bill_deletion_audit").select("id,actor_id,deleted_at,reason,prior_status,cleanup_status,cleanup_error,cleanup_updated_at").eq("ra_bill_id", id).eq("organization_id", bill.organization_id);
     auditQuery = applyOrganizationScope(auditQuery, scope);
     if (!auditQuery) return NextResponse.json({ error: "Pilot RA Bill not found." }, { status: 404 });
-    const auditResult = await auditQuery;
+    const auditResult = await auditQuery.maybeSingle();
     if (auditResult.error) throw auditResult.error;
     const vendorLink = (bill.work_order?.work_order_vendors || []).find((entry: any) => entry.is_primary) || bill.work_order?.work_order_vendors?.[0];
     const profiles = [bill.created_by, ...(bill.cycles || []).flatMap((entry: any) => [entry.submitted_by, entry.decided_by])].filter(Boolean);

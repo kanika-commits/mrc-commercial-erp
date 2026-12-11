@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { adminClient } from "@/app/api/approvals/_shared";
 import { requirePermission } from "@/lib/serverPermissions";
 import { applyOrganizationScope, isInOrganizationScope } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 const TYPES = ["Consultant", "Contractor (Labour)", "Contractor (SITC)", "Daily Wage", "Rental"];
 type WorkOrderLike = {
@@ -37,6 +38,8 @@ export async function GET(request: Request) {
 
     stage = "control_plane_client";
     const admin = adminClient();
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant) return NextResponse.json({ available: false, error: "Tenant context could not be verified." }, { status: 403 });
     stage = "organization_scope";
     const scope = auth.isGlobalAccess ? null : auth.organizations;
     stage = "vendor_query";
@@ -56,7 +59,7 @@ export async function GET(request: Request) {
     if (siteError) throw siteError;
     const companyAllowed = auth.isGlobalAccess || auth.companies.length === 0 || auth.companies.includes(company.id);
     const siteAllowed = auth.isGlobalAccess || auth.sites.length === 0 || auth.sites.includes(site.id);
-    if (!company || !site || company.organization_id !== vendor.organization_id || site.organization_id !== vendor.organization_id || (site.company_id !== null && site.company_id !== company.id) || !companyAllowed || !siteAllowed) return NextResponse.json({ available: false, error: "Availability could not be verified." }, { status: 403 });
+    if (!company || !site || tenant.organizationId !== vendor.organization_id || company.organization_id !== vendor.organization_id || site.organization_id !== vendor.organization_id || !companyAllowed || !siteAllowed) return NextResponse.json({ available: false, error: "Availability could not be verified." }, { status: 403 });
 
     let editableDraftId = "";
     if (draftId) {

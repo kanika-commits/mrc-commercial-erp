@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import assert from "node:assert/strict";
 import { createClient } from "@supabase/supabase-js";
+import { assertRestrictedMultiTenantScriptDisabled } from "./lib/restricted-multitenant-script.mjs";
+
+assertRestrictedMultiTenantScriptDisabled("repair-engineer-daily-group1-partial-submit");
 
 for (const file of [".env.local", ".env"]) {
   if (!fs.existsSync(file)) continue;
@@ -26,6 +29,7 @@ const expected = {
 };
 
 async function main() {
+  assertRestrictedMultiTenantScriptDisabled("repair-engineer-daily-group1-partial-submit");
   const { data: group, error: groupError } = await supabase
     .from("labour_work_groups")
     .select("id, organization_id, company_id, site_id, work_date, engineer_employee_id, group_number, status, group_type")

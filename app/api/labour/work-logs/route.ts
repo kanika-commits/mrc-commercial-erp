@@ -6,7 +6,7 @@ import {
   jsonError,
   loadLabourEditLockBlocker,
   loadResolvedLabourSitePairs,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   validateLabourCompanySiteIndependent,
 } from "@/app/api/labour/_shared";
 import { normalizeText } from "@/lib/labour/constants";
@@ -313,7 +313,7 @@ function activePhotoIds(log: any) {
 
 export async function GET(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_work_logs", "view");
+    const access = await requireLabourTenantPermission(request, "labour_work_logs", "view");
     if ("response" in access) return access.response;
     const { searchParams } = new URL(request.url);
     const requestedOrganizationId = text(searchParams.get("organization_id")) || (Array.isArray(access.organizationScope) ? access.organizationScope[0] : null);
@@ -369,7 +369,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_work_logs", "add");
+    const access = await requireLabourTenantPermission(request, "labour_work_logs", "add");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     const requestedOrganizationId = text(payload.organization_id) || (Array.isArray(access.organizationScope) ? access.organizationScope[0] : null);
@@ -442,16 +442,17 @@ export async function POST(request: Request) {
 
 export async function PUT(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_work_logs", "edit");
+    const access = await requireLabourTenantPermission(request, "labour_work_logs", "edit");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     const id = text(payload.id);
     if (!id) return jsonError("Daily Work row is required.");
-    const { data: current, error: loadError } = await access.admin.from("labour_daily_work_logs").select("*").eq("id", id).maybeSingle();
+    const organizationId = access.organizationScope?.[0];
+    if (!organizationId) return jsonError("Tenant organization is required.", 403);
+    const { data: current, error: loadError } = await access.admin.from("labour_daily_work_logs").select("*").eq("id", id).eq("organization_id", organizationId).maybeSingle();
     if (loadError) throw loadError;
     if (!current) return jsonError("Daily Work row not found.", 404);
     if (current.status !== "draft") return jsonError("Only Draft Daily Work rows can be edited.", 403);
-    if (access.organizationScope !== null && !access.organizationScope.includes(current.organization_id)) return jsonError("Daily Work row not found.", 404);
     if (access.assignments.companyIds?.length && !access.assignments.companyIds.includes(current.company_id)) return jsonError("Daily Work row not found.", 404);
     if (access.assignments.siteIds?.length && !access.assignments.siteIds.includes(current.site_id)) return jsonError("Daily Work row not found.", 404);
     const context = {
@@ -487,7 +488,7 @@ export async function PUT(request: Request) {
       ...actorFields(access.auth, "updated"),
       updated_at: new Date().toISOString(),
     };
-    const { error } = await access.admin.from("labour_daily_work_logs").update(patch).eq("id", id);
+    const { error } = await access.admin.from("labour_daily_work_logs").update(patch).eq("id", id).eq("organization_id", current.organization_id);
     if (error) throw error;
     await audit(access, request, {
       moduleCode: "labour_work_logs",
@@ -509,7 +510,7 @@ export async function PUT(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_work_logs", "assign_engineer");
+    const access = await requireLabourTenantPermission(request, "labour_work_logs", "assign_engineer");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     const requestedOrganizationId = text(payload.organization_id) || (Array.isArray(access.organizationScope) ? access.organizationScope[0] : null);
@@ -560,7 +561,7 @@ export async function PATCH(request: Request) {
         updated_by_email: actor.by_email,
         updated_at: new Date().toISOString(),
       };
-      const { error } = await access.admin.from("labour_daily_work_engineer_assignments").update(patch).eq("id", existing.id);
+      const { error } = await access.admin.from("labour_daily_work_engineer_assignments").update(patch).eq("id", existing.id).eq("organization_id", context.organizationId);
       if (error) throw error;
       await audit(access, request, {
         moduleCode: "labour_work_logs",
@@ -611,16 +612,17 @@ export async function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_work_logs", "delete");
+    const access = await requireLabourTenantPermission(request, "labour_work_logs", "delete");
     if ("response" in access) return access.response;
     const { searchParams } = new URL(request.url);
     const id = text(searchParams.get("id"));
     if (!id) return jsonError("Daily Work row is required.");
-    const { data: current, error: loadError } = await access.admin.from("labour_daily_work_logs").select("*").eq("id", id).maybeSingle();
+    const organizationId = access.organizationScope?.[0];
+    if (!organizationId) return jsonError("Tenant organization is required.", 403);
+    const { data: current, error: loadError } = await access.admin.from("labour_daily_work_logs").select("*").eq("id", id).eq("organization_id", organizationId).maybeSingle();
     if (loadError) throw loadError;
     if (!current) return jsonError("Daily Work row not found.", 404);
     if (current.status !== "draft") return jsonError("Only Draft Daily Work rows can be removed.", 403);
-    if (access.organizationScope !== null && !access.organizationScope.includes(current.organization_id)) return jsonError("Daily Work row not found.", 404);
     if (access.assignments.companyIds?.length && !access.assignments.companyIds.includes(current.company_id)) return jsonError("Daily Work row not found.", 404);
     if (access.assignments.siteIds?.length && !access.assignments.siteIds.includes(current.site_id)) return jsonError("Daily Work row not found.", 404);
     const engineerBlocker = await validateEngineerDailyWorkAccess(access, {
@@ -638,7 +640,7 @@ export async function DELETE(request: Request) {
       attendanceDate: current.work_date,
     });
     if (lockBlocker) return jsonError(lockBlocker, 403);
-    const { error } = await access.admin.from("labour_daily_work_logs").delete().eq("id", id);
+    const { error } = await access.admin.from("labour_daily_work_logs").delete().eq("id", id).eq("organization_id", current.organization_id);
     if (error) throw error;
     await audit(access, request, {
       moduleCode: "labour_work_logs",

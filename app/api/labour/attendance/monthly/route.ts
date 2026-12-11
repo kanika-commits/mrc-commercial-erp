@@ -3,7 +3,7 @@ import {
   findOrCreateAttendancePeriod,
   jsonError,
   loadEligibleDeployments,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   validateLabourCompanySiteIndependent,
   validateContractorProfile,
   validateTrade,
@@ -55,10 +55,10 @@ async function resolveMonthlyAttendancePeriod(access: any, input: {
 }
 
 async function loadMuster(request: Request, action: "view" | "export" = "view") {
-  const access = await requireLabourPermission(request, "labour_attendance", action);
+  const access = await requireLabourTenantPermission(request, "labour_attendance", action);
   if ("response" in access) return access;
   const { searchParams } = new URL(request.url);
-  const organizationId = text(searchParams.get("organization_id")) || (Array.isArray(access.organizationScope) ? access.organizationScope[0] : null);
+  const organizationId = Array.isArray(access.organizationScope) ? access.organizationScope[0] : null;
   const companyId = text(searchParams.get("company_id"));
   const siteId = text(searchParams.get("site_id"));
   const periodMonth = monthStart(searchParams.get("month"));

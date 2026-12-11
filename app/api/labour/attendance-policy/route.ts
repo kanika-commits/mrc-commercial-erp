@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { actorFields, audit, jsonError, requireLabourPermission } from "@/app/api/labour/_shared";
+import { actorFields, audit, jsonError, requireLabourPermission, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { boolValue, dateText, numberOrNull, timeText } from "@/lib/labour/v2";
 import { normalizeText } from "@/lib/labour/constants";
 import { applyOrganizationScope, isInOrganizationScope } from "@/lib/serverOrganizationScope";
+import { trackHrLabourRecordIfActive } from "@/lib/disposableHrLabourCleanup.server";
 
 function text(value: unknown) {
   const next = normalizeText(value);
@@ -128,7 +129,7 @@ async function resolvePolicyScope(
 
 export async function GET(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_attendance_policy", "view");
+    const access = await requireLabourTenantPermission(request, "labour_attendance_policy", "view");
     if ("response" in access) return access.response;
     const { searchParams } = new URL(request.url);
     const companyId = text(searchParams.get("company_id"));
@@ -172,7 +173,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_attendance_policy", "edit");
+    const access = await requireLabourTenantPermission(request, "labour_attendance_policy", "edit");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     const requestedOrganizationId = text(payload.organization_id);
@@ -241,6 +242,9 @@ export async function POST(request: Request) {
       }).select("id").single();
     }
     if (result.error) throw result.error;
+    if (!existing) {
+      await trackHrLabourRecordIfActive(access.admin, organizationId, "labour_site_attendance_policies", result.data.id);
+    }
     const changes = changedValues(existing, nextPayload);
     if (!existing || changes.changedFields.length) {
       const reason = text(payload.reason);

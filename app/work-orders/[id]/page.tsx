@@ -154,6 +154,8 @@ const [debitNotes, setDebitNotes] = useState<any[]>([]);
   const permissions = access?.permissions || [];
   const canUpdateStatus = can(permissions, "work_orders", "edit");
   const canEditWorkOrder = canUpdateStatus;
+  const tenantPlatformOwner = access?.tenantContext?.scope === "organization" && access?.roleCodes?.includes("platform_owner");
+  const canApproveWorkOrder = tenantPlatformOwner || hasGlobalAccess(access) || can(permissions, "wo_approval", "approve");
   const canRemoveLinkedVendor = can(permissions, "work_orders", "delete");
   const canExportWorkOrders = can(permissions, "work_orders", "export");
   const [showEditModal, setShowEditModal] = useState(false);
@@ -582,6 +584,46 @@ const [debitNotes, setDebitNotes] = useState<any[]>([]);
       setStatusMessage(error.message || "Failed to update Work Order.");
     } finally {
       setSavingEdit(false);
+    }
+  }
+
+  async function syncWorkOrderDrive() {
+    try {
+      setStatusMessage("");
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error("Your session expired. Please log in again.");
+      const response = await fetch(`/api/work-orders/${workOrderId}`, {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ action: "sync_drive" }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "Failed to sync Work Order Drive folders.");
+      setStatusMessage("Tenant-specific Work Order Drive folders synced successfully.");
+    } catch (error: any) {
+      setStatusMessage(error.message || "Failed to sync Work Order Drive folders.");
+    }
+  }
+
+  async function approveWorkOrder() {
+    try {
+      setStatusMessage("");
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error("Your session expired. Please log in again.");
+      const response = await fetch(`/api/work-orders/${workOrderId}`, {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "approve" }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "Failed to approve Work Order.");
+      setWorkOrder((previous: any) => previous ? { ...previous, approval_status: "approved", status: "active", approved_by_name: session.user.email || null, approved_by_email: session.user.email || null, approved_at: new Date().toISOString() } : previous);
+      setStatusMessage("Work Order approved successfully.");
+    } catch (error: any) {
+      setStatusMessage(error.message || "Failed to approve Work Order.");
     }
   }
 
@@ -1078,6 +1120,16 @@ function downloadWOLedger(workOrderId: string) {
     </button>
   )}
 
+  {isApprovedWorkOrder && canMutateWorkOrder && (
+    <button
+      type="button"
+      onClick={() => void syncWorkOrderDrive()}
+      className="rounded-lg border border-sky-700 px-4 py-2 font-medium text-sky-800 hover:bg-sky-50"
+    >
+      Sync Drive folders
+    </button>
+  )}
+
   {canUpdateStatus && canMutateWorkOrder && (
     <button
       type="button"
@@ -1085,6 +1137,12 @@ function downloadWOLedger(workOrderId: string) {
       className="rounded-lg bg-slate-950 px-4 py-2 font-medium text-white hover:bg-slate-800"
     >
       Edit
+    </button>
+  )}
+
+  {String(workOrder?.approval_status || "").toLowerCase() === "pending" && canApproveWorkOrder && canMutateWorkOrder && (
+    <button type="button" onClick={() => void approveWorkOrder()} className="rounded-lg bg-emerald-700 px-4 py-2 font-medium text-white hover:bg-emerald-800">
+      Approve Work Order
     </button>
   )}
 

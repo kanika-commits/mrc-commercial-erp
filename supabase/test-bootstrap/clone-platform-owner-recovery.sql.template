@@ -1,0 +1,68 @@
+-- REVIEW-ONLY TRANSACTION TEMPLATE — DO NOT APPLY.
+-- Clone project only: kcuksdrqyfpklgiepwsd.
+-- This does not provision LOCALTEST or tenant data.
+begin;
+do $$
+declare
+  v_target_user uuid := '8b1bff28-8db3-455c-b7fd-da64e47e6ef6'::uuid;
+  v_approval_reference text := 'explicit authorization in this chat';
+  v_role_id uuid := '526a60d6-89c0-4a7f-93bb-636a5cc0b473'::uuid;
+  v_existing boolean;
+  v_audit_count integer;
+begin
+  if current_user <> 'postgres' then
+    raise exception 'Run only from the reviewed clone SQL Editor as the verified database owner.';
+  end if;
+  if not exists (select 1 from auth.users where id = v_target_user and lower(email) = 'local@siteqube.in') then
+    raise exception 'The verified target Auth user is missing or does not match the approved account.';
+  end if;
+  if not exists (select 1 from public.profiles where id = v_target_user and status = 'active') then
+    raise exception 'The supplied Auth user must already have an active clone profile.';
+  end if;
+  if not exists (select 1 from public.organizations where id = 'fa23140f-0d8c-47aa-aedb-569e2d813c6c'::uuid and status = 'active') then
+    raise exception 'The reviewed MRCG clone organization is missing or inactive.';
+  end if;
+  if not exists (select 1 from public.organization_storage_configurations where organization_id = 'fa23140f-0d8c-47aa-aedb-569e2d813c6c'::uuid) then
+    raise exception 'Organization storage prerequisite is missing.';
+  end if;
+  if not exists (select 1 from pg_namespace where nspname = 'vault') then
+    raise exception 'Supabase Vault prerequisite is missing.';
+  end if;
+  if not exists (select 1 from public.roles where id = v_role_id and role_code = 'platform_owner' and status = 'active' and organization_id is null) then
+    raise exception 'The verified role is not the active global Platform Owner role.';
+  end if;
+
+  -- Capture the old state before any role write.
+  select exists (
+    select 1 from public.user_roles
+    where user_id = v_target_user and role_id = v_role_id and organization_id is null
+  ) into v_existing;
+
+  if not v_existing then
+    insert into public.user_roles (user_id, role_id, organization_id)
+    values (v_target_user, v_role_id, null);
+  end if;
+
+  select count(*) into v_audit_count
+  from public.erp_audit_logs
+  where organization_id is null and module_code = 'administration'
+    and entity_type = 'platform_owner_recovery' and record_id = v_target_user
+    and action = 'update' and source = 'manual'
+    and new_values @> jsonb_build_object('scope', 'global', 'approval_reference', v_approval_reference);
+  if v_audit_count > 1 then
+    raise exception 'Duplicate recovery audit rows already exist.';
+  end if;
+
+  insert into public.erp_audit_logs (
+    organization_id, module_code, entity_type, record_id, action,
+    description, old_values, new_values, source
+  )
+  select null, 'administration', 'platform_owner_recovery', v_target_user, 'update',
+    'Reviewed clone-only restoration of a global Platform Owner assignment.',
+    jsonb_build_object('already_assigned', v_existing),
+    jsonb_build_object('scope', 'global', 'approval_reference', v_approval_reference),
+    'manual'
+  where v_audit_count = 0;
+end $$;
+-- Review affected rows, then replace the next line only after approval.
+-- COMMIT;

@@ -64,28 +64,11 @@ export default function EditCompanyBankAccountPage() {
       }
 
       const token = await authToken();
-      const allowedOrganizationIds = getAllowedOrganizationIds(currentAccess);
-      const companiesQuery =
-        allowedOrganizationIds && allowedOrganizationIds.length === 0
-          ? Promise.resolve({ data: [] as any[], error: null })
-          : (() => {
-              let query = supabase
-                .from("companies")
-                .select("id, company_name, company_code")
-                .eq("status", "active");
-
-              if (allowedOrganizationIds) {
-                query = query.in("organization_id", allowedOrganizationIds);
-              }
-
-              return query.order("company_name");
-            })();
-
       const [accountResponse, companiesResponse] = await Promise.all([
         fetch(`/api/company-bank-accounts/${accountId}`, {
           headers: { Authorization: `Bearer ${token}` },
         }),
-        companiesQuery,
+        fetch("/api/companies", { headers: { Authorization: `Bearer ${token}` } }),
       ]);
 
       const accountResult = await accountResponse.json();
@@ -94,10 +77,11 @@ export default function EditCompanyBankAccountPage() {
         throw new Error(accountResult.error || "Failed to load bank account.");
       }
 
-      if (companiesResponse.error) throw companiesResponse.error;
+      const companiesResult = await companiesResponse.json();
+      if (!companiesResponse.ok) throw new Error(companiesResult.error || "Failed to load companies.");
 
       const account = accountResult.account;
-      setCompanies(sortCompanies(companiesResponse.data || []));
+      setCompanies(sortCompanies(companiesResult.companies || []));
       setForm({
         company_id: account.company_id || "",
         bank_name: account.bank_name || "",

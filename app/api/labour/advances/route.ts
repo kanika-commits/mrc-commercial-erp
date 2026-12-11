@@ -4,7 +4,7 @@ import {
   audit,
   jsonError,
   loadScopedWorker,
-  requireLabourPermission,
+  requireLabourTenantPermission,
 } from "@/app/api/labour/_shared";
 import { isValidActionValue, LABOUR_RECOVERY_MODES, normalizeText, csvEscape } from "@/lib/labour/constants";
 import { applyCompanySiteScope } from "@/app/api/labour/_shared";
@@ -17,7 +17,7 @@ function text(value: unknown) {
 
 export async function GET(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_advances", "view");
+    const access = await requireLabourTenantPermission(request, "labour_advances", "view");
     if ("response" in access) return access.response;
     const { searchParams } = new URL(request.url);
     const exportCsv = searchParams.get("export") === "csv";
@@ -61,7 +61,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_advances", "add");
+    const access = await requireLabourTenantPermission(request, "labour_advances", "add");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     const workerId = text(payload.labour_worker_id);

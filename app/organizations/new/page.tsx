@@ -1,18 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { supabase } from "@/lib/supabase";
 
 export default function NewOrganizationPage() {
-  const router = useRouter();
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+  const [createdLoginUrl, setCreatedLoginUrl] = useState("");
 
   const [form, setForm] = useState({
     organization_name: "",
     organization_code: "",
+    hostname: "",
+    slug: "",
     company_name: "",
     company_code: "",
     admin_name: "",
@@ -30,6 +31,7 @@ export default function NewOrganizationPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setMessage("");
+    setCreatedLoginUrl("");
 
     try {
       setSaving(true);
@@ -56,9 +58,13 @@ export default function NewOrganizationPage() {
         throw new Error(result.error || "Failed to create organization.");
       }
 
-      router.push(`/organizations/${result.organization_id}`);
+      setCreatedLoginUrl(String(result.login_url || ""));
+      setMessage("Organization created successfully.");
     } catch (error: any) {
-      setMessage(error.message || "Failed to create organization.");
+      const detail = String(error?.message || "");
+      setMessage(detail.toLowerCase() === "fetch failed"
+        ? "The local provisioning request could not reach the clone server. No retry was performed; check the local dev-server error and try again after the server is healthy."
+        : detail || "Failed to create organization.");
     } finally {
       setSaving(false);
     }
@@ -82,8 +88,17 @@ export default function NewOrganizationPage() {
       </div>
 
       {message && (
-        <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-700">
+        <div className={`rounded-lg border p-3 text-sm ${createdLoginUrl ? "border-green-300 bg-green-50 text-green-800" : "border-red-300 bg-red-50 text-red-700"}`}>
           {message}
+          {createdLoginUrl && (
+            <p className="mt-2">
+              Login URL: {" "}
+              <a className="font-semibold underline" href={createdLoginUrl}>
+                {createdLoginUrl}
+              </a>
+              <span className="ml-2 text-xs">(DNS/SSL verification remains a separate setup step.)</span>
+            </p>
+          )}
         </div>
       )}
 
@@ -114,6 +129,30 @@ export default function NewOrganizationPage() {
               onChange={handleChange}
               className={inputClass}
               placeholder="ABC"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium">
+              Workspace Hostname *
+            </label>
+            <input
+              name="hostname"
+              value={form.hostname}
+              onChange={handleChange}
+              className={inputClass}
+              placeholder="abc.test.example"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium">
+              Workspace Slug *
+            </label>
+            <input
+              name="slug"
+              value={form.slug}
+              onChange={handleChange}
+              className={inputClass}
+              placeholder="abc"
             />
           </div>
         </div>

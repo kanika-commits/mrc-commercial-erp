@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError, requireProcurementPermission } from "@/lib/serverProcurementAccess";
+import { adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError } from "@/lib/serverProcurementAccess";
+import { requirePurchaseOrderPermission } from "@/lib/serverPurchaseOrderAccess";
 
 const MODULE = "procurement_purchase_orders";
 
@@ -9,7 +10,7 @@ function hasGlobalAccess(auth: any) {
 
 export async function GET(request: Request) {
   try {
-    const auth = await requireProcurementPermission(request, MODULE, "add");
+    const auth = await requirePurchaseOrderPermission(request, MODULE, "add");
     if ("response" in auth) return auth.response;
     const admin = adminClient();
     let companies: any = applyOrganizationAccess(admin.from("companies").select("id,organization_id,company_name,company_code,status").eq("status", "active").order("company_name"), auth);
@@ -94,7 +95,7 @@ export async function GET(request: Request) {
       const ready = (row.versions || []).filter((version: any) => version.version_status === "ready" && version.header_content_hash && version.footer_content_hash).sort((a: any, b: any) => Number(b.version_number || 0) - Number(a.version_number || 0))[0];
       return ready ? [{ id: row.id, company_id: row.company_id, letterhead_name: row.letterhead_name, version_id: ready.id, version_number: ready.version_number }] : [];
     });
-    let requisitions: any = applyOrganizationAccess(admin.from("purchase_requisitions").select("id,requisition_number,requisition_date,organization_id,company_id,site_id,items:purchase_requisition_items(line_key,item_code_snapshot,item_name_snapshot,specification,uom_snapshot,quantity,required_by_date,sort_order)").eq("procurement_flow", "billing_engineer").in("status", ["approved", "pending_approval"]), auth);
+    let requisitions: any = applyOrganizationAccess(admin.from("purchase_requisitions").select("id,requisition_number,requisition_date,organization_id,company_id,site_id,items:purchase_requisition_items!purchase_requisition_items_requisition_org_fk(line_key,item_code_snapshot,item_name_snapshot,specification,uom_snapshot,quantity,required_by_date,sort_order)").in("procurement_flow", ["billing_engineer", "standard"]).in("status", ["approved", "pending_approval"]), auth);
     requisitions = requisitions && applyCompanySiteAccess(requisitions, auth);
     if (!requisitions) return NextResponse.json({ companies: companyResult.data || [], sites: siteResult.data || [], vendors: vendorOptions, items: itemResult.data || [], work_orders: workOrderResult.data || [], indents: [], gst_billing_masters: gstBillingMasters, billing_addresses: billingAddresses, terms_templates: termsTemplates, delivery_locations: deliveryLocations, site_contacts: siteContacts, address_contacts: addressContacts, letterheads });
     const requisitionResult = await requisitions; if (requisitionResult.error) throw requisitionResult.error;
@@ -103,7 +104,7 @@ export async function GET(request: Request) {
     if (!ids.length) return NextResponse.json({ companies: companyResult.data || [], sites: siteResult.data || [], vendors: vendorOptions, items: itemResult.data || [], work_orders: workOrderResult.data || [], indents: [], gst_billing_masters: gstBillingMasters, billing_addresses: billingAddresses, terms_templates: termsTemplates, delivery_locations: deliveryLocations, site_contacts: siteContacts, address_contacts: addressContacts, letterheads });
     const [stateResult, orderedResult] = await Promise.all([
       admin.from("purchase_requisition_line_approval_state").select("requisition_id,requisition_item_line_key,approval_status,current_approval_layer").in("requisition_id", ids),
-      admin.from("procurement_purchase_order_items").select("source_requisition_id,source_requisition_line_key,quantity,purchase_order:procurement_purchase_orders!inner(status)").in("source_requisition_id", ids),
+      admin.from("procurement_purchase_order_items").select("source_requisition_id,source_requisition_line_key,quantity,purchase_order:procurement_purchase_orders!procurement_po_items_purchase_order_org_fk!inner(status)").in("source_requisition_id", ids),
     ]);
     if (stateResult.error) throw stateResult.error; if (orderedResult.error) throw orderedResult.error;
     const eligible = new Set((stateResult.data || []).filter((state: any) => state.approval_status === "approved" && state.current_approval_layer === null).map((state: any) => `${state.requisition_id}:${state.requisition_item_line_key}`));

@@ -4,12 +4,12 @@ import {
   applyCompanySiteAccess,
   applyOrganizationAccess,
   jsonError,
-  requireProcurementAny,
-  requireProcurementPermission,
   text,
 } from "@/lib/serverProcurementAccess";
+import { requirePurchaseOrderAny, requirePurchaseOrderPermission } from "@/lib/serverPurchaseOrderAccess";
 import { createPrivateStorageAdapter, safeObjectKey, type StoredObject } from "@/lib/storage/privateStorage";
 import { loadFrozenSupportingDocuments } from "@/lib/procurement/poSupportingDocumentIntegrity";
+import { trackDisposableProcurementStorageObject, untrackDisposableProcurementStorageObject } from "@/lib/disposableProcurementCleanup.server";
 
 const MODULE = "procurement_purchase_orders";
 const DOCUMENT_BUCKET = "procurement-rfq-quotation-documents";
@@ -38,23 +38,23 @@ const ALLOWED_DOCUMENT_TYPES = new Set([
 
 async function loadPurchaseOrder(request: Request, id: string, action: "view" | "edit") {
   const auth = action === "view"
-    ? await requireProcurementAny(request, [
+    ? await requirePurchaseOrderAny(request, [
         { moduleCode: MODULE, actionCode: "view" },
         { moduleCode: MODULE, actionCode: "edit" },
         { moduleCode: MODULE, actionCode: "approve" },
         { moduleCode: MODULE, actionCode: "issue" },
       ])
-    : await requireProcurementPermission(request, MODULE, "edit");
+    : await requirePurchaseOrderPermission(request, MODULE, "edit");
   if ("response" in auth) return { response: auth.response } as const;
 
   const admin = adminClient();
   let query: any = applyOrganizationAccess(
-    admin.from("procurement_purchase_orders").select("id, organization_id, company_id, site_id, status, supporting_documents_manifest").eq("id", id).maybeSingle(),
+    admin.from("procurement_purchase_orders").select("id, organization_id, company_id, site_id, status, supporting_documents_manifest").eq("id", id),
     auth,
   );
   query = query && applyCompanySiteAccess(query, auth);
   if (!query) return { response: jsonError("Purchase Order was not found.", 404) } as const;
-  const { data: row, error } = await query;
+  const { data: row, error } = await query.maybeSingle();
   if (error) throw error;
   if (!row) return { response: jsonError("Purchase Order was not found.", 404) } as const;
   return { auth, admin, row } as const;
@@ -99,10 +99,12 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   let stored: StoredObject | null = null;
+  let organizationId = "";
   try {
     const { id } = await context.params;
     const access = await loadPurchaseOrder(request, id, "edit");
     if ("response" in access) return access.response;
+    organizationId = access.row.organization_id;
     const form = await request.formData();
     const requestedType = text(form.get("document_type")) || "other";
     const documentType = ALLOWED_DOCUMENT_TYPES.has(requestedType) ? requestedType : "other";
@@ -120,6 +122,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const key = safeObjectKey([access.row.organization_id, "purchase-orders", id, `${Date.now()}-${file.name}`]);
     const storage = createPrivateStorageAdapter(access.admin);
     stored = await storage.upload({ bucket: DOCUMENT_BUCKET, key, file });
+    await trackDisposableProcurementStorageObject(access.admin, access.row.organization_id, stored.bucket, stored.key);
     const documentPayload = { document_type: documentType, original_file_name: file.name, storage_provider: stored.provider, storage_bucket: stored.bucket, storage_key: stored.key, mime_type: stored.mimeType, size_bytes: stored.sizeBytes, sort_order: sortOrder, created_by: access.auth.user.id, created_by_name: access.auth.user.user_metadata?.full_name || access.auth.user.email || "User", created_by_email: access.auth.user.email || null };
     const documentResult = documentType === "signed_po"
       ? await access.admin.from("procurement_purchase_order_documents").insert({ organization_id: access.row.organization_id, purchase_order_id: id, ...documentPayload }).select("id,purchase_order_id,document_type,original_file_name,mime_type,size_bytes,status,sort_order,created_by_name,created_at").single()
@@ -138,7 +141,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return NextResponse.json({ document: documentResult.data }, { status: 201 });
   } catch (error: any) {
     if (stored) {
-      try { await createPrivateStorageAdapter(adminClient()).delete(stored); } catch { /* preserve the original upload error */ }
+      try { await createPrivateStorageAdapter(adminClient()).delete(stored); } catch { /* preserve the original upload error */ } try { await untrackDisposableProcurementStorageObject(adminClient(), organizationId, stored.bucket, stored.key); } catch { /* preserve the original upload error */ }
     }
     return jsonError(error.message || "Failed to upload Purchase Order attachment.", 500);
   }

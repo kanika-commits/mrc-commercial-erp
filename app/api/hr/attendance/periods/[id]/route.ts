@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
 import { insertErpAuditLog } from "@/lib/serverAudit";
 import { actorName } from "@/lib/hr/attendance";
-import { adminClient, jsonError } from "../../_shared";
+import { adminClient, jsonError, requireAttendanceApprovalPermission } from "../../_shared";
 import { loadScopedPeriod } from "./_shared";
-import { requirePermission } from "@/lib/serverPermissions";
 
 function isMissingTable(error: any) {
   return error?.code === "42P01" || /does not exist|schema cache/i.test(error?.message || "");
@@ -19,7 +18,7 @@ async function countOptionalDependency(admin: any, table: string, column: string
 
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const auth = await requirePermission(request, "hr_attendance_approval", "view");
+    const auth = await requireAttendanceApprovalPermission(request, "view");
     if ("response" in auth) return auth.response;
     if (!auth.roleCodes.includes("platform_owner")) return jsonError("Only Platform Owner can delete attendance.", 403);
 

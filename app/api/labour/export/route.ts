@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { applyCompanySiteScope, jsonError, requireLabourPermission } from "@/app/api/labour/_shared";
+import { applyCompanySiteScope, jsonError, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { applyOrganizationScope } from "@/lib/serverOrganizationScope";
 import { csvEscape, maskAadhaar } from "@/lib/labour/constants";
 
 export async function GET(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_workers", "export");
+    const access = await requireLabourTenantPermission(request, "labour_workers", "export");
     if ("response" in access) return access.response;
     let query = access.admin
       .from("labour_workers")

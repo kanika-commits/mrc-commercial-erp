@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { requirePermission } from "@/lib/serverPermissions";
 import type { ServerPermissionContext } from "@/lib/serverPermissions";
 import {
   canAccessHrEmployee,
   HR_EMPLOYEES_MODULE_CODE,
   hrAdminClient,
+  requireHrTenantPermission,
 } from "../../_shared";
 import { insertErpAuditLog } from "@/lib/serverAudit";
 
@@ -38,6 +38,7 @@ async function loadEmployeeForAccess(
   admin: ReturnType<typeof hrAdminClient>,
   auth: ServerPermissionContext,
   employeeId: string,
+  trustedOrganizationId?: string | null,
 ) {
   const { data: employee, error } = await admin
     .from("hr_employees")
@@ -52,7 +53,7 @@ async function loadEmployeeForAccess(
     return { error: "Employee was not found.", status: 404 } as const;
   }
 
-  if (!(await canAccessHrEmployee(admin, auth, employee))) {
+  if (!(await canAccessHrEmployee(admin, auth, employee, trustedOrganizationId))) {
     return { error: "You do not have access to this employee.", status: 403 } as const;
   }
 
@@ -75,12 +76,12 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = await requirePermission(request, HR_EMPLOYEES_MODULE_CODE, "view");
-    if ("response" in auth) return auth.response;
+    const access = await requireHrTenantPermission(request, HR_EMPLOYEES_MODULE_CODE, "view");
+    if ("response" in access) return access.response;
+    const { auth, admin, tenant } = access;
 
     const { id } = await context.params;
-    const admin = hrAdminClient();
-    const employeeResult = await loadEmployeeForAccess(admin, auth, id);
+    const employeeResult = await loadEmployeeForAccess(admin, auth, id, tenant.organizationId);
 
     if ("error" in employeeResult) {
       return jsonError(employeeResult.error || "You do not have access to this employee.", employeeResult.status || 403);
@@ -101,12 +102,12 @@ export async function POST(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = await requirePermission(request, HR_EMPLOYEES_MODULE_CODE, "edit");
-    if ("response" in auth) return auth.response;
+    const access = await requireHrTenantPermission(request, HR_EMPLOYEES_MODULE_CODE, "edit");
+    if ("response" in access) return access.response;
+    const { auth, admin, tenant } = access;
 
     const { id } = await context.params;
-    const admin = hrAdminClient();
-    const employeeResult = await loadEmployeeForAccess(admin, auth, id);
+    const employeeResult = await loadEmployeeForAccess(admin, auth, id, tenant.organizationId);
 
     if ("error" in employeeResult) {
       return jsonError(employeeResult.error || "You do not have access to this employee.", employeeResult.status || 403);
@@ -189,12 +190,12 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = await requirePermission(request, HR_EMPLOYEES_MODULE_CODE, "edit");
-    if ("response" in auth) return auth.response;
+    const access = await requireHrTenantPermission(request, HR_EMPLOYEES_MODULE_CODE, "edit");
+    if ("response" in access) return access.response;
+    const { auth, admin, tenant } = access;
 
     const { id } = await context.params;
-    const admin = hrAdminClient();
-    const employeeResult = await loadEmployeeForAccess(admin, auth, id);
+    const employeeResult = await loadEmployeeForAccess(admin, auth, id, tenant.organizationId);
 
     if ("error" in employeeResult) {
       return jsonError(employeeResult.error || "You do not have access to this employee.", employeeResult.status || 403);

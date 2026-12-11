@@ -6,7 +6,7 @@ import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import AppShell from "@/components/AppShell";
 import { AccessProvider } from "@/components/AccessContext";
-import { can, hasGlobalAccess, type CurrentUserAccess } from "@/lib/accessControl";
+import { can, hasEnabledModule, hasGlobalAccess, type CurrentUserAccess } from "@/lib/accessControl";
 import { ACCOUNT_INACTIVE_CODE, INACTIVE_ACCOUNT_MESSAGE } from "@/lib/accountStatus";
 import { clearSessionActivityId, heartbeatSessionActivity, startSessionActivity } from "@/lib/sessionActivityClient";
 
@@ -40,8 +40,16 @@ function hasAnyPermission(
   checks: Array<{ moduleCode: string; actionCode: string }>,
 ) {
   return checks.some((check) =>
-    can(access.permissions, check.moduleCode, check.actionCode),
+    canUseModule(access, check.moduleCode, check.actionCode),
   );
+}
+
+function canViewModule(access: CurrentUserAccess, moduleCode: string) {
+  return hasEnabledModule(access, moduleCode) && can(access.permissions, moduleCode, "view");
+}
+
+function canUseModule(access: CurrentUserAccess, moduleCode: string, actionCode: string) {
+  return hasEnabledModule(access, moduleCode) && can(access.permissions, moduleCode, actionCode);
 }
 
 function hasAccessibleModuleInGroup(
@@ -53,7 +61,7 @@ function hasAccessibleModuleInGroup(
     (module: any) =>
       module.module_group === groupCode &&
       module.module_code &&
-      can(access.permissions, module.module_code, "view"),
+      canViewModule(access, module.module_code),
   );
 }
 
@@ -77,17 +85,17 @@ const settingsViewModules = [
 ];
 
 function hasSettingsViewAccess(access: CurrentUserAccess) {
-  return settingsViewModules.some((moduleCode) => can(access.permissions, moduleCode, "view"));
+  return settingsViewModules.some((moduleCode) => canViewModule(access, moduleCode));
 }
 
 function settingsRouteAccess(pathname: string, access: CurrentUserAccess) {
-  if (pathname === "/settings/items") return can(access.permissions, "procurement_items", "view");
-  if (pathname === "/settings/purchase-order-masters/site-contacts") return can(access.permissions, "procurement_site_contact_master", "view");
-  if (pathname === "/settings/purchase-order-masters/letterheads") return can(access.permissions, "procurement_letterhead_master", "view");
-  if (pathname === "/settings/purchase-order-masters") return can(access.permissions, "procurement_po_terms_master", "view") || can(access.permissions, "procurement_gst_billing_delivery_master", "view");
-  if (pathname === "/settings/policies/employee-attendance") return can(access.permissions, "hr_employee_attendance_policy", "view");
-  if (pathname === "/settings/policies/attendance-date-access") return can(access.permissions, "labour_attendance_unlock", "view");
-  if (pathname === "/purchase/requisitions/configuration") return can(access.permissions, "purchase_requisition_approval_configuration", "view");
+  if (pathname === "/settings/items") return canViewModule(access, "procurement_items");
+  if (pathname === "/settings/purchase-order-masters/site-contacts") return canViewModule(access, "procurement_site_contact_master") || canViewModule(access, "work_orders");
+  if (pathname === "/settings/purchase-order-masters/letterheads") return canViewModule(access, "procurement_letterhead_master") || canViewModule(access, "work_orders");
+  if (pathname === "/settings/purchase-order-masters") return canViewModule(access, "procurement_po_terms_master") || canViewModule(access, "procurement_gst_billing_delivery_master") || canViewModule(access, "work_orders");
+  if (pathname === "/settings/policies/employee-attendance") return canViewModule(access, "hr_employee_attendance_policy");
+  if (pathname === "/settings/policies/attendance-date-access") return canViewModule(access, "labour_attendance_unlock");
+  if (pathname === "/purchase/requisitions/configuration") return canViewModule(access, "purchase_requisition_approval_configuration");
   if (pathname === "/settings") return hasSettingsViewAccess(access);
   return null;
 }
@@ -102,11 +110,11 @@ function hasExplicitHrRouteAccess(
   }
 
   if (pathname === "/hr/employees/import-documents") {
-    return can(access.permissions, "hr_employee_document_import", "view");
+    return canViewModule(access, "hr_employee_document_import");
   }
 
   if (pathname === "/hr/employees/import") {
-    return can(access.permissions, "hr_employee_import", "view");
+    return canViewModule(access, "hr_employee_import");
   }
 
   if (
@@ -116,16 +124,16 @@ function hasExplicitHrRouteAccess(
     /^\/hr\/attendance\/periods\/[^/]+$/.test(pathname)
   ) {
     return pathname === "/hr/attendance/monthly"
-      ? can(access.permissions, "hr_attendance_register", "view")
-      : can(access.permissions, "hr_attendance", "view");
+      ? canViewModule(access, "hr_attendance_register")
+      : canViewModule(access, "hr_attendance");
   }
 
   if (pathname === "/settings/policies/employee-attendance") {
-    return can(access.permissions, "hr_employee_attendance_policy", "view");
+    return canViewModule(access, "hr_employee_attendance_policy");
   }
 
   if (pathname === "/hr/attendance-approval") {
-    return can(access.permissions, "hr_attendance_approval", "view");
+    return canViewModule(access, "hr_attendance_approval");
   }
 
   if (
@@ -133,7 +141,7 @@ function hasExplicitHrRouteAccess(
     pathname === "/hr/employees/new" ||
     /^\/hr\/employees\/[^/]+(?:\/edit)?$/.test(pathname)
   ) {
-    return can(access.permissions, "hr_employees", "view");
+    return canViewModule(access, "hr_employees");
   }
 
   if (pathname === "/hr/departments" || pathname === "/hr/designations") {
@@ -141,7 +149,7 @@ function hasExplicitHrRouteAccess(
       access.permissions,
       pathname === "/hr/departments" ? "hr_departments" : "hr_designations",
       "view",
-    );
+    ) && canViewModule(access, pathname === "/hr/departments" ? "hr_departments" : "hr_designations");
   }
 
   if (
@@ -149,7 +157,7 @@ function hasExplicitHrRouteAccess(
     pathname === "/hr/reimbursements/new" ||
     /^\/hr\/reimbursements\/[^/]+(?:\/edit)?$/.test(pathname)
   ) {
-    return can(access.permissions, "reimbursements", "view");
+    return canViewModule(access, "reimbursements");
   }
 
   return null;
@@ -178,11 +186,11 @@ function hasExplicitLabourRouteAccess(pathname: string, access: CurrentUserAcces
   }
 
   if (pathname === "/labour/workers/import") {
-    return can(access.permissions, "labour_workers", "import");
+    return canUseModule(access, "labour_workers", "import");
   }
 
   if (pathname === "/labour/attendance/import") {
-    return can(access.permissions, "labour_attendance_import", "view");
+    return canViewModule(access, "labour_attendance_import");
   }
 
   if (
@@ -190,34 +198,34 @@ function hasExplicitLabourRouteAccess(pathname: string, access: CurrentUserAcces
     pathname === "/labour/workers/new" ||
     /^\/labour\/workers\/[^/]+(?:\/edit)?$/.test(pathname)
   ) {
-    return can(access.permissions, "labour_workers", "view");
+    return canViewModule(access, "labour_workers");
   }
 
   if (
     pathname === "/labour/contractors" ||
     /^\/labour\/contractors\/[^/]+(?:\/edit)?$/.test(pathname)
   ) {
-    return can(access.permissions, "labour_contractors", "view");
+    return canViewModule(access, "labour_contractors");
   }
 
   if (pathname === "/labour/trades") {
-    return can(access.permissions, "labour_trades", "view");
+    return canViewModule(access, "labour_trades");
   }
 
   if (pathname === "/labour/site-in") {
-    return can(access.permissions, "labour_site_in", "view");
+    return canViewModule(access, "labour_site_in");
   }
 
   if (pathname === "/labour/engineer-daily") {
-    return can(access.permissions, "labour_engineer_daily", "view");
+    return canViewModule(access, "labour_engineer_daily");
   }
 
   if (pathname === "/labour/teams") {
-    return can(access.permissions, "labour_engineer_groups", "view");
+    return canViewModule(access, "labour_engineer_groups");
   }
 
   if (pathname === "/labour/attendance/daily" || pathname === "/labour/attendance/register" || pathname === "/labour/muster") {
-    return can(access.permissions, "labour_attendance", "view");
+    return canViewModule(access, "labour_attendance");
   }
 
   if (
@@ -225,35 +233,35 @@ function hasExplicitLabourRouteAccess(pathname: string, access: CurrentUserAcces
     pathname === "/labour/manpower-work-orders/new" ||
     /^\/labour\/manpower-work-orders\/[^/]+(?:\/edit)?$/.test(pathname)
   ) {
-    return can(access.permissions, "labour_manpower_work_orders", "view");
+    return canViewModule(access, "labour_manpower_work_orders");
   }
 
   if (pathname === "/labour/work-logs") {
-    return can(access.permissions, "labour_work_logs", "view");
+    return canViewModule(access, "labour_work_logs");
   }
 
   if (pathname === "/labour/approvals") {
-    return can(access.permissions, "labour_daily_submission", "view");
+    return canViewModule(access, "labour_daily_submission");
   }
 
   if (pathname === "/labour/configuration") {
-    return can(access.permissions, "labour_muster_configuration", "view");
+    return canViewModule(access, "labour_muster_configuration");
   }
 
   if (pathname === "/labour/dashboard") {
-    return can(access.permissions, "labour_attendance", "view");
+    return canViewModule(access, "labour_attendance");
   }
 
   if (pathname === "/labour/settings") {
-    return can(access.permissions, "labour_attendance_policy", "view");
+    return canViewModule(access, "labour_attendance_policy");
   }
 
   if (pathname === "/labour/wages" || /^\/labour\/wages\/[^/]+$/.test(pathname)) {
-    return can(access.permissions, "labour_wages", "view");
+    return canViewModule(access, "labour_wages");
   }
 
   if (pathname === "/labour/advances") {
-    return can(access.permissions, "labour_advances", "view");
+    return canViewModule(access, "labour_advances");
   }
 
   return null;
@@ -266,7 +274,16 @@ function hasRouteAccess(
 ) {
   if (isUnrestrictedPath(pathname)) return true;
 
-  const globalAccess = hasGlobalAccess(access);
+  const tenantScoped = access.tenantContext?.scope === "organization";
+  const globalAccess = hasGlobalAccess(access) && !tenantScoped;
+  const platformOwner = access.roleCodes.includes("platform_owner");
+
+  // The clone's localhost mapping is a tenant hostname, so Platform Owners
+  // need an explicit, server-authorized control-plane path even while viewing
+  // that workspace. This does not grant tenant business-module access.
+  if (platformOwner && (pathname === "/organizations" || pathname.startsWith("/organizations/") || pathname === "/admin/branding")) {
+    return true;
+  }
 
   if (globalAccess) return true;
 
@@ -279,13 +296,13 @@ function hasRouteAccess(
   }
 
   if (pathname === "/reports" || pathname.startsWith("/reports/") || pathname === "/modules/reports") {
-    return can(access.permissions, "reports", "view");
+    return canViewModule(access, "reports");
   }
 
   if (pathname === "/settings/password") return true;
 
   if (pathname === "/work-orders/item-masters") {
-    return can(access.permissions, "procurement_items", "view");
+    return canViewModule(access, "procurement_items");
   }
 
   if (pathname.startsWith("/settings")) {
@@ -306,7 +323,15 @@ function hasRouteAccess(
 
   if (!matchedModule) return true;
 
-  return can(access.permissions, matchedModule.module_code, actionForPath(pathname));
+  // Tenant-scoped Super Admin is a server-authorized organization approver
+  // and must not be rejected by the client route guard merely because its
+  // organization role permissions are derived server-side. The enabled
+  // module entitlement remains mandatory, so this does not broaden tenant
+  // scope or grant access to disabled modules.
+  return hasEnabledModule(access, matchedModule.module_code) && (
+    access.roleCodes.includes("super_admin") ||
+    can(access.permissions, matchedModule.module_code, actionForPath(pathname))
+  );
 }
 
 export default function AuthGuard({
@@ -360,6 +385,7 @@ export default function AuthGuard({
       }
 
       const response = await fetch("/api/admin/bootstrap", {
+        cache: "no-store",
         headers: {
           Authorization: `Bearer ${token}`,
         },
@@ -432,6 +458,21 @@ export default function AuthGuard({
       cancelled = true;
     };
   }, [clearAccessState, isLoginPage, loadAccessAndNavigation, router]);
+
+  useEffect(() => {
+    if (isLoginPage || !user) return;
+
+    const refreshAccess = () => {
+      if (document.visibilityState === "visible") void loadAccessAndNavigation();
+    };
+
+    window.addEventListener("focus", refreshAccess);
+    document.addEventListener("visibilitychange", refreshAccess);
+    return () => {
+      window.removeEventListener("focus", refreshAccess);
+      document.removeEventListener("visibilitychange", refreshAccess);
+    };
+  }, [isLoginPage, loadAccessAndNavigation, user]);
 
   useEffect(() => {
     const {

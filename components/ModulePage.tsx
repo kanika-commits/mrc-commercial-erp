@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { useMemo } from "react";
 import { useAccessContext } from "@/components/AccessContext";
-import { can, hasGlobalAccess } from "@/lib/accessControl";
+import { can, hasEnabledModule, hasGlobalAccess } from "@/lib/accessControl";
 import { DEFAULT_MODULE_NAVIGATION } from "@/lib/defaultModuleNavigation";
 
 type ModuleRow = {
@@ -244,9 +244,10 @@ export default function ModulePage({
   const { access, moduleNavigation, loading } = useAccessContext();
   const pages = useMemo(() => {
     const permissions = access?.permissions || [];
-    const globalAccess = hasGlobalAccess(access);
+    const tenantScoped = access?.tenantContext?.scope === "organization";
+    const globalAccess = hasGlobalAccess(access) && !tenantScoped;
     const effectiveNavigation =
-      globalAccess && (moduleNavigation.modules || []).length === 0
+      (moduleNavigation.modules || []).length === 0
         ? DEFAULT_MODULE_NAVIGATION
         : moduleNavigation;
 
@@ -255,11 +256,14 @@ export default function ModulePage({
       .filter((module: ModuleRow) => !(groupCode === "purchase" && module.module_code === "purchase_requisition_approval_configuration"))
       .filter(
         (page: ModuleRow) =>
-          globalAccess || can(permissions, page.module_code, "view"),
+          globalAccess ||
+          (hasEnabledModule(access, page.module_code) &&
+            (page.module_code === "settings_password" ||
+              can(permissions, page.module_code, "view"))),
       )
       .sort((first, second) => first.sort_order - second.sort_order);
 
-    if (groupCode === "purchase" && (globalAccess || can(permissions, "procurement_purchase_orders", "view")) && !moduleRows.some((page) => page.route === "/purchase/purchase-orders")) {
+    if (groupCode === "purchase" && (globalAccess || (hasEnabledModule(access, "procurement_purchase_orders") && can(permissions, "procurement_purchase_orders", "view"))) && !moduleRows.some((page) => page.route === "/purchase/purchase-orders")) {
       moduleRows.push({
         id: "purchase-purchase-orders",
         module_group: "purchase",
@@ -270,40 +274,41 @@ export default function ModulePage({
       });
       moduleRows.sort((first, second) => first.sort_order - second.sort_order);
     }
-    if (groupCode === "purchase" && (globalAccess || can(permissions, "work_orders", "add")) && !moduleRows.some((page) => page.route === "/forms/work-orders")) {
+    if (groupCode === "purchase" && (globalAccess || (hasEnabledModule(access, "work_order_forms") && can(permissions, "work_order_forms", "view"))) && !moduleRows.some((page) => page.route === "/forms/work-orders")) {
       moduleRows.push({
         id: "purchase-work-order-forms",
         module_group: "purchase",
-        module_code: "work_orders",
+        module_code: "work_order_forms",
         module_name: "Work Order Forms",
         route: "/forms/work-orders",
         sort_order: 30.6,
       });
       moduleRows.sort((first, second) => first.sort_order - second.sort_order);
     }
-    if (groupCode === "purchase" && (globalAccess || can(permissions, "procurement_purchase_orders", "approve")) && !moduleRows.some((page) => page.route === "/purchase/purchase-order-approvals")) {
+    if (groupCode === "purchase" && (globalAccess || (hasEnabledModule(access, "procurement_purchase_orders") && can(permissions, "procurement_purchase_orders", "approve"))) && !moduleRows.some((page) => page.route === "/purchase/purchase-order-approvals")) {
       moduleRows.push({ id: "purchase-purchase-order-approvals", module_group: "purchase", module_code: "procurement_purchase_orders", module_name: "Purchase Order Approval", route: "/purchase/purchase-order-approvals", sort_order: 41 });
       moduleRows.sort((first, second) => first.sort_order - second.sort_order);
     }
-    if (groupCode === "store_management" && (globalAccess || can(permissions, "procurement_goods_receipts", "view")) && !moduleRows.some((page) => page.route === "/store/goods-receipts")) {
+    if (groupCode === "store_management" && (globalAccess || (hasEnabledModule(access, "procurement_goods_receipts") && can(permissions, "procurement_goods_receipts", "view"))) && !moduleRows.some((page) => page.route === "/store/goods-receipts")) {
       moduleRows.push({ id: "store-goods-receipts", module_group: "store_management", module_code: "procurement_goods_receipts", module_name: "Purchase Order Tracking", route: "/store/goods-receipts", sort_order: 7 });
       moduleRows.sort((first, second) => first.sort_order - second.sort_order);
     }
-    if (groupCode === "project_management" && (globalAccess || can(permissions, "ra_bills", "add"))) {
+    if (groupCode === "project_management" && (globalAccess || (hasEnabledModule(access, "ra_bills") && can(permissions, "ra_bills", "add")))) {
       const legacyRaBillForm = moduleRows.find((page) => page.module_name === "RA Bill Forms" || page.route === "/ra-bills/new");
       if (legacyRaBillForm) {
-        legacyRaBillForm.module_name = "RA Bills Form";
+        legacyRaBillForm.module_name = "RA Bill Form";
+        legacyRaBillForm.module_code = "ra_bill_forms";
         legacyRaBillForm.route = "/forms/pilot/ra-bills";
       }
     }
     if (groupCode === "project_management") {
       moduleRows = moduleRows.filter((page) => page.route !== "/forms/pilot/ra-bills" && page.module_name !== "RA Bills (Pilot)");
     }
-    if (groupCode === "project_management" && (globalAccess || can(permissions, "ra_bills", "add")) && !moduleRows.some((page) => page.route === "/forms/pilot/ra-bills")) {
-      moduleRows.push({ id: "project-ra-bill-create", module_group: "project_management", module_code: "ra_bills", module_name: "RA Bills Form", route: "/forms/pilot/ra-bills", sort_order: 3.5 });
+    if (groupCode === "project_management" && (globalAccess || (hasEnabledModule(access, "ra_bill_forms") && can(permissions, "ra_bill_forms", "view"))) && !moduleRows.some((page) => page.route === "/forms/pilot/ra-bills")) {
+      moduleRows.push({ id: "project-ra-bill-create", module_group: "project_management", module_code: "ra_bill_forms", module_name: "RA Bill Form", route: "/forms/pilot/ra-bills", sort_order: 3.5 });
       moduleRows.sort((first, second) => first.sort_order - second.sort_order);
     }
-    if (groupCode === "project_management" && (globalAccess || can(permissions, "credit_notes", "view")) && !moduleRows.some((page) => page.route === "/credit-notes")) {
+    if (groupCode === "project_management" && (globalAccess || (hasEnabledModule(access, "credit_notes") && can(permissions, "credit_notes", "view"))) && !moduleRows.some((page) => page.route === "/credit-notes")) {
       moduleRows.push({ id: "project-credit-notes", module_group: "project_management", module_code: "credit_notes", module_name: "Credit Notes", route: "/credit-notes", sort_order: 8.5 });
       moduleRows.sort((first, second) => first.sort_order - second.sort_order);
     }
@@ -320,19 +325,19 @@ export default function ModulePage({
     ].includes(page.route));
 
     const settingsMasterCards = [
-      globalAccess || can(permissions, "procurement_gst_billing_delivery_master", "view") ? {
+      globalAccess || (hasEnabledModule(access, "procurement_gst_billing_delivery_master") && can(permissions, "procurement_gst_billing_delivery_master", "view")) ? {
         id: "settings-gst-billing-delivery-master", module_group: "settings", module_code: "procurement_gst_billing_delivery_master", module_name: "Masters - GST / Billing & Delivery", route: "/settings/purchase-order-masters?master=billing-delivery", sort_order: 76,
       } : null,
-      globalAccess || can(permissions, "procurement_site_contact_master", "view") ? {
+      globalAccess || (hasEnabledModule(access, "procurement_site_contact_master") && can(permissions, "procurement_site_contact_master", "view")) ? {
         id: "settings-site-contact-master", module_group: "settings", module_code: "procurement_site_contact_master", module_name: "Masters - Site Contacts", route: "/settings/purchase-order-masters/site-contacts", sort_order: 77,
       } : null,
-      globalAccess || can(permissions, "procurement_letterhead_master", "view") ? {
+      globalAccess || (hasEnabledModule(access, "procurement_letterhead_master") && can(permissions, "procurement_letterhead_master", "view")) ? {
         id: "settings-letterhead-master", module_group: "settings", module_code: "procurement_letterhead_master", module_name: "Masters - Letterheads", route: "/settings/purchase-order-masters/letterheads", sort_order: 78,
       } : null,
-      globalAccess || can(permissions, "procurement_items", "view") ? {
+      globalAccess || (hasEnabledModule(access, "procurement_items") && can(permissions, "procurement_items", "view")) ? {
         id: "settings-work-order-item-master", module_group: "settings", module_code: "procurement_items", module_name: "Masters - Work Order Item Master", route: "/work-orders/item-masters", sort_order: 79,
       } : null,
-      globalAccess || can(permissions, "procurement_po_terms_master", "view") ? {
+      globalAccess || (hasEnabledModule(access, "procurement_po_terms_master") && can(permissions, "procurement_po_terms_master", "view")) ? {
         id: "settings-po-terms-conditions", module_group: "settings", module_code: "procurement_po_terms_master", module_name: "Masters - PO & WO Terms & Conditions", route: "/settings/purchase-order-masters", sort_order: 79,
       } : null,
     ].filter(Boolean) as ModuleRow[];
@@ -340,10 +345,10 @@ export default function ModulePage({
       ...settingsRows,
       ...settingsMasterCards,
     ];
-    if ((globalAccess || can(permissions, "purchase_requisition_approval_configuration", "view")) && !settingsRows.some((page) => page.module_code === "purchase_requisition_approval_configuration")) {
+    if ((globalAccess || (hasEnabledModule(access, "purchase_requisition_approval_configuration") && can(permissions, "purchase_requisition_approval_configuration", "view"))) && !settingsRows.some((page) => page.module_code === "purchase_requisition_approval_configuration")) {
       settingsRows.push({ id: "settings-indent-approval-policy", module_group: "settings", module_code: "purchase_requisition_approval_configuration", module_name: "Indent Approval Policy", route: "/purchase/requisitions/configuration", sort_order: 95 });
     }
-    if (!globalAccess && !can(permissions, "hr_employee_attendance_policy", "view")) {
+    if (!globalAccess && !(hasEnabledModule(access, "hr_employee_attendance_policy") && can(permissions, "hr_employee_attendance_policy", "view"))) {
       return settingsRows.sort((first, second) => first.sort_order - second.sort_order);
     }
 
@@ -364,7 +369,7 @@ export default function ModulePage({
         sort_order: 8,
       });
     }
-    if ((globalAccess || can(permissions, "labour_attendance_unlock", "approve")) && !settingsRows.some((page) => page.route === "/settings/policies/attendance-date-access")) {
+    if ((globalAccess || (hasEnabledModule(access, "labour_attendance_unlock") && can(permissions, "labour_attendance_unlock", "approve"))) && !settingsRows.some((page) => page.route === "/settings/policies/attendance-date-access")) {
       additionalRows.push({
         id: "settings-attendance-date-access",
         module_group: "settings",
@@ -374,7 +379,7 @@ export default function ModulePage({
         sort_order: 9.5,
       });
     }
-    if ((globalAccess || can(permissions, "procurement_po_terms_master", "view")) && !hasPurchaseOrderMasters) {
+    if ((globalAccess || (hasEnabledModule(access, "procurement_po_terms_master") && can(permissions, "procurement_po_terms_master", "view"))) && !hasPurchaseOrderMasters) {
       additionalRows.push({
         id: "settings-po-terms-conditions",
         module_group: "settings",
@@ -403,7 +408,7 @@ export default function ModulePage({
 
       {pages.length === 0 ? (
         <div className="rounded-2xl border bg-white p-6 text-sm text-slate-500 shadow-sm">
-          No accessible pages found in this module.
+          No pages are available in this section yet.
         </div>
       ) : groupCode === "settings" ? (
         <SettingsSections pages={pages} />

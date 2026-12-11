@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { createClient } from "@supabase/supabase-js";
+import { assertRestrictedMultiTenantScriptDisabled } from "./lib/restricted-multitenant-script.mjs";
 
 const execute = process.argv.includes("--execute");
 
@@ -77,6 +78,7 @@ async function deleteStorageObjects(admin, documents) {
 }
 
 async function main() {
+  assertRestrictedMultiTenantScriptDisabled("dev-cleanup-labour-import-test-workers");
   if (execute && !["development", "test", "local"].includes(String(process.env.NODE_ENV || "development").toLowerCase())) {
     throw new Error("Refusing to execute outside NODE_ENV=development/test/local.");
   }

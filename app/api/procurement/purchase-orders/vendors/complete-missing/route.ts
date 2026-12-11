@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { adminClient, jsonError, requireProcurementPermission, text } from "@/lib/serverProcurementAccess";
+import { adminClient, jsonError, text } from "@/lib/serverProcurementAccess";
+import { requirePurchaseOrderPermission } from "@/lib/serverPurchaseOrderAccess";
 
 const normalizePhone = (value: unknown) => text(value).replace(/\D/g, "");
 const normalizeEmail = (value: unknown) => text(value).trim().toLowerCase();
@@ -9,7 +10,7 @@ const namesOnly = (rows: any[]) => rows.map((row) => ({ vendor_name: Array.isArr
 
 export async function POST(request: Request) {
   try {
-    const auth = await requireProcurementPermission(request, "vendors", "edit");
+    const auth = await requirePurchaseOrderPermission(request, "vendors", "edit");
     if ("response" in auth) return auth.response;
     const body = await request.json().catch(() => ({}));
     const vendorId = text(body.vendor_id);

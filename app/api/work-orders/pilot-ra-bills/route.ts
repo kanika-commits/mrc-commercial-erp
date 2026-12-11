@@ -6,6 +6,7 @@ import { applyOrganizationScope, loadActorOrganizationScope } from "@/lib/server
 import { calculatePilotRaBill, validatePilotRaBill } from "@/lib/workOrderPilotRaBill";
 import { getPilotOverQuantityPolicy, pilotQuantityLimit, pilotQuantityUsage } from "@/lib/pilotRaBillOverQuantity.server";
 import { recordAuditEvent } from "@/lib/auditEvent";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 const db = () => createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 function normalizedRaNumber(value: unknown) {
@@ -49,7 +50,7 @@ async function pilotOrder(admin: any, id: string, scope: string[] | null) {
   let query = admin.from("work_orders").select("id,organization_id,company_id,site_id,wo_number,wo_date,wo_value,gst_percent,approval_status,creation_request_id,standard_terms_snapshot,delivery_snapshot,company:companies(company_name),site:sites(site_name),work_order_vendors(vendor_id,is_primary,vendors(vendor_name)),work_order_items(*)").eq("id", id).eq("approval_status", "approved").not("creation_request_id", "is", null);
   query = applyOrganizationScope(query, scope); if (!query) return null;
   const { data, error } = await query.maybeSingle(); if (error) throw error; if (!data) return null;
-  const revision = await admin.from("work_order_pilot_revisions").select("id,revision_number,status,applicable_date,snapshot,snapshot_sha256").eq("work_order_id", id).in("status", ["approved", "issued"]).order("revision_number", { ascending: false }).limit(1).maybeSingle();
+  const revision = await admin.from("work_order_pilot_revisions").select("id,revision_number,status,applicable_date,snapshot,snapshot_sha256").eq("work_order_id", id).eq("organization_id", data.organization_id).in("status", ["approved", "issued"]).order("revision_number", { ascending: false }).limit(1).maybeSingle();
   if (revision.error) throw revision.error;
   const effective_revision = revision.data || null;
   const vendorLink = (data.work_order_vendors || []).find((link: any) => link.is_primary) || data.work_order_vendors?.[0];
@@ -59,7 +60,7 @@ async function pilotOrder(admin: any, id: string, scope: string[] | null) {
 export async function GET(request: Request) {
   try {
     const auth = await requirePermission(request, "work_orders", "view"); if ("response" in auth) return auth.response;
-    const admin = db(); const scope = await loadActorOrganizationScope(admin, auth);
+    const admin = db(); const tenant = await resolveTenantContextForRequest(admin, request, auth.user); if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 }); const scope = tenant.organizationId ? [tenant.organizationId] : await loadActorOrganizationScope(admin, auth);
     const view = new URL(request.url).searchParams.get("view");
     if (view === "deletion_pending") {
       if (!auth.roleCodes.some((role) => ["platform_owner", "super_admin"].includes(role))) return NextResponse.json({ error: "Only a Platform Owner or Super Admin can inspect pending Pilot deletions." }, { status: 403 });
@@ -95,7 +96,7 @@ export async function GET(request: Request) {
       const result = await orders; if (result.error) throw result.error;
       const workOrders = [];
       for (const order of result.data || []) {
-        const revision = await admin.from("work_order_pilot_revisions").select("id,revision_number,status,applicable_date,snapshot,snapshot_sha256").eq("work_order_id", order.id).in("status", ["approved", "issued"]).order("revision_number", { ascending: false }).limit(1).maybeSingle();
+        const revision = await admin.from("work_order_pilot_revisions").select("id,revision_number,status,applicable_date,snapshot,snapshot_sha256").eq("work_order_id", order.id).eq("organization_id", order.organization_id).in("status", ["approved", "issued"]).order("revision_number", { ascending: false }).limit(1).maybeSingle();
         if (revision.error) throw revision.error;
         const effective_revision = revision.data || null;
         const pendingAudits = await admin.from("work_order_pilot_ra_bill_deletion_audit").select("ra_bill_id,cleanup_status,cleanup_error").eq("organization_id", order.organization_id).in("cleanup_status", ["pending", "external_cleanup", "failed", "ready_for_db_delete"]);
@@ -139,7 +140,8 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const auth = await requirePermission(request, "work_orders", "edit"); if ("response" in auth) return auth.response;
-    const body = await request.json(); const admin = db(); const scope = await loadActorOrganizationScope(admin, auth); const order = await pilotOrder(admin, String(body.work_order_id || ""), scope);
+    const body = await request.json(); const admin = db(); const tenant = await resolveTenantContextForRequest(admin, request, auth.user); if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 }); const scope = tenant.organizationId ? [tenant.organizationId] : await loadActorOrganizationScope(admin, auth); const order = await pilotOrder(admin, String(body.work_order_id || ""), scope);
+    if (order && !auth.isGlobalAccess && ((auth.companies?.length && !auth.companies.some((value: any) => (typeof value === "string" ? value : value?.id) === order.company_id)) || (auth.sites?.length && !auth.sites.some((value: any) => (typeof value === "string" ? value : value?.id) === order.site_id)))) return NextResponse.json({ error: "The Work Order is outside your assignment scope." }, { status: 403 });
     if (!order) return NextResponse.json({ error: "Only an approved Pilot Work Order in your authorized scope may be billed." }, { status: 404 });
     const priorQuery = admin.from("work_order_pilot_ra_bills").select("calculation_snapshot,revision_snapshot,work_order_pilot_ra_bill_items(*)").eq("work_order_id", order.id).eq("status", "approved").is("deleted_at", null).order("created_at", { ascending: false }).limit(1).maybeSingle(); const prior = await priorQuery; if (prior.error) throw prior.error;
     const effectiveItems = order.effective_items || [];

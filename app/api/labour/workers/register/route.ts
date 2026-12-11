@@ -5,7 +5,7 @@ import {
   jsonError,
   loadScopedWorker,
   normalizeLabourIdentity,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   resolveOrganizationId,
   assertSameOrgVendor,
   validateContractorProfile,
@@ -15,6 +15,7 @@ import {
 } from "@/app/api/labour/_shared";
 import { isValidActionValue, LABOUR_STATUSES, normalizeIdentifier, normalizeLabourCode, normalizeText } from "@/lib/labour/constants";
 import { formatAadhaar, normalizeAadhaar, optionalFormattedAadhaar, validateAadhaar } from "@/lib/utils/aadhaar";
+import { trackHrLabourRecordIfActive } from "@/lib/disposableHrLabourCleanup.server";
 
 const MODULE = "labour_workers";
 const TECHNICAL_WORKER_TYPE = "contractor_labour";
@@ -455,7 +456,7 @@ async function ensureContractorProfile(access: any, request: Request, organizati
 
 export async function GET(request: Request) {
   try {
-    const access = await requireLabourPermission(request, MODULE, "view");
+    const access = await requireLabourTenantPermission(request, MODULE, "view");
     if ("response" in access) return access.response;
     const { searchParams } = new URL(request.url);
     const organizationId = await resolveOrganizationId(access, searchParams.get("organization_id"));
@@ -502,7 +503,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, MODULE, "add");
+    const access = await requireLabourTenantPermission(request, MODULE, "add");
     if ("response" in access) return access.response;
 
     const payload = await request.json().catch(() => ({}));
@@ -541,6 +542,7 @@ export async function POST(request: Request) {
       .from("sites")
       .select("site_name")
       .eq("id", siteId)
+      .eq("organization_id", organizationId)
       .maybeSingle();
     const selectedSiteName = selectedSite?.site_name || "selected site";
     if (!contractorProfileId && vendorId) {
@@ -646,7 +648,7 @@ export async function POST(request: Request) {
         status: "active",
         ...actorFields(access.auth, "updated"),
         updated_at: new Date().toISOString(),
-      }).eq("id", existing.worker.id);
+      }).eq("id", existing.worker.id).eq("organization_id", organizationId);
 
       await audit(access, request, {
         moduleCode: MODULE,
@@ -758,7 +760,9 @@ export async function POST(request: Request) {
         reason: "Initial assignment from Labour Registration.",
         actor,
       });
-      await access.admin.from("labour_workers").update({ labour_trade_id: labourTradeId }).eq("id", worker.id);
+      await access.admin.from("labour_workers").update({ labour_trade_id: labourTradeId }).eq("id", worker.id).eq("organization_id", organizationId);
+      await trackHrLabourRecordIfActive(access.admin, organizationId, "labour_workers", worker.id);
+      await trackHrLabourRecordIfActive(access.admin, organizationId, "labour_deployments", deploymentId);
 
       await audit(access, request, {
         moduleCode: MODULE,
@@ -791,7 +795,7 @@ export async function POST(request: Request) {
         message: `Labour registered successfully and assigned to ${selectedSiteName}.`,
       });
     } catch (deploymentError) {
-      await access.admin.from("labour_workers").delete().eq("id", worker.id);
+      await access.admin.from("labour_workers").delete().eq("id", worker.id).eq("organization_id", organizationId);
       throw deploymentError;
     }
   } catch (error: any) {

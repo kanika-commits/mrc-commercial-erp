@@ -41,60 +41,12 @@ export default function CompanyDetailPage() {
       setLoading(true);
       setMessage("");
 
-      const { data: companyData, error: companyError } = await supabase
-        .from("companies")
-        .select("id, organization_id, company_name, company_code, status, created_at")
-        .eq("id", id)
-        .single();
-
-      if (companyError) throw companyError;
-
-      if (!isOrganizationAllowed(access, companyData.organization_id)) {
-        throw new Error("Company not found.");
-      }
-
-      setCompany(companyData);
-
-      const { data: organizationData } = await supabase
-        .from("organizations")
-        .select("id, name, code")
-        .eq("id", companyData.organization_id)
-        .maybeSingle();
-
-      setOrganization(organizationData);
-
-      const { data: siteData, error: siteError } = await supabase
-        .from("sites")
-        .select("id, site_name, site_code, status")
-        .eq("company_id", id)
-        .order("site_name");
-
-      if (siteError) throw siteError;
-
-      setSites(siteData || []);
-
-      const { data: userAccess, error: userAccessError } = await supabase
-        .from("user_access_assignments")
-        .select("user_id")
-        .eq("company_id", id);
-
-      if (userAccessError) throw userAccessError;
-
-      const userIds = Array.from(
-        new Set((userAccess || []).map((item: any) => item.user_id).filter(Boolean))
-      );
-
-      if (userIds.length) {
-        const { data: userData, error: userError } = await supabase
-          .from("profiles")
-          .select("id, email, full_name, status")
-          .in("id", userIds);
-
-        if (userError) throw userError;
-        setUsers(userData || []);
-      } else {
-        setUsers([]);
-      }
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error("Your session expired. Please log in again.");
+      const response = await fetch(`/api/companies/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${session.access_token}` } });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Company not found.");
+      setCompany(result.company); setOrganization(result.organization); setSites(result.sites || []); setUsers(result.users || []);
     } catch (error: any) {
       setMessage(error.message || "Company not found.");
     } finally {
@@ -141,6 +93,7 @@ export default function CompanyDetailPage() {
             <DeleteCompanyButton
               companyId={company.id}
               companyName={company.company_name}
+              organizationId={company.organization_id}
               redirectTo="/companies"
               className="rounded-lg border border-red-200 px-4 py-2 text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60"
             />

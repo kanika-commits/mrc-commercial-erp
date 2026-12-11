@@ -1,4 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
+import { loadActiveAccountContext } from "@/lib/serverAccountAccess";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 const MODULE_CODE = "company_bank_accounts";
 
@@ -29,6 +31,19 @@ export async function assertCompanyBankAccountPermission(
     return { error: "User not found.", status: 401 };
   }
 
+  const tenant = await resolveTenantContextForRequest(admin, request, user);
+  if (!tenant) return { error: "Tenant context could not be verified.", status: 403 };
+  const organizationId = tenant.organizationId;
+  if (!organizationId) return { error: "Tenant organization could not be verified.", status: 403 };
+  if (!tenant.enabledModules.includes(MODULE_CODE)) {
+    return { error: "The company_bank_accounts module is not enabled for this organization.", status: 403 };
+  }
+
+  const account = await loadActiveAccountContext(admin, user, { organizationId });
+  if ("response" in account) {
+    return { error: "Tenant account access could not be verified.", status: 403 };
+  }
+
   const { data: userRoles, error: userRolesError } = await admin
     .from("user_roles")
     .select("role_id")
@@ -54,9 +69,11 @@ export async function assertCompanyBankAccountPermission(
 
   const roleCodes = (roles || []).map((role) => role.role_code).filter(Boolean);
 
-  if (roleCodes.includes("platform_owner")) {
-    return { user };
+  if (tenant.isPlatformOwner && roleCodes.includes("platform_owner")) {
+    return { user, organizationId };
   }
+
+  if (roleCodes.includes("super_admin")) return { user, organizationId };
 
   const [
     { data: rolePermissions, error: rolePermissionError },
@@ -95,5 +112,5 @@ export async function assertCompanyBankAccountPermission(
     };
   }
 
-  return { user };
+  return { user, organizationId };
 }

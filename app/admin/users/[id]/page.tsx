@@ -177,6 +177,13 @@ export default function UserAccessPage() {
     return sites.filter((site) => !site.company_id);
   }, [sites, selectedCompanyIds]);
 
+  const visibleRoles = useMemo(
+    () => selectedOrganizationIds.length
+      ? roles.filter((role) => selectedOrganizationIds.includes(role.organization_id))
+      : roles,
+    [roles, selectedOrganizationIds],
+  );
+
   const groupedModules = useMemo(() => {
     return modules.reduce<Record<string, any[]>>((acc, item) => {
       if (!acc[item.module_group]) acc[item.module_group] = [];
@@ -790,7 +797,7 @@ export default function UserAccessPage() {
         )}
 
         <div className="grid gap-3 md:grid-cols-2">
-          {roles.map((role) => (
+          {visibleRoles.map((role) => (
             <label key={role.id} className="flex items-center gap-2 rounded border p-3">
               <input
                 type="checkbox"

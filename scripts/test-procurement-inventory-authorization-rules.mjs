@@ -4,7 +4,7 @@ const root = new URL("..", import.meta.url).pathname;
 const read = (file) => fs.readFileSync(`${root}/${file}`, "utf8");
 for (const file of ["app/api/procurement/inventory/route.ts", "app/api/procurement/inventory/[id]/route.ts", "app/api/procurement/material-issues/[id]/route.ts"]) {
   const source = read(file);
-  assert.match(source, /requireProcurement/);
+  assert.match(source, /requirePurchaseOrder(?:Any|Permission)/);
   assert.match(source, /applyOrganizationAccess/);
   assert.match(source, /applyCompanySiteAccess/);
 }

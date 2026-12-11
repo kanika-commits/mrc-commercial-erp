@@ -50,79 +50,12 @@ export default function PaymentDetailPage() {
       setLoading(true);
       setMessage("");
 
-      const { data: paymentData, error: paymentError } = await supabase
-        .from("payments")
-        .select("*")
-        .eq("id", paymentId)
-        .maybeSingle();
-
-      if (paymentError) throw paymentError;
-      if (!paymentData) throw new Error("Payment was not found.");
-
-      setPayment(paymentData);
-      setAccount(null);
-
-      if (paymentData.invoice_id) {
-        const { data: invoiceData } = await supabase
-          .from("invoices")
-          .select(
-            "id, invoice_number, invoice_date, invoice_amount, taxable_amount, gst_amount, itc_status"
-          )
-          .eq("id", paymentData.invoice_id)
-          .maybeSingle();
-
-        setInvoice(invoiceData);
-      }
-
-      if (paymentData.work_order_id) {
-        const { data: woData } = await supabase
-          .from("work_orders")
-          .select("id, wo_number, company_id, site_id")
-          .eq("id", paymentData.work_order_id)
-          .maybeSingle();
-
-        setWorkOrder(woData);
-
-        if (woData?.company_id) {
-          const { data: companyData } = await supabase
-            .from("companies")
-            .select("id, company_name, company_code")
-            .eq("id", woData.company_id)
-            .maybeSingle();
-
-          setCompany(companyData);
-        }
-
-        if (woData?.site_id) {
-          const { data: siteData } = await supabase
-            .from("sites")
-            .select("id, site_name, site_code")
-            .eq("id", woData.site_id)
-            .maybeSingle();
-
-          setSite(siteData);
-        }
-      }
-
-      if (paymentData.vendor_id) {
-        const { data: vendorData } = await supabase
-          .from("vendors")
-          .select("id, vendor_name, pan, gstin")
-          .eq("id", paymentData.vendor_id)
-          .maybeSingle();
-
-        setVendor(vendorData);
-      }
-
-      if (paymentData.company_bank_account_id) {
-        const { data: accountData } = await supabase
-          .from("company_bank_accounts")
-          .select("id, bank_name, account_number, ifsc")
-          .eq("id", paymentData.company_bank_account_id)
-          .maybeSingle();
-
-        setAccount(accountData);
-      }
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error("Your session expired. Please log in again.");
+      const response = await fetch(`/api/payments/${encodeURIComponent(paymentId)}`, { headers: { Authorization: `Bearer ${session.access_token}` } });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Payment was not found.");
+      setPayment(result.payment); setInvoice(result.invoice || null); setWorkOrder(result.workOrder || null); setCompany(result.company || null); setSite(result.site || null); setVendor(result.vendor || null); setAccount(result.account || null);
     } catch (error: any) {
       setMessage(error.message || "Failed to load payment.");
     } finally {

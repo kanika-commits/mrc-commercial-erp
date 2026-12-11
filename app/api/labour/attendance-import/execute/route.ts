@@ -3,14 +3,14 @@ import {
   audit,
   findOrCreateAttendancePeriod,
   jsonError,
-  requireLabourPermission,
+  requireLabourTenantPermission,
 } from "@/app/api/labour/_shared";
 import { loadAttendanceImportEditBlockers, loadBatchRows, loadScopedAttendanceImportBatch } from "@/app/api/labour/attendance-import/_shared";
 import { buildLabourAttendanceUpsertPayload } from "@/lib/labour/operations";
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_attendance_import", "execute");
+    const access = await requireLabourTenantPermission(request, "labour_attendance_import", "execute");
     if ("response" in access) return access.response;
     const { batch_id } = await request.json().catch(() => ({}));
     if (!batch_id) return jsonError("Batch ID is required.");
@@ -99,7 +99,7 @@ export async function POST(request: Request) {
           validation_status: "executed",
           imported_attendance_id: data.id,
           updated_at: new Date().toISOString(),
-        }).eq("id", row.id);
+        }).eq("id", row.id).eq("batch_id", batch_id);
 
         await audit(access, request, {
           moduleCode: "labour_attendance_import",
@@ -126,7 +126,7 @@ export async function POST(request: Request) {
           validation_status: "failed",
           validation_errors: [rowError.message || "Execution failed."],
           updated_at: new Date().toISOString(),
-        }).eq("id", row.id);
+        }).eq("id", row.id).eq("batch_id", batch_id);
       }
     }
 
@@ -138,7 +138,7 @@ export async function POST(request: Request) {
       executed_by_name: access.auth.user.user_metadata?.full_name || access.auth.user.email,
       executed_by_email: access.auth.user.email || null,
       updated_at: new Date().toISOString(),
-    }).eq("id", batch_id);
+    }).eq("id", batch_id).eq("organization_id", batch.organization_id);
 
     return NextResponse.json({ executed, failed });
   } catch (error: any) {

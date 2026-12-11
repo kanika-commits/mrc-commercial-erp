@@ -1,18 +1,19 @@
 import { NextResponse } from "next/server";
 import { recordAuditEvent } from "@/lib/auditEvent";
-import { actorFields, adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError, APPROVAL_MODULE, requireProcurementPermission, text } from "@/lib/serverProcurementAccess";
+import { actorFields, adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError, APPROVAL_MODULE, text } from "@/lib/serverProcurementAccess";
+import { requirePurchaseOrderPermission } from "@/lib/serverPurchaseOrderAccess";
 
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const auth = await requireProcurementPermission(request, APPROVAL_MODULE, "approve");
+    const auth = await requirePurchaseOrderPermission(request, APPROVAL_MODULE, "approve");
     if ("response" in auth) return auth.response;
     const { id } = await context.params;
     const admin = adminClient();
-    let query = applyOrganizationAccess(admin.from("purchase_requisitions").select("id, organization_id, company_id, site_id, requisition_number, status, current_approval_layer, approval_workflow_version, required_by_date, purpose, items:purchase_requisition_items(*, approved_makes:purchase_requisition_item_approved_makes(*))").eq("id", id).maybeSingle(), auth);
+    let query = applyOrganizationAccess(admin.from("purchase_requisitions").select("id, organization_id, company_id, site_id, requisition_number, status, current_approval_layer, approval_workflow_version, required_by_date, purpose, items:purchase_requisition_items(*, approved_makes:purchase_requisition_item_approved_makes(*))").eq("id", id), auth);
     if (!query) return jsonError("Requisition was not found.", 404);
     query = applyCompanySiteAccess(query, auth);
     if (!query) return jsonError("Requisition was not found.", 404);
-    const { data: row, error: rowError } = await query;
+    const { data: row, error: rowError } = await query.maybeSingle();
     if (rowError) throw rowError;
     if (!row || row.status !== "pending_approval") return jsonError("Only Pending Approval requisitions can be edited.", 409);
     const { count: lineStateCount, error: lineStateError } = await admin.from("purchase_requisition_line_approval_state").select("id", { count: "exact", head: true }).eq("requisition_id", id);

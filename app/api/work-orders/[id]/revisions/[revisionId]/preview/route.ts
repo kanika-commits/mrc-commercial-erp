@@ -11,13 +11,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if ("response" in auth) return auth.response;
     const { id, revisionId } = await params;
     const admin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
-    if (!await loadScopedPilotWorkOrder(admin, auth, id)) return NextResponse.json({ error: "Pilot revision not found." }, { status: 404 });
-    const { data: revision, error } = await admin.from("work_order_pilot_revisions").select("*, work_orders!inner(creation_request_id,organization_id,company_id,site_id,wo_number,wo_date,created_by,created_by_name,created_by_email,created_at,work_order_key_terms,standard_terms_snapshot,total_basic_amount,total_gst_amount,total_amount,delivery_snapshot,company:companies(company_name),site:sites(site_name),letterhead_snapshot)").eq("id", revisionId).eq("work_order_id", id).maybeSingle();
+    const scopedOrder = await loadScopedPilotWorkOrder(admin, auth, id, request);
+    if (!scopedOrder) return NextResponse.json({ error: "Pilot revision not found." }, { status: 404 });
+    const { data: revision, error } = await admin.from("work_order_pilot_revisions").select("*, work_orders!inner(creation_request_id,organization_id,company_id,site_id,wo_number,wo_date,created_by,created_by_name,created_by_email,created_at,work_order_key_terms,standard_terms_snapshot,total_basic_amount,total_gst_amount,total_amount,delivery_snapshot,company:companies(company_name),site:sites(site_name),letterhead_snapshot)").eq("id", revisionId).eq("work_order_id", id).eq("organization_id", scopedOrder.tenant.organizationId).maybeSingle();
     if (error) throw error;
     if (!revision || !revision.work_orders?.creation_request_id) return NextResponse.json({ error: "Pilot revision not found." }, { status: 404 });
     let bytes: Uint8Array;
     if (revision.status !== "draft") {
-      const { data: artifact, error: artifactError } = await admin.from("work_order_pilot_revision_artifacts").select("storage_bucket,storage_path").eq("revision_id", revisionId).maybeSingle();
+      const { data: artifact, error: artifactError } = await admin.from("work_order_pilot_revision_artifacts").select("storage_bucket,storage_path").eq("revision_id", revisionId).eq("organization_id", scopedOrder.tenant.organizationId).maybeSingle();
       if (artifactError) throw artifactError;
       if (!artifact) return NextResponse.json({ error: "The submitted Pilot revision PDF artifact is missing." }, { status: 409 });
       const stored = await admin.storage.from(artifact.storage_bucket).download(artifact.storage_path);
@@ -25,17 +26,17 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       bytes = new Uint8Array(await stored.data.arrayBuffer());
     } else {
       const [{ data: predecessor }, { data: vendorLink, error: vendorLinkError }, { data: canonicalItems, error: canonicalItemsError }] = await Promise.all([
-        revision.predecessor_revision_id ? admin.from("work_order_pilot_revisions").select("snapshot").eq("id", revision.predecessor_revision_id).maybeSingle() : Promise.resolve({ data: null }),
-        admin.from("work_order_vendors").select("vendor_id,vendor_role").eq("work_order_id", id).eq("is_primary", true).maybeSingle(),
-        admin.from("work_order_items").select("*").eq("work_order_id", id).order("sort_order"),
+        revision.predecessor_revision_id ? admin.from("work_order_pilot_revisions").select("snapshot").eq("id", revision.predecessor_revision_id).eq("organization_id", scopedOrder.tenant.organizationId).maybeSingle() : Promise.resolve({ data: null }),
+        admin.from("work_order_vendors").select("vendor_id,vendor_role").eq("work_order_id", id).eq("organization_id", scopedOrder.tenant.organizationId).eq("is_primary", true).maybeSingle(),
+        admin.from("work_order_items").select("*").eq("work_order_id", id).eq("organization_id", scopedOrder.tenant.organizationId).order("sort_order"),
       ]);
       if (vendorLinkError) throw vendorLinkError;
       if (canonicalItemsError) throw canonicalItemsError;
       let vendor_snapshot = revision.snapshot?.fields?.vendor_snapshot || null;
       if (!vendor_snapshot && vendorLink?.vendor_id) {
         const [{ data: vendor, error: vendorError }, { data: contact, error: contactError }] = await Promise.all([
-          admin.from("vendors").select("*").eq("id", vendorLink.vendor_id).maybeSingle(),
-          admin.from("vendor_contacts").select("contact_name,contact_number,email").eq("vendor_id", vendorLink.vendor_id).order("created_at", { ascending: true }).limit(1).maybeSingle(),
+          admin.from("vendors").select("*").eq("id", vendorLink.vendor_id).eq("organization_id", scopedOrder.tenant.organizationId).maybeSingle(),
+          admin.from("vendor_contacts").select("contact_name,contact_number,email").eq("vendor_id", vendorLink.vendor_id).eq("organization_id", scopedOrder.tenant.organizationId).order("created_at", { ascending: true }).limit(1).maybeSingle(),
         ]);
         if (vendorError) throw vendorError;
         if (contactError) throw contactError;

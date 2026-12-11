@@ -14,6 +14,8 @@ import { supabase } from "@/lib/supabase";
 import AuditTrailCard from "@/components/AuditTrailCard";
 import { formatIstTimestamp } from "@/lib/dateTime";
 import { recordClientAuditEvent } from "@/lib/clientAudit";
+import { useAccessContext } from "@/components/AccessContext";
+import { can } from "@/lib/accessControl";
 
 function money(value: any) {
   return `₹ ${Number(value || 0).toLocaleString("en-IN")}`;
@@ -36,6 +38,7 @@ function statusClass(value?: string | null) {
 export default function InvoiceDetailPage() {
   const params = useParams();
   const invoiceId = params.id as string;
+  const { access } = useAccessContext();
 
   const [invoice, setInvoice] = useState<any>(null);
   const [workOrder, setWorkOrder] = useState<any>(null);
@@ -46,6 +49,7 @@ export default function InvoiceDetailPage() {
 
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
+  const [approvalBusy, setApprovalBusy] = useState(false);
 
   useEffect(() => {
     loadInvoice();
@@ -56,63 +60,12 @@ export default function InvoiceDetailPage() {
       setLoading(true);
       setMessage("");
 
-      const { data: invoiceData, error: invoiceError } = await supabase
-        .from("invoices")
-        .select("*")
-        .eq("id", invoiceId)
-        .single();
-
-      if (invoiceError) throw invoiceError;
-
-      setInvoice(invoiceData);
-
-      if (invoiceData.work_order_id) {
-        const { data: woData, error: woError } = await supabase
-          .from("work_orders")
-          .select("id, wo_number, wo_value, wo_date, company_id, site_id")
-          .eq("id", invoiceData.work_order_id)
-          .maybeSingle();
-
-        if (woError) throw woError;
-
-        setWorkOrder(woData);
-
-        if (woData?.company_id) {
-          const { data: companyData } = await supabase
-            .from("companies")
-            .select("id, company_name, company_code")
-            .eq("id", woData.company_id)
-            .maybeSingle();
-
-          setCompany(companyData);
-        }
-
-        if (woData?.site_id) {
-          const { data: siteData } = await supabase
-            .from("sites")
-            .select("id, site_name, site_code")
-            .eq("id", woData.site_id)
-            .maybeSingle();
-
-          setSite(siteData);
-        }
-      }
-
-      if (invoiceData.vendor_id) {
-        const { data: vendorData, error: vendorError } = await supabase
-          .from("vendors")
-          .select("id, vendor_name, pan, gstin")
-          .eq("id", invoiceData.vendor_id)
-          .maybeSingle();
-
-        if (vendorError) throw vendorError;
-
-        setVendor(vendorData);
-      }
-
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error("Your session expired. Please log in again.");
+      const detailResponse = await fetch(`/api/invoices/${encodeURIComponent(invoiceId)}`, { headers: { Authorization: `Bearer ${session.access_token}` } });
+      const detail = await detailResponse.json();
+      if (!detailResponse.ok) throw new Error(detail.error || "Could not load invoice.");
+      setInvoice(detail.invoice); setWorkOrder(detail.workOrder); setCompany(detail.company); setSite(detail.site); setVendor(detail.vendor);
 
       if (session?.access_token) {
         const response = await fetch(
@@ -150,6 +103,36 @@ export default function InvoiceDetailPage() {
     window.open(doc.signed_url, "_blank", "noopener,noreferrer");
   }
 
+  async function updateApproval(action: "approved" | "rejected") {
+    if (!invoice || approvalBusy) return;
+    const rejectionReason = action === "rejected"
+      ? window.prompt("Reason for rejecting this invoice:")?.trim() || ""
+      : "";
+    if (action === "rejected" && !rejectionReason) {
+      setMessage("A rejection reason is required.");
+      return;
+    }
+
+    try {
+      setApprovalBusy(true);
+      setMessage("");
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error("Your session expired. Please log in again.");
+      const response = await fetch(`/api/invoices?invoice_id=${encodeURIComponent(invoiceId)}`, {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ action, rejection_reason: rejectionReason }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "Could not update invoice approval.");
+      await loadInvoice();
+    } catch (error: any) {
+      setMessage(error.message || "Could not update invoice approval.");
+    } finally {
+      setApprovalBusy(false);
+    }
+  }
+
   if (loading) {
     return <p className="text-sm text-slate-500">Loading invoice...</p>;
   }
@@ -167,6 +150,14 @@ export default function InvoiceDetailPage() {
   }
 
   const itcStatus = invoice.itc_status || "Pending";
+  const approvalStatus = String(invoice.approval_status || "");
+  const canApprove = Boolean(access && can(access.permissions || [], "invoices", "approve"));
+  const canReject = Boolean(access && can(access.permissions || [], "invoices", "reject"));
+  const creatorIsCurrentUser = Boolean(
+    access?.user?.email && invoice.created_by_email &&
+    String(access.user.email).trim().toLowerCase() === String(invoice.created_by_email).trim().toLowerCase()
+  );
+  const approvalPending = approvalStatus.trim().toLowerCase() === "pending";
 
   return (
     <section className="space-y-6">
@@ -260,6 +251,27 @@ export default function InvoiceDetailPage() {
           <Info label="Created Email" value={invoice.created_by_email || "-"} />
           <Info label="Created At" value={formatDateTime(invoice.created_at)} />
         </div>
+
+        {(canApprove || canReject) && approvalPending && (
+          <div className="mt-6 flex flex-wrap items-center gap-3 border-t pt-4">
+            {creatorIsCurrentUser ? (
+              <p className="text-sm text-amber-700">The invoice creator cannot approve or reject this invoice.</p>
+            ) : (
+              <>
+                {canApprove && (
+                  <button type="button" disabled={approvalBusy} onClick={() => void updateApproval("approved")} className="rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                    {approvalBusy ? "Saving..." : "Approve Invoice"}
+                  </button>
+                )}
+                {canReject && (
+                  <button type="button" disabled={approvalBusy} onClick={() => void updateApproval("rejected")} className="rounded-xl border border-red-300 px-4 py-2 text-sm font-semibold text-red-700 disabled:opacity-50">
+                    Reject Invoice
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        )}
 
         {invoice.remarks && (
           <div className="mt-6 border-t pt-4">

@@ -6,7 +6,7 @@ import {
   jsonError,
   loadEligibleDeployments,
   loadLabourEditLockBlocker,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   validateContractorProfile,
   validateLabourCompanySiteIndependent,
   validateWorkOrder,
@@ -28,7 +28,9 @@ function textArray(value: unknown) {
 
 async function validateMwo(access: any, organizationId: string, companyId: string, siteId: string, id?: string | null) {
   if (!id) return { mwo: null };
-  const { data, error } = await access.admin.from("manpower_work_orders").select("id, organization_id, company_id, site_id, status").eq("id", id).maybeSingle();
+  let query = access.admin.from("manpower_work_orders").select("id, organization_id, company_id, site_id, status").eq("id", id);
+  if (Array.isArray(access.organizationScope)) query = query.in("organization_id", access.organizationScope);
+  const { data, error } = await query.maybeSingle();
   if (error) throw error;
   if (!data || data.organization_id !== organizationId || data.company_id !== companyId || data.site_id !== siteId || data.status !== "approved") return { error: "Selected Manpower Work Order is not available." };
   return { mwo: data };
@@ -36,7 +38,7 @@ async function validateMwo(access: any, organizationId: string, companyId: strin
 
 export async function GET(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_work_groups", "view");
+    const access = await requireLabourTenantPermission(request, "labour_work_groups", "view");
     if ("response" in access) return access.response;
     const { searchParams } = new URL(request.url);
     let query = access.admin
@@ -58,7 +60,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_work_groups", "add");
+    const access = await requireLabourTenantPermission(request, "labour_work_groups", "add");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     const requestedOrganizationId = text(payload.organization_id) || (Array.isArray(access.organizationScope) ? access.organizationScope[0] : null);
@@ -136,6 +138,7 @@ export async function POST(request: Request) {
       const trade = Array.isArray(deployment.labour_trades) ? deployment.labour_trades[0] : deployment.labour_trades;
       return {
         work_group_id: data.id,
+        organization_id: organizationId,
         labour_worker_id: workerId,
         attendance_id: attendance?.id || null,
         deployment_id: deployment.id,

@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
-import { requirePermission } from "@/lib/serverPermissions";
 import {
-  canAccessHrEmployee,
   HR_EMPLOYEES_MODULE_CODE,
-  hrAdminClient,
+  requireHrTenantPermission,
 } from "../../_shared";
 
 function jsonError(message: string, status: number) {
@@ -19,29 +17,27 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = await requirePermission(request, HR_EMPLOYEES_MODULE_CODE, "view");
-    if ("response" in auth) return auth.response;
+    const access = await requireHrTenantPermission(request, HR_EMPLOYEES_MODULE_CODE, "view");
+    if ("response" in access) return access.response;
+    const { admin, tenant } = access;
 
     const { id } = await context.params;
-    const admin = hrAdminClient();
     const { data: employee, error: employeeError } = await admin
       .from("hr_employees")
       .select("id, organization_id, company_id, site_id, status")
       .eq("id", id)
+      .eq("organization_id", tenant.organizationId)
       .neq("status", "deleted")
       .maybeSingle();
 
     if (employeeError) throw employeeError;
     if (!employee) return jsonError("Employee was not found.", 404);
 
-    if (!(await canAccessHrEmployee(admin, auth, employee))) {
-      return jsonError("You do not have access to this employee.", 403);
-    }
-
     const { data, error } = await admin
       .from("employee_compliance_records")
       .select("id, organization_id, employee_id, record_type, record_number, record_name, issue_date, expiry_date, issuing_authority, metadata, source, status, created_at, updated_at")
       .eq("employee_id", id)
+      .eq("organization_id", tenant.organizationId)
       .eq("status", "active")
       .order("record_type", { ascending: true });
 

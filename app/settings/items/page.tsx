@@ -10,6 +10,18 @@ import { apiFetch } from "@/components/hr/hrClient";
 
 const emptyForm = { item_name: "", item_type_id: "", item_group_id: "", default_uom_id: "", description: "", hsn_sac: "", status: "active" };
 
+async function bounded<T>(request: Promise<T>, label: string, timeoutMs = 8_000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      request,
+      new Promise<T>((_, reject) => { timer = setTimeout(() => reject(new Error(`${label} timed out.`)), timeoutMs); }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export default function ItemsPage() {
   const { access } = useAccessContext();
   const permissions = access?.permissions || [];
@@ -44,17 +56,38 @@ export default function ItemsPage() {
     setLoading(true);
     setMessage("");
     try {
-      const [itemResult, lookupResult] = await Promise.all([
-        apiFetch(`/api/procurement/items?search=${encodeURIComponent(search)}&item_type_id=${encodeURIComponent(typeId)}&item_group_id=${encodeURIComponent(groupId)}&status=${encodeURIComponent(status)}`),
-        apiFetch("/api/procurement/lookups"),
+      const [itemResult, lookupResult] = await Promise.allSettled([
+        bounded(apiFetch(`/api/procurement/items?search=${encodeURIComponent(search)}&item_type_id=${encodeURIComponent(typeId)}&item_group_id=${encodeURIComponent(groupId)}&status=${encodeURIComponent(status)}`), "Item register"),
+        // The isolated clone can take longer than the register query while
+        // warming six tenant-scoped master tables. Keep the normal request
+        // and validation path, but do not turn a slow first load into a
+        // false empty-list failure.
+        bounded(apiFetch("/api/procurement/lookups"), "Item lookups", 20_000),
       ]);
-      setItems(itemResult.items || []);
-      setAllUoms(lookupResult.uoms || []);
-      setAllItemTypes(lookupResult.item_types || []);
-      setAllItemGroups(lookupResult.item_groups || []);
-      setUoms((lookupResult.uoms || []).filter((uom: any) => uom.status === "active"));
-      setItemTypes((lookupResult.item_types || []).filter((type: any) => type.status === "active"));
-      setItemGroups((lookupResult.item_groups || []).filter((group: any) => group.status === "active"));
+      const errors: string[] = [];
+      if (itemResult.status === "fulfilled") setItems(itemResult.value.items || []);
+      else errors.push(itemResult.reason?.message || "Item register could not be loaded.");
+      if (lookupResult.status === "fulfilled") {
+        const data = lookupResult.value;
+        setAllUoms(data.uoms || []);
+        setAllItemTypes(data.item_types || []);
+        setAllItemGroups(data.item_groups || []);
+        setUoms((data.uoms || []).filter((uom: any) => uom.status === "active"));
+        setItemTypes((data.item_types || []).filter((type: any) => type.status === "active"));
+        setItemGroups((data.item_groups || []).filter((group: any) => group.status === "active"));
+        if (itemResult.status === "fulfilled") {
+          const typesById = new Map((data.item_types || []).map((row: any) => [row.id, row]));
+          const groupsById = new Map((data.item_groups || []).map((row: any) => [row.id, row]));
+          const uomsById = new Map((data.uoms || []).map((row: any) => [row.id, row]));
+          setItems((itemResult.value.items || []).map((item: any) => ({
+            ...item,
+            item_type: item.item_type || typesById.get(item.item_type_id) || null,
+            item_group: item.item_group || groupsById.get(item.item_group_id) || null,
+            default_uom: item.default_uom || uomsById.get(item.default_uom_id) || null,
+          })));
+        }
+      } else errors.push(lookupResult.reason?.message || "Item lookups could not be loaded.");
+      if (errors.length) setMessage(errors.join(" "));
     } catch (error: any) {
       setMessage(error.message || "Failed to load items.");
     } finally {
@@ -62,7 +95,6 @@ export default function ItemsPage() {
     }
   }
 
-  useEffect(() => { loadData(); }, []);
   useEffect(() => { const timer = window.setTimeout(loadData, 350); return () => window.clearTimeout(timer); }, [search, typeId, groupId, status]);
 
   const formGroups = useMemo(() => itemGroups.filter((group) => !form.item_type_id || group.item_type_id === form.item_type_id), [form.item_type_id, itemGroups]);
@@ -97,9 +129,9 @@ export default function ItemsPage() {
     event.preventDefault(); setQuickSaving(true); setMessage("");
     try {
       const result = await apiFetch("/api/procurement/item-masters", { method: "POST", body: JSON.stringify({ kind: quickCreate, name: quickName, code: quickCode, item_type_id: form.item_type_id }) });
-      await loadData();
       setForm((current) => quickCreate === "type" ? { ...current, item_type_id: result.id, item_group_id: "" } : quickCreate === "group" ? { ...current, item_group_id: result.id } : { ...current, default_uom_id: result.id });
       setQuickCreate(null); setQuickName(""); setQuickCode(""); setSuccess(`${quickCreate === "type" ? "Item Type" : quickCreate === "group" ? "Item Group" : "UOM"} added and selected.`);
+      void loadData();
     } catch (error: any) { setMessage(error.message || "Could not create item master."); } finally { setQuickSaving(false); }
   }
 

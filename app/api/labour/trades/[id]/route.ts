@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { actorFields, audit, jsonError, requireLabourPermission } from "@/app/api/labour/_shared";
+import { actorFields, audit, jsonError, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { normalizeIdentifier, normalizeLookup, normalizeText } from "@/lib/labour/constants";
 import { applyOrganizationScope } from "@/lib/serverOrganizationScope";
 
@@ -59,7 +59,7 @@ async function countReferences(access: any, id: string) {
 
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, MODULE, "edit");
+    const access = await requireLabourTenantPermission(request, MODULE, "edit");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const current = await loadTrade(access, id);
@@ -81,7 +81,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
       updated_at: new Date().toISOString(),
       ...actorFields(access.auth, "updated"),
     };
-    const { error } = await access.admin.from("labour_trades").update(updatePayload).eq("id", id);
+    const { error } = await access.admin.from("labour_trades").update(updatePayload).eq("id", id).eq("organization_id", current.organization_id);
     if (error) throw error;
     await audit(access, request, {
       moduleCode: MODULE,
@@ -101,7 +101,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
 
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, MODULE, "delete");
+    const access = await requireLabourTenantPermission(request, MODULE, "delete");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const current = await loadTrade(access, id);
@@ -113,7 +113,8 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     const { error } = await access.admin
       .from("labour_trades")
       .update({ status: "deleted", updated_at: new Date().toISOString(), ...actorFields(access.auth, "updated") })
-      .eq("id", id);
+      .eq("id", id)
+      .eq("organization_id", current.organization_id);
     if (error) throw error;
     await audit(access, request, {
       moduleCode: MODULE,

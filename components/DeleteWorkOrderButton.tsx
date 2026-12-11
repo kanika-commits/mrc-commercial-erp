@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { supabase } from "@/lib/supabase";
+import { getAccessToken } from "@/components/hr/hrClient";
 import { useAccessContext } from "@/components/AccessContext";
 import { can } from "@/lib/accessControl";
 
@@ -22,15 +22,18 @@ export default function DeleteWorkOrderButton({ id }: { id: string }) {
 
     setDeleting(true);
 
-    const { error } = await supabase
-      .from("work_orders")
-      .update({ status: "deleted" })
-      .eq("id", id);
+    const token = await getAccessToken();
+    const response = await fetch(`/api/work-orders/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "delete" }),
+    });
+    const result = await response.json().catch(() => ({}));
 
     setDeleting(false);
 
-    if (error) {
-      alert(error.message);
+    if (!response.ok) {
+      alert(result.error || "Could not delete Work Order.");
       return;
     }
 

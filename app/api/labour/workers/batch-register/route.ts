@@ -4,7 +4,7 @@ import { POST as uploadWorkerDocument } from "@/app/api/labour/workers/[id]/docu
 import {
   audit,
   jsonError,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   resolveOrganizationId,
   validateLabourCompanySiteIndependent,
 } from "@/app/api/labour/_shared";
@@ -37,12 +37,14 @@ function copyAuthHeaders(request: Request) {
   const headers: Record<string, string> = { "content-type": "application/json" };
   const authorization = request.headers.get("authorization");
   if (authorization) headers.authorization = authorization;
+  const host = request.headers.get("host");
+  if (host) headers.host = host;
   return headers;
 }
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_workers", "add");
+    const access = await requireLabourTenantPermission(request, "labour_workers", "add");
     if ("response" in access) return access.response;
     const formData = await request.formData();
     const rows = parseRows(formData.get("rows"));

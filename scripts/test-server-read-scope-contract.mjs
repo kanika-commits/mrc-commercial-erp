@@ -16,7 +16,7 @@ for (const file of detailPages) {
 const apiContracts = [
   ["app/api/debit-notes/[id]/route.ts", /requirePermission\(request, "debit_notes", "view"\)/, /organizationScope/, /loadAllowedWorkOrderIds/],
   ["app/api/ra-bills/[id]/route.ts", /requirePermission\(request, "ra_bills", "view"\)/, /loadActorOrganizationScope/, /organization_id/],
-  ["app/api/work-orders/[id]/details/route.ts", /requirePermission\(request, "work_orders", "view"\)/, /loadActorOrganizationScope/, /applyOrganizationScope/],
+  ["app/api/work-orders/[id]/details/route.ts", /requirePermission\(request, "work_orders", "view"\)/, /resolveTenantContextForRequest/, /organization_id", tenant\.organizationId/],
   ["app/api/companies/route.ts", /requirePermission\(request, "companies", "view"\)/, /loadActorOrganizationScope/, /serviceRoleKey/],
   ["app/api/sites/route.ts", /requirePermission\(request, "sites", "view"\)/, /loadActorOrganizationScope/, /serviceRoleKey/],
 ];

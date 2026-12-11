@@ -2,11 +2,12 @@ import { loadLabourEditLockBlocker, type LabourAccess } from "@/app/api/labour/_
 import { monthStart } from "@/lib/labour/operations";
 
 export async function loadScopedAttendanceImportBatch(access: LabourAccess, batchId: string) {
-  const { data, error } = await access.admin
+  let query = access.admin
     .from("labour_attendance_import_batches")
     .select("*")
-    .eq("id", batchId)
-    .maybeSingle();
+    .eq("id", batchId);
+  if (Array.isArray(access.organizationScope)) query = query.in("organization_id", access.organizationScope);
+  const { data, error } = await query.maybeSingle();
   if (error) throw error;
   if (!data) return null;
   if (access.organizationScope !== null && !access.organizationScope.includes(data.organization_id)) return null;

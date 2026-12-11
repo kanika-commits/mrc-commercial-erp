@@ -14,7 +14,8 @@ export async function accessibleDailyRows(admin: any, auth: any, statuses: strin
   const { data, error } = await query;
   if (error) throw error;
   let rows = data || [];
-  if (!isGlobalScope(organizationScope)) {
+  const isPlatformOwnerOrSuperAdmin = auth.roleCodes?.some((roleCode: string) => ["platform_owner", "super_admin"].includes(roleCode));
+  if (!isGlobalScope(organizationScope) && !isPlatformOwnerOrSuperAdmin) {
     const assignments = await loadActorAssignments(admin, auth.user.id);
     const explicitSiteIds = new Set(assignments.rows.map((assignment: any) => assignment.site_id).filter(Boolean));
     rows = rows.filter((row: any) => explicitSiteIds.size

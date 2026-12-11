@@ -34,7 +34,7 @@ assert.match(pdfRoute, /loadApprovalScope/);
 assert.match(pdfRoute, /approvalScope\.assignments/);
 assert.match(packageRenderer, /work_order_documents/);
 assert.match(packageRenderer, /order\(\"uploaded_at\", \{ ascending: true \}\)/);
-assert.match(packageRenderer, /drive_sync_key !== \"pilot-generated-pdf\"/);
+assert.match(packageRenderer, /!\[\"pilot-generated-pdf\", \"pilot-reviewed-pdf\"\]\.includes\(row\.drive_sync_key\)/);
 assert.match(packageRenderer, /appendWorkOrderSupportingPdfs/);
 assert.match(packageRenderer, /new File\(\[await downloaded\.data\.arrayBuffer\(\)\]/);
 assert.match(packageRenderer, /not available from Work Order storage for review/);
@@ -45,7 +45,8 @@ assert.match(supporting, /Supporting attachment/);
 assert.match(sync, /createWorkOrderDriveFolder/);
 assert.match(sync, /existingDriveFile/);
 assert.match(sync, /drive_sync_key: "pilot-generated-pdf"/);
-assert.match(sync, /onConflict: "work_order_id,drive_sync_key"/);
+assert.match(sync, /existingPdfDocument/);
+assert.match(sync, /existingPdfDocument\s*\?/);
 assert.match(sync, /pilot_drive_sync_status: "succeeded"/);
 
 console.log("Work Order Pilot pre-approval review and post-approval sync contract passed.");

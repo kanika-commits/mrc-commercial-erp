@@ -1,0 +1,62 @@
+-- REVIEW-ONLY PARAMETERIZED TEMPLATE — apply only after the Phase 1
+-- bootstrap SQL is approved and has been applied to the separate TEST project.
+-- The two Auth users must be created separately through managed Supabase Auth.
+-- Never put passwords, tokens, or real UUIDs in this file.
+
+-- Replace placeholders only in a private TEST SQL Editor session:
+--   __PLATFORM_OWNER_USER_UUID__
+--   __TENANT_SUPER_ADMIN_AUTH_USER_UUID__
+
+begin;
+
+insert into public.roles (role_name, role_code, status, is_system_role)
+values
+  ('Platform Owner', 'platform_owner', 'active', true),
+  ('Super Admin', 'super_admin', 'active', true)
+on conflict (role_code) do update set status = excluded.status, is_system_role = excluded.is_system_role;
+
+-- Exact active catalog values from 202606230002_create_hr_phase1_schema.sql.
+-- These are catalog rows only; no module is enabled for the synthetic tenant
+-- below because the corresponding business schemas are outside Phase 1.
+insert into public.erp_module_groups (module_code, module_name, route, sort_order, status)
+select 'hr', 'HR', '/modules/hr', 50, 'active'
+where not exists (select 1 from public.erp_module_groups where module_code = 'hr');
+
+insert into public.erp_modules (module_group, module_code, module_name, route, sort_order, status)
+select 'hr', 'hr_employees', 'Employees', '/hr/employees', 10, 'active'
+where not exists (select 1 from public.erp_modules where module_code = 'hr_employees');
+
+insert into public.erp_modules (module_group, module_code, module_name, route, sort_order, status)
+select 'hr', 'reimbursements', 'Reimbursements', '/hr/reimbursements', 20, 'active'
+where not exists (select 1 from public.erp_modules where module_code = 'reimbursements');
+
+insert into public.profiles (id, email, full_name, status)
+select '__PLATFORM_OWNER_USER_UUID__'::uuid, u.email, 'Synthetic Platform Owner', 'active'
+from auth.users u where u.id = '__PLATFORM_OWNER_USER_UUID__'::uuid
+on conflict (id) do update set email = excluded.email, status = 'active';
+
+insert into public.user_roles (user_id, role_id)
+select '__PLATFORM_OWNER_USER_UUID__'::uuid, r.id from public.roles r where r.role_code = 'platform_owner'
+and not exists (select 1 from public.user_roles ur where ur.user_id = '__PLATFORM_OWNER_USER_UUID__'::uuid and ur.role_id = r.id);
+
+-- The provisioning RPC creates the tenant organization, localhost mapping,
+-- branding, optional company/site, membership, assignments, and modules.
+select public.provision_organization_control_plane(
+  _actor_user_id => '__PLATFORM_OWNER_USER_UUID__'::uuid,
+  _tenant_admin_user_id => '__TENANT_SUPER_ADMIN_AUTH_USER_UUID__'::uuid,
+  _organization_name => 'Local Test Organization',
+  _organization_code => 'LOCALTEST',
+  _hostname => 'localhost',
+  _slug => 'localtest',
+  _company_name => 'Local Test Company',
+  _company_code => 'LOCALCO',
+  _site_name => 'Local Test Site',
+  _site_code => 'LOCALSITE',
+  _module_codes => '{}'::text[],
+  _primary_color => '#1D4ED8',
+  _secondary_color => '#1E3A8A',
+  _login_tagline => 'Local TEST workspace'
+);
+
+-- Intentionally no Platform Owner membership or password data.
+commit;

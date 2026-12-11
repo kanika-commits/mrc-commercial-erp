@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 import { recordAuditEvent } from "@/lib/auditEvent";
-import { loadActorOrganizationScope, resolveWriteOrganizationId } from "@/lib/serverOrganizationScope";
-import { adminClient, actorName, ITEM_MODULE, jsonError, requireProcurementPermission, text } from "@/lib/serverProcurementAccess";
+import { adminClient, actorName, ITEM_MODULE, jsonError, text } from "@/lib/serverProcurementAccess";
+import { requirePurchaseOrderPermission } from "@/lib/serverPurchaseOrderAccess";
+import { trackDisposableProcurementRecord } from "@/lib/disposableProcurementCleanup.server";
 
 function codeFor(value: string) { return value.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40) || "MASTER"; }
 
 export async function POST(request: Request) {
   try {
-    const auth = await requireProcurementPermission(request, ITEM_MODULE, "add");
+    const auth = await requirePurchaseOrderPermission(request, ITEM_MODULE, "add");
     if ("response" in auth) return auth.response;
     const body = await request.json().catch(() => ({}));
     const kind = text(body.kind);
@@ -15,8 +16,7 @@ export async function POST(request: Request) {
     if (!(kind === "type" || kind === "group" || kind === "uom")) return jsonError("Choose an Item Type, Item Group, or UOM.", 400);
     if (!name) return jsonError(`${kind === "type" ? "Item Type" : kind === "group" ? "Item Group" : "UOM"} name is required.`, 400);
     const admin = adminClient();
-    const scope = await loadActorOrganizationScope(admin, auth);
-    const organizationId = resolveWriteOrganizationId(scope);
+    const organizationId = auth.tenantContext?.organizationId || null;
     if (!organizationId) return jsonError("Your account is not scoped to one organization.", 403);
     if (kind === "uom") {
       const code = text(body.code).toUpperCase();
@@ -26,6 +26,7 @@ export async function POST(request: Request) {
       if (duplicate.data) return jsonError("UOM already exists.", 409);
       const { data, error } = await admin.from("procurement_uoms").insert({ organization_id: organizationId, uom_code: code, uom_name: name, status: "active" }).select("id,uom_code,uom_name").single();
       if (error) { if (error.code === "23505") return jsonError("UOM already exists.", 409); throw error; }
+      await trackDisposableProcurementRecord(admin, organizationId, "procurement_uoms", data.id);
       await recordAuditEvent(admin, auth.user, { organizationId, moduleCode: ITEM_MODULE, entityType: "procurement_uom", recordId: data.id, action: "create", description: `Created UOM ${data.uom_code} - ${data.uom_name}.`, newValues: data }, request);
       return NextResponse.json({ kind, id: data.id, name: data.uom_name, code: data.uom_code });
     }
@@ -35,6 +36,7 @@ export async function POST(request: Request) {
       if (duplicate.data) return jsonError("Item Type already exists.", 409);
       const { data, error } = await admin.from("procurement_item_types").insert({ organization_id: organizationId, type_code: codeFor(name), type_name: name, status: "active" }).select("id,type_name").single();
       if (error) { if (error.code === "23505") return jsonError("Item Type already exists.", 409); throw error; }
+      await trackDisposableProcurementRecord(admin, organizationId, "procurement_item_types", data.id);
       await recordAuditEvent(admin, auth.user, { organizationId, moduleCode: ITEM_MODULE, entityType: "procurement_item_type", recordId: data.id, action: "create", description: `Created Item Type ${name}.`, newValues: data }, request);
       return NextResponse.json({ kind, id: data.id, name: data.type_name });
     }
@@ -48,6 +50,7 @@ export async function POST(request: Request) {
     if (duplicate.data) return jsonError("Item Group already exists.", 409);
     const { data, error } = await admin.from("procurement_item_groups").insert({ organization_id: organizationId, item_type_id: itemTypeId, group_code: codeFor(name), group_name: name, status: "active" }).select("id,group_name,item_type_id").single();
     if (error) { if (error.code === "23505") return jsonError("Item Group already exists.", 409); throw error; }
+    await trackDisposableProcurementRecord(admin, organizationId, "procurement_item_groups", data.id);
     await recordAuditEvent(admin, auth.user, { organizationId, moduleCode: ITEM_MODULE, entityType: "procurement_item_group", recordId: data.id, action: "create", description: `Created Item Group ${name}.`, newValues: data }, request);
     return NextResponse.json({ kind, id: data.id, name: data.group_name, item_type_id: data.item_type_id });
   } catch (error: any) { return NextResponse.json({ error: error.message || "Could not create item master." }, { status: 500 }); }
@@ -55,15 +58,14 @@ export async function POST(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    const auth = await requireProcurementPermission(request, ITEM_MODULE, "delete");
+    const auth = await requirePurchaseOrderPermission(request, ITEM_MODULE, "delete");
     if ("response" in auth) return auth.response;
     const body = await request.json().catch(() => ({}));
     const kind = text(body.kind);
     const id = text(body.id);
     if (!(kind === "type" || kind === "group" || kind === "uom") || !id) return jsonError("A valid item master is required.", 400);
     const admin = adminClient();
-    const scope = await loadActorOrganizationScope(admin, auth);
-    const organizationId = resolveWriteOrganizationId(scope);
+    const organizationId = auth.tenantContext?.organizationId || null;
     if (!organizationId) return jsonError("Your account is not scoped to one organization.", 403);
     const { data, error } = await admin.rpc("delete_procurement_item_master_atomic", { p_organization_id: organizationId, p_kind: kind, p_id: id, p_actor_id: auth.user.id, p_actor_name: actorName(auth.user), p_actor_email: auth.user.email || null });
     if (!error) return NextResponse.json(data);

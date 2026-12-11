@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { applyCompanySiteScope, jsonError, requireLabourPermission } from "@/app/api/labour/_shared";
+import { applyCompanySiteScope, jsonError, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { applyOrganizationScope } from "@/lib/serverOrganizationScope";
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, "labour_manpower_work_orders", "view");
+    const access = await requireLabourTenantPermission(request, "labour_manpower_work_orders", "view");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     let query = access.admin

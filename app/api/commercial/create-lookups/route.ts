@@ -5,6 +5,7 @@ import {
   isInOrganizationScope,
   loadActorOrganizationScope,
 } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 function adminClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -15,24 +16,6 @@ function adminClient() {
   }
 
   return createClient(supabaseUrl, serviceRoleKey);
-}
-
-async function loadActorAssignments(admin: ReturnType<typeof adminClient>, userId: string) {
-  const { data, error } = await admin
-    .from("user_access_assignments")
-    .select("company_id, site_id")
-    .eq("user_id", userId);
-
-  if (error) throw error;
-
-  return {
-    companyIds: Array.from(
-      new Set((data || []).map((row) => row.company_id).filter(Boolean)),
-    ) as string[],
-    siteIds: Array.from(
-      new Set((data || []).map((row) => row.site_id).filter(Boolean)),
-    ) as string[],
-  };
 }
 
 function isRecordInActorScope(
@@ -160,13 +143,12 @@ async function loadScopedCompanies(
     const { data: assignedSites, error: assignedSitesError } = await siteCompanyQuery;
     if (assignedSitesError) throw assignedSitesError;
 
-    const companyIds = Array.from(
-      new Set(
-        ((assignedSites && assignedSites.length > 0 ? assignedSites : scopedSites) || [])
-          .map((site) => site.company_id)
-          .filter(Boolean),
-      ),
-    );
+    const companyIds = Array.from(new Set([
+      ...assignments.companyIds,
+      ...((assignedSites && assignedSites.length > 0 ? assignedSites : scopedSites) || [])
+        .map((site) => site.company_id)
+        .filter(Boolean),
+    ]));
     if (companyIds.length === 0) return [];
     query = query.in("id", companyIds);
   } else if (assignments.companyIds.length > 0) {
@@ -219,10 +201,21 @@ export async function GET(request: Request) {
     const workOrderId = searchParams.get("work_order_id")?.trim() || "";
 
     const admin = adminClient();
-    const [organizationScope, assignments] = await Promise.all([
-      loadActorOrganizationScope(admin, auth),
-      loadActorAssignments(admin, auth.user.id),
-    ]);
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant?.organizationId) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    const actorScope = await loadActorOrganizationScope(admin, auth);
+    if (!isInOrganizationScope(actorScope, tenant.organizationId)) {
+      return NextResponse.json({ error: "Tenant is outside your organization access." }, { status: 403 });
+    }
+    const organizationScope = [tenant.organizationId];
+    // Tenant resolution has already validated the hostname, organization,
+    // membership, and assignments for this exact tenant. Reuse that scoped
+    // evidence instead of reloading every assignment for the user (which can
+    // mix G/H assignments and produce an empty or misleading lookup result).
+    const assignments = {
+      companyIds: tenant.companyAccess,
+      siteIds: tenant.siteAccess,
+    };
 
     if (resource === "ra_history") {
       if (!workOrderId) {
@@ -314,7 +307,6 @@ export async function GET(request: Request) {
           .from("invoices")
           .select("id, invoice_number, work_order_id, vendor_id, invoice_amount, itc_status")
           .in("work_order_id", workOrderIds)
-          .ilike("itc_status", "claimed")
           .order("invoice_number")
       : { data: [], error: null };
 

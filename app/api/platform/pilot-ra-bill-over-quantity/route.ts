@@ -14,7 +14,11 @@ export async function PUT(request: Request) {
     const body = await request.json(); const allowance = Number(body.allowance_percent); const organizationId = String(body.organization_id || "");
     if (!organizationId) return NextResponse.json({ error: "Organization is required." }, { status: 422 });
     if (!Number.isFinite(allowance) || allowance < 0 || allowance > 1000) return NextResponse.json({ error: "Allowance must be a finite percentage between 0 and 1000." }, { status: 422 });
-    const result = await platformAdminClient().from("pilot_ra_bill_over_quantity_policies").upsert({ organization_id: organizationId, allowance_percent: allowance, configured_by: auth.user.id, configured_at: new Date().toISOString(), updated_at: new Date().toISOString() }).select("organization_id,allowance_percent,configured_by,configured_at").single();
+    const admin = platformAdminClient();
+    const organization = await admin.from("organizations").select("id").eq("id", organizationId).eq("status", "active").maybeSingle();
+    if (organization.error) throw organization.error;
+    if (!organization.data) return NextResponse.json({ error: "Organization is not active or does not exist." }, { status: 404 });
+    const result = await admin.from("pilot_ra_bill_over_quantity_policies").upsert({ organization_id: organizationId, allowance_percent: allowance, configured_by: auth.user.id, configured_at: new Date().toISOString(), updated_at: new Date().toISOString() }).select("organization_id,allowance_percent,configured_by,configured_at").single();
     if (result.error) throw result.error; return NextResponse.json({ policy: result.data });
   } catch (error: any) { return NextResponse.json({ error: error.message || "Could not save Pilot RA Bill policy." }, { status: 500 }); }
 }

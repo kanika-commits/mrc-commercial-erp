@@ -3,8 +3,10 @@ import { createClient } from "@supabase/supabase-js";
 import { recordAuditEvent } from "@/lib/auditEvent";
 import { assertCompanyBankAccountPermission } from "@/lib/serverCompanyBankAccountAccess";
 import {
+  applyOrganizationScope,
   isInOrganizationScope,
   loadOrganizationScopeForUser,
+  type OrganizationScope,
 } from "@/lib/serverOrganizationScope";
 
 function adminClient() {
@@ -18,14 +20,16 @@ function adminClient() {
   return createClient(supabaseUrl, serviceRoleKey);
 }
 
-async function fetchAccount(supabase: ReturnType<typeof adminClient>, id: string) {
-  return supabase
+async function fetchAccount(supabase: ReturnType<typeof adminClient>, id: string, organizationScope: OrganizationScope) {
+  let query = supabase
     .from("company_bank_accounts")
     .select(
       "id, organization_id, company_id, bank_name, account_number, ifsc, is_default, status, created_at"
     )
-    .eq("id", id)
-    .maybeSingle();
+    .eq("id", id);
+  query = applyOrganizationScope(query, organizationScope);
+  if (!query) return { data: null, error: null };
+  return query.maybeSingle();
 }
 
 export async function GET(
@@ -41,8 +45,8 @@ export async function GET(
 
     const { id } = await params;
     const supabase = adminClient();
-    const organizationScope = await loadOrganizationScopeForUser(supabase, access.user.id);
-    const { data: account, error } = await fetchAccount(supabase, id);
+    const organizationScope = [access.organizationId];
+    const { data: account, error } = await fetchAccount(supabase, id, organizationScope);
 
     if (error) throw error;
 
@@ -60,7 +64,14 @@ export async function GET(
       );
     }
 
-    return NextResponse.json({ account });
+    const { data: company, error: companyError } = await supabase
+      .from("companies")
+      .select("id, company_name, company_code")
+      .eq("id", account.company_id)
+      .eq("organization_id", account.organization_id)
+      .maybeSingle();
+    if (companyError) throw companyError;
+    return NextResponse.json({ account, company: company || null });
   } catch (error: any) {
     return NextResponse.json(
       { error: error.message || "Failed to load bank account." },
@@ -109,10 +120,11 @@ export async function PUT(
     }
 
     const supabase = adminClient();
-    const organizationScope = await loadOrganizationScopeForUser(supabase, access.user.id);
+    const organizationScope = [access.organizationId];
     const { data: existingAccount, error: existingError } = await fetchAccount(
       supabase,
-      id
+      id,
+      organizationScope,
     );
 
     if (existingError) throw existingError;
@@ -158,6 +170,7 @@ export async function PUT(
         .from("company_bank_accounts")
         .update({ is_default: false })
         .eq("company_id", companyId)
+        .eq("organization_id", company.organization_id)
         .neq("id", id);
 
       if (defaultError) throw defaultError;
@@ -174,7 +187,8 @@ export async function PUT(
         is_default: isDefault,
         status,
       })
-      .eq("id", id);
+      .eq("id", id)
+      .eq("organization_id", existingAccount.organization_id);
 
     if (updateError) throw updateError;
 
@@ -228,8 +242,8 @@ export async function DELETE(
 
     const { id } = await params;
     const supabase = adminClient();
-    const organizationScope = await loadOrganizationScopeForUser(supabase, access.user.id);
-    const { data: account, error: accountError } = await fetchAccount(supabase, id);
+    const organizationScope = [access.organizationId];
+    const { data: account, error: accountError } = await fetchAccount(supabase, id, organizationScope);
 
     if (accountError) throw accountError;
 
@@ -250,7 +264,8 @@ export async function DELETE(
     const { error: updateError } = await supabase
       .from("company_bank_accounts")
       .update({ status: "deleted", is_default: false })
-      .eq("id", id);
+      .eq("id", id)
+      .eq("organization_id", account.organization_id);
 
     if (updateError) throw updateError;
 

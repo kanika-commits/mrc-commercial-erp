@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { recordAuditEvent } from "@/lib/auditEvent";
 import { assertCompanyBankAccountPermission } from "@/lib/serverCompanyBankAccountAccess";
+import { trackHrLabourRecordIfActive } from "@/lib/disposableHrLabourCleanup.server";
 import {
   applyOrganizationScope,
   isInOrganizationScope,
@@ -55,7 +56,7 @@ export async function POST(request: Request) {
     }
 
     const admin = adminClient();
-    const organizationScope = await loadOrganizationScopeForUser(admin, access.user.id);
+    const organizationScope = [access.organizationId];
 
     const { data: company, error: companyError } = await admin
       .from("companies")
@@ -83,7 +84,8 @@ export async function POST(request: Request) {
       const { error: defaultError } = await admin
         .from("company_bank_accounts")
         .update({ is_default: false })
-        .eq("company_id", companyId);
+        .eq("company_id", companyId)
+        .eq("organization_id", company.organization_id);
 
       if (defaultError) throw defaultError;
     }
@@ -103,6 +105,7 @@ export async function POST(request: Request) {
       .maybeSingle();
 
     if (insertError) throw insertError;
+    await trackHrLabourRecordIfActive(admin, company.organization_id, "company_bank_accounts", account?.id);
 
     try {
       await recordAuditEvent(admin, access.user, {
@@ -153,7 +156,7 @@ export async function GET(request: Request) {
     const includeDeleted = searchParams.get("include_deleted") === "true";
 
     const admin = adminClient();
-    const organizationScope = await loadOrganizationScopeForUser(admin, access.user.id);
+    const organizationScope = [access.organizationId];
     let query = applyOrganizationScope(
       admin
         .from("company_bank_accounts")
@@ -182,7 +185,16 @@ export async function GET(request: Request) {
 
     if (error) throw error;
 
-    return NextResponse.json({ accounts: data || [] });
+    const companyIds = Array.from(new Set((data || []).map((row: any) => row.company_id).filter(Boolean)));
+    const companiesQuery = companyIds.length
+      ? applyOrganizationScope(
+          admin.from("companies").select("id, company_name, company_code").in("id", companyIds),
+          organizationScope,
+        )
+      : null;
+    const companiesResult = companiesQuery ? await companiesQuery : { data: [], error: null };
+    if (companiesResult.error) throw companiesResult.error;
+    return NextResponse.json({ accounts: data || [], companies: companiesResult.data || [] });
   } catch (error: any) {
     return NextResponse.json(
       { error: error.message || "Failed to load bank accounts." },

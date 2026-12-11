@@ -5,6 +5,8 @@ import {
   isInOrganizationScope,
   loadOrganizationScopeForUser,
 } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
+import { requireTenantVendorPermission } from "@/lib/serverVendorAccess";
 
 const RESTORE_FIELDS = [
   "vendor_name",
@@ -103,9 +105,9 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await authenticate(request);
+    const auth = await requireTenantVendorPermission(request, "edit");
 
-    if ("response" in auth) return auth.response;
+    if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const { id } = await params;
     const { audit_log_id } = await request.json();
@@ -115,21 +117,9 @@ export async function POST(
     }
 
     const supabase = adminClient();
-    const { data: userRoles, error: rolesError } = await supabase
-      .from("user_roles")
-      .select("role_id")
-      .eq("user_id", auth.user.id);
-
-    if (rolesError) throw rolesError;
-
-    const roleIds = (userRoles || []).map((row) => row.role_id).filter(Boolean);
-    const { data: roles, error: roleCodesError } = roleIds.length
-      ? await supabase.from("roles").select("role_code").in("id", roleIds)
-      : { data: [], error: null };
-
-    if (roleCodesError) throw roleCodesError;
-
-    const roleCodes = (roles || []).map((role) => role.role_code).filter(Boolean);
+    const tenant = await resolveTenantContextForRequest(supabase, request, auth.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    const roleCodes = auth.roleCodes;
     const isRecoveryAdmin =
       roleCodes.includes("platform_owner") || roleCodes.includes("super_admin");
 
@@ -140,7 +130,7 @@ export async function POST(
       );
     }
 
-    const organizationScope = await loadOrganizationScopeForUser(supabase, auth.user.id);
+    const organizationScope = [auth.organizationId];
     const { data: vendor, error: vendorError } = await supabase
       .from("vendors")
       .select("*")
@@ -149,7 +139,7 @@ export async function POST(
 
     if (vendorError) throw vendorError;
 
-    if (!vendor || !isInOrganizationScope(organizationScope, vendor.organization_id)) {
+    if (!vendor || !isInOrganizationScope(organizationScope, vendor.organization_id) || vendor.organization_id !== tenant.organizationId) {
       return NextResponse.json({ error: "Vendor was not found." }, { status: 404 });
     }
 
@@ -158,6 +148,7 @@ export async function POST(
       .select("id, vendor_id, changed_at, restore_snapshot")
       .eq("id", audit_log_id)
       .eq("vendor_id", id)
+      .eq("organization_id", tenant.organizationId)
       .maybeSingle();
 
     if (auditError) throw auditError;

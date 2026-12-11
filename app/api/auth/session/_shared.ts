@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { loadActiveAccountContext } from "@/lib/serverAccountAccess";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 export const HEARTBEAT_MIN_WRITE_INTERVAL_MS = 60 * 1000;
 
@@ -52,8 +52,21 @@ export async function sessionRequestContext(request: Request) {
   if (error) throw error;
   if (!user) return { response: jsonError("User not found.", 401) } as const;
 
-  const account = await loadActiveAccountContext(admin, user);
-  if ("response" in account) return account;
+  const tenant = await resolveTenantContextForRequest(admin, request, user);
+  if (!tenant?.organizationId || (!tenant.isPlatformOwner && tenant.membershipStatus !== "active")) {
+    return { response: jsonError("Tenant context could not be verified.", 403) } as const;
+  }
+
+  // resolveTenantContextForRequest already authenticates the user, verifies
+  // the trusted hostname, active organization, membership, and role scope.
+  // Re-loading the full account context here doubled the session request's
+  // role, permission, and organization queries without adding an authorization
+  // check.
+  const account = {
+    organizations: [tenant.organizationId],
+    roleCodes: tenant.roleCodes,
+    permissions: tenant.permissions,
+  };
 
   const userAgent = request.headers.get("user-agent");
   return {
@@ -65,7 +78,7 @@ export async function sessionRequestContext(request: Request) {
       device_type: deviceFromUserAgent(userAgent),
       ip_address: requestIp(request),
       user_agent: userAgent,
-      organization_id: account.isGlobalAccess ? null : account.organizations[0] || null,
+      organization_id: tenant.organizationId,
     },
   } as const;
 }

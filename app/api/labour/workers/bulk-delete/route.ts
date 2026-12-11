@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { jsonError, loadScopedWorker, requireLabourPermission } from "@/app/api/labour/_shared";
+import { jsonError, loadScopedWorker, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 
 const MAX_BULK_HARD_DELETE = 200;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_workers", "hard_delete");
+    const access = await requireLabourTenantPermission(request, "labour_workers", "hard_delete");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     const rawIds = Array.isArray(payload.labour_worker_ids) ? payload.labour_worker_ids : [];
@@ -19,6 +19,7 @@ export async function POST(request: Request) {
     for (const id of ids) if (!(await loadScopedWorker(access, id))) return jsonError("One or more selected workers are outside your scope.", 403);
     const { data, error } = await access.admin.rpc("bulk_hard_delete_labour_workers_atomic", {
       p_worker_ids: ids,
+      p_organization_id: access.organizationScope?.[0],
       p_actor_id: access.auth.user.id,
       p_actor_name: access.auth.user.user_metadata?.full_name || access.auth.user.email || "",
       p_actor_email: access.auth.user.email || "",

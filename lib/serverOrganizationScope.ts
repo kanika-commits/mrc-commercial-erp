@@ -1,10 +1,9 @@
 import type { ServerPermissionContext } from "@/lib/serverPermissions";
+import { resolveTenantHost, trustedRequestHost } from "@/lib/tenantHostname";
 
 type ServiceClient = any;
 
 export type OrganizationScope = string[] | null;
-
-const MRC_ORGANIZATION_ID = "3b65abde-9f9f-4f1b-bd40-fa261a76920b";
 
 function uniqueIds(rows: any[], key: string) {
   return Array.from(
@@ -31,8 +30,16 @@ export function isInOrganizationScope(
 
 export async function loadActorOrganizationScope(
   admin: ServiceClient,
-  context: Pick<ServerPermissionContext, "user" | "roleCodes" | "permissions">
+  context: Pick<ServerPermissionContext, "user" | "roleCodes" | "permissions" | "tenantContext">
 ): Promise<OrganizationScope> {
+  const tenantOrganizationId = context.tenantContext?.scope === "organization"
+    ? context.tenantContext.organizationId
+    : null;
+  if (tenantOrganizationId) return [tenantOrganizationId];
+
+  const trustedOrganizationId = (context as ServerPermissionContext & { __trustedOrganizationId?: string }).__trustedOrganizationId;
+  if (trustedOrganizationId) return [trustedOrganizationId];
+
   if (context.roleCodes.includes("platform_owner")) {
     return null;
   }
@@ -94,7 +101,9 @@ export function resolveWriteOrganizationId(
   const requested = String(requestedOrganizationId || "").trim();
 
   if (scope === null) {
-    return requested || MRC_ORGANIZATION_ID;
+    // Global authority still needs an explicit target for a tenant write.
+    // Never infer a historical/default organization when the caller omits it.
+    return requested || null;
   }
 
   if (requested) {
@@ -102,4 +111,59 @@ export function resolveWriteOrganizationId(
   }
 
   return scope.length === 1 ? scope[0] : null;
+}
+
+export async function resolveActiveOrganizationSelection(
+  admin: ServiceClient,
+  scope: OrganizationScope,
+  requestedOrganizationId?: string | null,
+) {
+  const requested = String(requestedOrganizationId || "").trim();
+  const organizationId = scope === null
+    ? requested
+    : requested
+      ? (scope.includes(requested) ? requested : null)
+      : (scope.length === 1 ? scope[0] : null);
+  if (!organizationId) return null;
+  const { data, error } = await admin.from("organizations").select("id,status").eq("id", organizationId).eq("status", "active").maybeSingle();
+  if (error) throw error;
+  return data?.id || null;
+}
+
+/**
+ * Resolve a tenant-host organization for a global caller without weakening
+ * control-plane requests, which still require an explicit organization ID.
+ */
+export async function resolveTrustedHostOrganization(
+  admin: ServiceClient,
+  request: Request,
+) {
+  const hostname = trustedRequestHost(request);
+  const domainsResult = await admin
+    .from("organization_domains")
+    .select("hostname, organization_id, status, slug")
+    .eq("hostname", hostname);
+  if (domainsResult.error) throw domainsResult.error;
+  if (!domainsResult.data || domainsResult.data.length === 0) return null;
+
+  const organizationIds = uniqueIds(
+    domainsResult.data.map((row: any) => ({ id: row.organization_id })),
+    "id",
+  );
+  const organizationsResult = await admin
+    .from("organizations")
+    .select("id, name, status")
+    .in("id", organizationIds);
+  if (organizationsResult.error) throw organizationsResult.error;
+
+  return resolveTenantHost(
+    hostname,
+    domainsResult.data.map((row: any) => ({
+      hostname: row.hostname,
+      organizationId: row.organization_id,
+      status: row.status,
+      slug: row.slug,
+    })),
+    organizationsResult.data || [],
+  ).organizationId;
 }

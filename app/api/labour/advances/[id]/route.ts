@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { actorFields, audit, jsonError, requireLabourPermission } from "@/app/api/labour/_shared";
+import { actorFields, audit, jsonError, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { isValidActionValue, LABOUR_RECOVERY_MODES, normalizeText } from "@/lib/labour/constants";
 import { applyCompanySiteScope } from "@/app/api/labour/_shared";
 import { applyOrganizationScope } from "@/lib/serverOrganizationScope";
@@ -22,7 +22,7 @@ async function loadAdvance(access: any, id: string) {
 
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, "labour_advances", "edit");
+    const access = await requireLabourTenantPermission(request, "labour_advances", "edit");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const current = await loadAdvance(access, id);
@@ -46,7 +46,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
       updated_at: new Date().toISOString(),
       ...actorFields(access.auth, "updated"),
     };
-    const { error } = await access.admin.from("labour_advances").update(updatePayload).eq("id", id);
+    const { error } = await access.admin.from("labour_advances").update(updatePayload).eq("id", id).eq("organization_id", current.organization_id);
     if (error) throw error;
     await audit(access, request, {
       moduleCode: "labour_advances",
@@ -68,14 +68,14 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
 
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, "labour_advances", "delete");
+    const access = await requireLabourTenantPermission(request, "labour_advances", "delete");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const current = await loadAdvance(access, id);
     if (!current) return jsonError("Advance not found.", 404);
     if (Number(current.recovered_amount || 0) > 0) return jsonError("Advance with recoveries cannot be cancelled.");
     const updatePayload = { status: "cancelled", balance_amount: 0, updated_at: new Date().toISOString(), ...actorFields(access.auth, "updated") };
-    const { error } = await access.admin.from("labour_advances").update(updatePayload).eq("id", id);
+    const { error } = await access.admin.from("labour_advances").update(updatePayload).eq("id", id).eq("organization_id", current.organization_id);
     if (error) throw error;
     await audit(access, request, {
       moduleCode: "labour_advances",

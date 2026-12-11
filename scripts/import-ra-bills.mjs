@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
+import { assertRestrictedMultiTenantScriptDisabled } from "./lib/restricted-multitenant-script.mjs";
 
 const DEFAULT_SOURCE = "reports/ra-bills-import/ra_bills_sql_ready.csv";
 
@@ -183,6 +184,7 @@ function duplicateMessage(error) {
 }
 
 async function main() {
+  assertRestrictedMultiTenantScriptDisabled("import-ra-bills");
   const args = parseArgs(process.argv.slice(2));
   loadEnv();
 

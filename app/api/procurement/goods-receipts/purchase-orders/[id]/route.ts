@@ -4,35 +4,20 @@ import {
   applyCompanySiteAccess,
   applyOrganizationAccess,
   jsonError,
-  requireProcurementPermission,
-  requireProcurementAny,
 } from "@/lib/serverProcurementAccess";
+import { requirePurchaseOrderPermission } from "@/lib/serverPurchaseOrderAccess";
 import {
   loadFamilyReceiptTotals,
   remainingQuantity,
 } from "@/lib/procurement/poRevisionRuntime";
+import { classifyGoodsReceiptStatus } from "@/lib/procurement/goodsReceiptStatus";
 const MODULE = "procurement_goods_receipts";
-function receiptStatus(items: any[], draftCount: number) {
-  const receivedAll =
-    items.length > 0 &&
-    items.every((item: any) => Number(item.remaining_quantity || 0) <= 0);
-  const hasAccepted = items.some(
-    (item: any) => Number(item.accepted_to_date || 0) > 0,
-  );
-  return receivedAll
-    ? "Fully Received"
-    : hasAccepted
-      ? "Partially Received"
-      : draftCount > 0
-        ? "Receipt In Progress"
-        : "Not Received";
-}
 export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const access = await requireProcurementPermission(request, MODULE, "view");
+    const access = await requirePurchaseOrderPermission(request, MODULE, "view");
     if ("response" in access) return access.response;
     const admin = adminClient();
     const id = (await context.params).id;
@@ -40,17 +25,16 @@ export async function GET(
       admin
         .from("procurement_purchase_orders")
         .select(
-          "id,po_number,po_date,status,total_amount,organization_id,company_id,site_id,vendor_name_snapshot,revision_family_id,revision_no,superseded_by_revision_id,created_at,company:companies!procurement_purchase_orders_company_id_fkey(id,company_name),site:sites(id,site_name),items:procurement_purchase_order_items(*)",
+          "id,po_number,po_date,status,total_amount,organization_id,company_id,site_id,vendor_name_snapshot,revision_family_id,revision_no,superseded_by_revision_id,created_at,company:companies!procurement_purchase_orders_company_id_fkey(id,company_name),site:sites(id,site_name),items:procurement_purchase_order_items!procurement_po_items_purchase_order_org_fk(*)",
         )
         .eq("id", id)
-        .in("status", ["approved", "issued"])
-        .maybeSingle(),
+        .in("status", ["approved", "issued"]),
       access,
     );
     query = query && applyCompanySiteAccess(query, access);
     if (!query)
       return jsonError("Purchase Order is outside your access scope.", 403);
-    const { data: po, error } = await query;
+    const { data: po, error } = await query.maybeSingle();
     if (error) throw error;
     if (!po) return jsonError("Purchase Order was not found.", 404);
     const lineage = await loadFamilyReceiptTotals(admin, po);
@@ -137,12 +121,7 @@ export async function GET(
         rejected_to_date: totals.rejected,
         hold_to_date: totals.hold,
         remaining_quantity: remaining,
-        receipt_status:
-          remaining <= 0
-            ? "Fully Received"
-            : totals.accepted > 0
-              ? "Partially Received"
-              : "Not Received",
+        receipt_status: classifyGoodsReceiptStatus([{ quantity: item.quantity, remaining_quantity: remaining, received_to_date: received, accepted_to_date: totals.accepted, rejected_to_date: totals.rejected, hold_to_date: totals.hold }]),
       };
     });
     const totals = items.reduce(
@@ -175,10 +154,7 @@ export async function GET(
     return NextResponse.json({
       purchase_order: { ...po, items },
       grns: history,
-      receipt_status: receiptStatus(
-        items,
-        (grns || []).filter((grn: any) => grn.status === "draft").length,
-      ),
+      receipt_status: classifyGoodsReceiptStatus(items, (grns || []).filter((grn: any) => grn.status === "draft").length),
       totals,
       receipt_count: receiptIds.length,
       finalized_receipt_count: finalizedIds.length,

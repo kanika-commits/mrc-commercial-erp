@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { jsonError, loadScopedLabourImportBatch, requireLabourPermission } from "@/app/api/labour/_shared";
+import { jsonError, loadScopedLabourImportBatch, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { maskAadhaarForImport } from "@/lib/labour/import";
 
 function cell(value: unknown) {
@@ -24,7 +24,7 @@ function correctionGuidance(row: any) {
 
 export async function GET(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_workers", "import");
+    const access = await requireLabourTenantPermission(request, "labour_workers", "import");
     if ("response" in access) return access.response;
     const batchId = new URL(request.url).searchParams.get("batch_id");
     if (!batchId) return jsonError("Batch ID is required.");

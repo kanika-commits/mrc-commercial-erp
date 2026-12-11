@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { applyOrganizationScope, isGlobalScope, loadActorOrganizationScope } from "@/lib/serverOrganizationScope";
+import { applyOrganizationScope, isGlobalScope, loadActorOrganizationScope, resolveTrustedHostOrganization } from "@/lib/serverOrganizationScope";
 import {
   adminClient,
   hasAttendanceApprovalPermission,
@@ -68,18 +68,26 @@ function groupRows(rows: any[], auth: any) {
   });
 }
 
-async function loadApprovalSites(admin: any, auth: any) {
+async function loadApprovalSites(admin: any, auth: any, request: Request) {
   const organizationScope = await loadActorOrganizationScope(admin, auth);
+  const trustedHostOrganization = organizationScope === null
+    ? await resolveTrustedHostOrganization(admin, request)
+    : null;
   let query = admin
     .from("sites")
     .select("id, organization_id, site_name, site_code")
     .neq("status", "deleted")
     .order("site_name", { ascending: true });
-  query = applyOrganizationScope(query, organizationScope);
+  query = trustedHostOrganization
+    ? query.eq("organization_id", trustedHostOrganization)
+    : applyOrganizationScope(query, organizationScope);
   if (!query) return [];
   const { data, error } = await query;
   if (error) throw error;
-  if (isGlobalScope(organizationScope)) return (data || []).map((site: any) => ({ id: site.id, label: site.site_name || site.site_code || "Site", organization_id: site.organization_id }));
+  console.info("[hr_lookup]", JSON.stringify({ lookup: "attendance_approval_sites", outcome: "success", status: 200, count: (data || []).length, global_scope: isGlobalScope(organizationScope), trusted_host_organization: trustedHostOrganization || null }));
+  if (isGlobalScope(organizationScope) || trustedHostOrganization || auth.roleCodes.some((roleCode: string) => ["platform_owner", "super_admin"].includes(roleCode))) {
+    return (data || []).map((site: any) => ({ id: site.id, label: site.site_name || site.site_code || "Site", organization_id: site.organization_id }));
+  }
 
   const assignments = await loadActorAssignments(admin, auth.user.id);
   const explicitSiteIds = new Set(assignments.rows.map((assignment: any) => assignment.site_id).filter(Boolean));
@@ -150,7 +158,16 @@ export async function GET(request: Request) {
     const filterFromDate = params.get("from_date");
     const filterToDate = params.get("to_date");
     if (params.get("metadata_only") === "true") {
-      return NextResponse.json({ sites: await loadApprovalSites(admin, auth) });
+      const approvalSites = await loadApprovalSites(admin, auth, request);
+      const sites = Array.isArray(approvalSites) ? approvalSites : Object.values(approvalSites || {});
+      const serializedSites = sites.map((site: any) => ({
+        id: String(site?.id || ""),
+        label: String(site?.label || site?.site_name || site?.site_code || "Site"),
+        organization_id: site?.organization_id || null,
+      })).filter((site: any) => site.id);
+      console.info("[hr_lookup_response]", JSON.stringify({ lookup: "attendance_approval_sites", response_type: "array", count: serializedSites.length, keys: serializedSites[0] ? Object.keys(serializedSites[0]) : [] }));
+      const responseSites = JSON.parse(JSON.stringify(serializedSites));
+      return NextResponse.json({ sites: responseSites });
     }
     if ((filterFromDate && !/^\d{4}-\d{2}-\d{2}$/.test(filterFromDate)) || (filterToDate && !/^\d{4}-\d{2}-\d{2}$/.test(filterToDate)) || (filterFromDate && filterToDate && filterFromDate > filterToDate)) {
       return NextResponse.json({ error: "A valid date range is required." }, { status: 400 });

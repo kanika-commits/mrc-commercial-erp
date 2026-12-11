@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
+import { assertRestrictedMultiTenantScriptDisabled } from "./lib/restricted-multitenant-script.mjs";
 
 const SOURCE = "reports/document-audit/misclassified_ra_documents.csv";
 
@@ -96,6 +97,7 @@ function isAllowedRaFileName(fileName) {
 }
 
 async function main() {
+  assertRestrictedMultiTenantScriptDisabled("repair-misclassified-ra-documents");
   loadEnv();
   const sourcePath = path.resolve(SOURCE);
   if (!fs.existsSync(sourcePath)) {

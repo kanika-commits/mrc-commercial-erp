@@ -134,7 +134,8 @@ export default function ApprovalsPage() {
     if (canViewPilotApprovals) {
       const response = await fetch("/api/work-orders/pilot-ra-bills/approvals", { headers: { Authorization: `Bearer ${token}` } });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) showMessage("error", result.error || "Failed to load Pilot RA Bill approvals.");
+      const pilotSchemaUnavailable = String(result.error || "").includes("work_order_pilot_ra_bills") || String(result.error || "").includes("schema cache");
+      if (!response.ok && !pilotSchemaUnavailable) showMessage("error", result.error || "Failed to load Pilot RA Bill approvals.");
       else {
         const pilotRows = result.bills || [];
         setPilotBills(pilotRows);

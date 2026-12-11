@@ -7,7 +7,6 @@ import {
 import { recordAuditEvent } from "@/lib/auditEvent";
 import { optimizeUploadFile } from "@/lib/fileOptimization";
 import {
-  createWorkOrderDriveFolder,
   uploadDriveFile,
 } from "@/src/lib/googleDrive";
 import { requirePermission } from "@/lib/serverPermissions";
@@ -17,6 +16,7 @@ import {
   loadOrganizationScopeForUser,
 } from "@/lib/serverOrganizationScope";
 import { loadApprovalScope, loadAllowedWorkOrderIds } from "@/app/api/approvals/_shared";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 const DOCUMENT_BUCKET = "ra-bill-documents";
 const MODULE_CODE = "ra_bills";
@@ -56,6 +56,21 @@ function documentStoragePath(document: any) {
   return normalizeStoragePath(filePath || fileUrl);
 }
 
+function hasRABillDocumentOwnership(document: any, bill: any) {
+  const path = documentStoragePath(document);
+  if (!path) return true;
+  return path.startsWith(`${bill.organization_id}/pending/${bill.id}/`);
+}
+
+async function billWithinTenantAssignments(admin: any, tenant: any, bill: any) {
+  const workOrder = await admin.from("work_orders").select("organization_id,company_id,site_id").eq("id", bill.work_order_id).eq("organization_id", bill.organization_id).maybeSingle();
+  if (!workOrder.data) return false;
+  if (tenant.companyAccess.length > 0 && !tenant.companyAccess.includes(workOrder.data.company_id)) return false;
+  if (tenant.siteAccess.length > 0 && !tenant.siteAccess.includes(workOrder.data.site_id)) return false;
+  const vendor = await admin.from("vendors").select("id").eq("id", bill.vendor_id).eq("organization_id", bill.organization_id).maybeSingle();
+  return Boolean(vendor.data);
+}
+
 function mimeTypeFromFileName(fileName: string) {
   const extension = fileName.split(".").pop()?.toLowerCase();
 
@@ -90,6 +105,8 @@ export async function GET(
     const admin = createServiceRoleClient();
     const billId = String((await context.params).id || "").trim();
     if (!billId) return NextResponse.json({ error: "RA Bill id is required." }, { status: 400 });
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
     const organizationScope = await loadActorOrganizationScope(admin, auth);
     const { assignments } = await loadApprovalScope(admin, auth);
     const allowedWorkOrderIds = await loadAllowedWorkOrderIds(admin, organizationScope, assignments);
@@ -101,6 +118,7 @@ export async function GET(
     const { data: bill, error } = await billQuery.maybeSingle();
     if (error) throw error;
     if (!bill) return NextResponse.json({ error: "RA Bill was not found." }, { status: 404 });
+    if (tenant.organizationId !== bill.organization_id || !(await billWithinTenantAssignments(admin, tenant, bill))) return NextResponse.json({ error: "RA Bill is outside your tenant or assignment scope." }, { status: 403 });
     if (allowedWorkOrderIds !== null && bill.work_order_id && !allowedWorkOrderIds.includes(bill.work_order_id)) {
       return NextResponse.json({ error: "You do not have access to this RA Bill." }, { status: 403 });
     }
@@ -123,7 +141,8 @@ export async function GET(
 
 async function resolveRABillsDriveFolder(
   admin: ReturnType<typeof createServiceRoleClient>,
-  workOrderId: string
+  workOrderId: string,
+  organizationId: string,
 ) {
   const { data: existingFolder, error: existingFolderError } = await admin
     .from("work_order_drive_folders")
@@ -131,6 +150,7 @@ async function resolveRABillsDriveFolder(
       "id, organization_id, work_order_id, drive_folder_id, drive_folder_name, ra_bills_folder_id, invoices_folder_id, debit_notes_folder_id, contractor_docs_folder_id"
     )
     .eq("work_order_id", workOrderId)
+    .eq("organization_id", organizationId)
     .maybeSingle();
 
   if (existingFolderError) throw existingFolderError;
@@ -138,52 +158,7 @@ async function resolveRABillsDriveFolder(
   if (existingFolder?.ra_bills_folder_id) {
     return existingFolder.ra_bills_folder_id as string;
   }
-
-  const { data: workOrder, error: workOrderError } = await admin
-    .from("work_orders")
-    .select("id, organization_id, wo_number")
-    .eq("id", workOrderId)
-    .maybeSingle();
-
-  if (workOrderError) throw workOrderError;
-
-  if (!workOrder?.wo_number) {
-    throw new Error("Work Order number was not found for Drive folder resolution.");
-  }
-
-  const driveFolder = await createWorkOrderDriveFolder(workOrder.wo_number);
-
-  if (!driveFolder?.folder_id || !driveFolder?.ra_bills_folder_id) {
-    throw new Error("Google Drive RA Bills folder was not created.");
-  }
-
-  const folderPayload = {
-    organization_id: existingFolder?.organization_id || workOrder.organization_id,
-    work_order_id: workOrderId,
-    drive_folder_id: driveFolder.folder_id,
-    drive_folder_name: driveFolder.folder_name,
-    ra_bills_folder_id: driveFolder.ra_bills_folder_id,
-    invoices_folder_id: driveFolder.invoices_folder_id,
-    debit_notes_folder_id: driveFolder.debit_notes_folder_id,
-    contractor_docs_folder_id: driveFolder.contractor_docs_folder_id,
-  };
-
-  if (existingFolder?.id) {
-    const { error: updateFolderError } = await admin
-      .from("work_order_drive_folders")
-      .update(folderPayload)
-      .eq("id", existingFolder.id);
-
-    if (updateFolderError) throw updateFolderError;
-  } else {
-    const { error: insertFolderError } = await admin
-      .from("work_order_drive_folders")
-      .insert(folderPayload);
-
-    if (insertFolderError) throw insertFolderError;
-  }
-
-  return driveFolder.ra_bills_folder_id;
+  throw new Error("An organization-owned Work Order RA Bills Drive destination is required.");
 }
 
 async function readApprovalAction(request: Request) {
@@ -272,6 +247,8 @@ export async function PATCH(
   }
 
   const admin = createServiceRoleClient();
+  const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+  if (!tenant) return fail("Tenant context could not be verified.", 403);
   const { data: raBill, error: raBillError } = await admin
     .from("ra_bills")
     .select("*")
@@ -285,6 +262,7 @@ export async function PATCH(
   if (!raBill) {
     return fail("RA Bill was not found.", 404);
   }
+  if (tenant.organizationId !== raBill.organization_id || !(await billWithinTenantAssignments(admin, tenant, raBill))) return fail("RA Bill is outside your tenant or assignment scope.", 403);
 
   const organizationScope = await loadActorOrganizationScope(admin, auth);
 
@@ -300,6 +278,7 @@ export async function PATCH(
   if (documentsError) {
     return fail("Failed to load RA Bill documents.", 500, documentsError);
   }
+  if ((documents || []).some((document: any) => !hasRABillDocumentOwnership(document, raBill))) return fail("RA Bill document ownership could not be verified.", 403);
 
   const userEmail = auth.user.email || "";
   const userName =
@@ -312,7 +291,8 @@ export async function PATCH(
   if (normalizedAction === "approved") {
     const raBillsFolderId = await resolveRABillsDriveFolder(
       admin,
-      raBill.work_order_id
+      raBill.work_order_id,
+      raBill.organization_id,
     ).catch((error) => ({ error }));
 
     if (typeof raBillsFolderId !== "string") {
@@ -353,6 +333,7 @@ export async function PATCH(
         fileName
       );
       const driveFile = await uploadDriveFile({
+        organizationId: raBill.organization_id,
         targetFolderId: raBillsFolderId,
         fileName,
         mimeType: optimizedFile.mimeType || mimeTypeFromFileName(fileName),
@@ -398,7 +379,8 @@ export async function PATCH(
         approved_by_email: userEmail,
         approved_at: now,
       })
-      .eq("id", raBillId);
+      .eq("id", raBillId)
+      .eq("organization_id", raBill.organization_id);
 
     if (approvalError) {
       return fail("Failed to approve RA Bill.", 500, approvalError);
@@ -496,7 +478,8 @@ export async function PATCH(
   const { error: raBillDeleteError } = await admin
     .from("ra_bills")
     .delete()
-    .eq("id", raBillId);
+    .eq("id", raBillId)
+    .eq("organization_id", raBill.organization_id);
 
   if (raBillDeleteError) {
     return fail("Failed to delete rejected RA Bill.", 500, raBillDeleteError);
@@ -601,6 +584,9 @@ export async function DELETE(
     return fail("permission_check", error);
   }
 
+  const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+  if (!tenant) return fail("tenant_context", { message: "Tenant context could not be verified." }, 403);
+
   const permission = await requireDeletePermission(
     admin,
     auth.user,
@@ -627,6 +613,7 @@ export async function DELETE(
   if (!raBill) {
     return fail("fetch_ra_bill", { message: "RA Bill was not found." }, 404);
   }
+  if (tenant.organizationId !== raBill.organization_id || !(await billWithinTenantAssignments(admin, tenant, raBill))) return fail("fetch_ra_bill", { message: "RA Bill is outside your tenant or assignment scope." }, 403);
 
   const organizationScope = await loadOrganizationScopeForUser(admin, auth.user.id);
 
@@ -729,6 +716,7 @@ export async function DELETE(
   } else {
     documents = documentData || [];
   }
+  if (documents.some((document: any) => !hasRABillDocumentOwnership(document, raBill))) return fail("fetch_related_documents", { message: "RA Bill document ownership could not be verified." }, 403);
 
   const filePaths = Array.from(
     new Set(
@@ -762,7 +750,8 @@ export async function DELETE(
   const { error: deleteError } = await admin
     .from("ra_bills")
     .delete()
-    .eq("id", raBillId);
+    .eq("id", raBillId)
+    .eq("organization_id", raBill.organization_id);
 
   if (deleteError) {
     return fail("delete_ra_bill", deleteError);

@@ -5,7 +5,7 @@ import {
   getDayLock,
   hasAttendanceOverrideAuthority,
   jsonError,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   resolveSiteAttendanceSystem,
   validateLabourCompanySiteIndependent,
   validateContractorProfile,
@@ -41,10 +41,10 @@ async function resolveContractorProfileId(access: any, organizationId: string, p
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_attendance_unlock", "approve");
+    const access = await requireLabourTenantPermission(request, "labour_attendance_unlock", "approve");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
-    const requestedOrganizationId = text(payload.organization_id) || (Array.isArray(access.organizationScope) ? access.organizationScope[0] : null);
+    const requestedOrganizationId = Array.isArray(access.organizationScope) ? access.organizationScope[0] : null;
     const companyId = text(payload.company_id);
     const siteId = text(payload.site_id);
     const attendanceDate = isoDate(payload.attendance_date);
@@ -79,7 +79,7 @@ export async function POST(request: Request) {
       updated_at: new Date().toISOString(),
       ...actorFields(access.auth, "unlocked" as any),
     };
-    const { error } = await access.admin.from("labour_attendance_day_locks").update(updatePayload).eq("id", existing.id);
+    const { error } = await access.admin.from("labour_attendance_day_locks").update(updatePayload).eq("id", existing.id).eq("organization_id", organizationId);
     if (error) throw error;
     await audit(access, request, {
       moduleCode: "labour_attendance_unlock",

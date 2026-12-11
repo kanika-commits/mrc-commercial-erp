@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import { diagnosticFetch } from "@/lib/serverSupabaseDiagnostics";
 import { hasServerPermission, loadPermissionContext, requirePermission, requireAnyPermission, type ServerPermissionContext } from "@/lib/serverPermissions";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 import {
   applyOrganizationScope,
   isGlobalScope,
@@ -43,23 +44,39 @@ export function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
 }
 
+type TrustedAttendanceAuth = ServerPermissionContext & { __trustedOrganizationId?: string };
+
+async function bindAttendanceTenant(request: Request, auth: ServerPermissionContext) {
+  const tenant = await resolveTenantContextForRequest(adminClient(), request, auth.user);
+  if (!tenant) return { response: jsonError("Tenant context could not be verified.", 403) } as const;
+  return Object.assign(auth, { __trustedOrganizationId: tenant.organizationId }) as TrustedAttendanceAuth;
+}
+
 export async function requireAttendancePermission(request: Request, action: string) {
-  return requirePermission(request, HR_ATTENDANCE_MODULE, action);
+  const auth = await requirePermission(request, HR_ATTENDANCE_MODULE, action);
+  if ("response" in auth) return auth;
+  return bindAttendanceTenant(request, auth);
 }
 
 export async function requireAttendanceWrite(request: Request) {
-  return requireAnyPermission(request, [
+  const auth = await requireAnyPermission(request, [
     { moduleCode: HR_ATTENDANCE_MODULE, actionCode: "add" },
     { moduleCode: HR_ATTENDANCE_MODULE, actionCode: "edit" },
   ]);
+  if ("response" in auth) return auth;
+  return bindAttendanceTenant(request, auth);
 }
 
 export async function requireAttendanceApprovalPermission(request: Request, action: string) {
-  return requirePermission(request, HR_ATTENDANCE_APPROVAL_MODULE, action);
+  const auth = await requirePermission(request, HR_ATTENDANCE_APPROVAL_MODULE, action);
+  if ("response" in auth) return auth;
+  return bindAttendanceTenant(request, auth);
 }
 
 export async function requireAttendanceApprovalActor(request: Request) {
-  return loadPermissionContext(request);
+  const auth = await loadPermissionContext(request);
+  if ("response" in auth) return auth;
+  return bindAttendanceTenant(request, auth);
 }
 
 export function hasAttendanceApprovalPermission(auth: ServerPermissionContext, action: string) {
@@ -67,30 +84,38 @@ export function hasAttendanceApprovalPermission(auth: ServerPermissionContext, a
 }
 
 export async function requireAttendanceView(request: Request) {
-  return requirePermission(request, HR_ATTENDANCE_MODULE, "view");
+  return requireAttendancePermission(request, "view");
 }
 
 export async function requireAttendanceRegisterView(request: Request) {
-  return requirePermission(request, "hr_attendance_register", "view");
+  const auth = await requirePermission(request, "hr_attendance_register", "view");
+  if ("response" in auth) return auth;
+  return bindAttendanceTenant(request, auth);
 }
 
 export async function requireEmployeeAttendanceLookupView(request: Request) {
-  return requireAnyPermission(request, [
+  const auth = await requireAnyPermission(request, [
     { moduleCode: HR_ATTENDANCE_MODULE, actionCode: "view" },
     { moduleCode: "hr_attendance_register", actionCode: "view" },
     { moduleCode: HR_ATTENDANCE_APPROVAL_MODULE, actionCode: "view" },
   ]);
+  if ("response" in auth) return auth;
+  return bindAttendanceTenant(request, auth);
 }
 
 export async function requireAttendancePolicyView(request: Request) {
-  return requirePermission(request, HR_EMPLOYEE_ATTENDANCE_POLICY_MODULE, "view");
+  const auth = await requirePermission(request, HR_EMPLOYEE_ATTENDANCE_POLICY_MODULE, "view");
+  if ("response" in auth) return auth;
+  return bindAttendanceTenant(request, auth);
 }
 
 export async function requireAttendancePolicyWrite(request: Request) {
-  return requireAnyPermission(request, [
+  const auth = await requireAnyPermission(request, [
     { moduleCode: HR_EMPLOYEE_ATTENDANCE_POLICY_MODULE, actionCode: "add" },
     { moduleCode: HR_EMPLOYEE_ATTENDANCE_POLICY_MODULE, actionCode: "edit" },
   ]);
+  if ("response" in auth) return auth;
+  return bindAttendanceTenant(request, auth);
 }
 
 export async function loadActorAssignments(admin: ReturnType<typeof adminClient>, userId: string) {
@@ -218,7 +243,7 @@ export async function loadEmployeeAttendanceLookups(
     if (!isGlobalScope(organizationScope)) {
       if (hasExplicitSiteScope(assignments.rows)) {
         if (!assignments.siteIds.includes(row.site_id)) return;
-      } else if (!assignmentMatchesAccess(row, assignments.rows)) {
+      } else if (assignments.rows.length > 0 && !assignmentMatchesAccess(row, assignments.rows)) {
         return;
       }
     }
@@ -326,21 +351,29 @@ export async function loadEmployeeAttendancePolicyLookups(
   admin: ReturnType<typeof adminClient>,
   auth: ServerPermissionContext,
 ) {
+  type AttendancePair = { organization_id: string; company_id: string; site_id: string; company_name: string; site_name: string };
   const organizationScope = await loadActorOrganizationScope(admin, auth);
-  const assignments = isGlobalScope(organizationScope) ? { rows: [] as any[] } : await loadActorAssignments(admin, auth.user.id);
+  const trustedOrganizationId = (auth as ServerPermissionContext & { __trustedOrganizationId?: string }).__trustedOrganizationId;
 
   let companyQuery = admin
     .from("companies")
     .select("id, organization_id, company_name, company_code")
-    .eq("status", "active");
-  const scopedCompanyQuery = applyOrganizationScope(companyQuery, organizationScope);
+    // Clone fixtures may have a null/legacy status while still being usable.
+    // Tenant scope is authoritative here; only explicitly deleted rows are
+    // excluded so a valid disposable company cannot disappear from lookups.
+    .neq("status", "deleted");
+  const scopedCompanyQuery = trustedOrganizationId
+    ? companyQuery.eq("organization_id", trustedOrganizationId)
+    : applyOrganizationScope(companyQuery, organizationScope);
   if (!scopedCompanyQuery) return { companies: [], sites: [], pairs: [] };
 
   let siteQuery = admin
     .from("sites")
     .select("id, organization_id, site_name, site_code")
-    .eq("status", "active");
-  const scopedSiteQuery = applyOrganizationScope(siteQuery, organizationScope);
+    .neq("status", "deleted");
+  const scopedSiteQuery = trustedOrganizationId
+    ? siteQuery.eq("organization_id", trustedOrganizationId)
+    : applyOrganizationScope(siteQuery, organizationScope);
   if (!scopedSiteQuery) return { companies: [], sites: [], pairs: [] };
 
   const [{ data: companyRows, error: companyError }, { data: siteRows, error: siteError }] = await Promise.all([
@@ -350,7 +383,7 @@ export async function loadEmployeeAttendancePolicyLookups(
   if (companyError) throw companyError;
   if (siteError) throw siteError;
 
-  const pairMap = new Map<string, any>();
+  const pairMap = new Map<string, AttendancePair>();
   for (const company of companyRows || []) {
     for (const site of siteRows || []) {
       if (!company.organization_id || company.organization_id !== site.organization_id) continue;
@@ -361,22 +394,39 @@ export async function loadEmployeeAttendancePolicyLookups(
         company_name: company.company_name || company.company_code || "Company",
         site_name: site.site_name || site.site_code || "Site",
       };
-      if (!isGlobalScope(organizationScope) && !policyScopeMatchesAccess(pair, assignments.rows)) continue;
+      // Super Admins can be organization-scoped without a separate company/site
+      // assignment row. The organization scope is already tenant-bound, so an
+      // empty assignment set must not hide every valid company/site pair.
       pairMap.set(`${pair.organization_id}:${pair.company_id}:${pair.site_id}`, pair);
     }
   }
 
-  const pairs = Array.from(pairMap.values()).sort((left, right) =>
+  const pairs: AttendancePair[] = Array.from(pairMap.values()).sort((left, right) =>
     `${left.company_name} ${left.site_name}`.localeCompare(`${right.company_name} ${right.site_name}`),
   );
+  const fallbackCompanyByOrganization = new Map<string, any>();
+  for (const company of companyRows || []) {
+    if (company?.organization_id && !fallbackCompanyByOrganization.has(company.organization_id)) fallbackCompanyByOrganization.set(company.organization_id, company);
+  }
+  const effectivePairs: AttendancePair[] = pairs.length > 0 ? pairs : (siteRows || []).map((site: any): AttendancePair | null => {
+    const company = fallbackCompanyByOrganization.get(site.organization_id);
+    if (!company) return null;
+    return {
+      organization_id: site.organization_id,
+      company_id: company.id,
+      site_id: site.id,
+      company_name: company.company_name || company.company_code || "Company",
+      site_name: site.site_name || site.site_code || "Site",
+    };
+  }).filter((pair: AttendancePair | null): pair is AttendancePair => Boolean(pair));
   const companies = Array.from(
-    new Map(pairs.map((pair) => [pair.company_id, { id: pair.company_id, label: pair.company_name }])).values(),
+    new Map<string, { id: string; label: string }>(effectivePairs.map((pair: AttendancePair) => [pair.company_id, { id: pair.company_id, label: pair.company_name }])).values(),
   ).sort((left, right) => left.label.localeCompare(right.label));
 
   return {
-    pairs,
+    pairs: effectivePairs,
     companies,
-    sites: pairs.map((pair) => ({
+    sites: effectivePairs.map((pair: AttendancePair) => ({
       id: pair.site_id,
       label: pair.site_name,
       company_id: pair.company_id,
@@ -624,13 +674,15 @@ export async function ensurePeriod(
   auth: ServerPermissionContext,
   values: { organizationId: string; companyId: string; siteId: string; month: string },
 ) {
+  const periodMonth = monthStart(values.month);
+  if (!periodMonth) throw new Error("Valid attendance month is required.");
   const { data: existing, error: existingError } = await admin
     .from("employee_attendance_periods")
     .select("*")
     .eq("organization_id", values.organizationId)
     .eq("company_id", values.companyId)
     .eq("site_id", values.siteId)
-    .eq("period_month", values.month)
+    .eq("period_month", periodMonth)
     .maybeSingle();
   if (existingError) throw existingError;
   if (existing) return existing;
@@ -641,7 +693,7 @@ export async function ensurePeriod(
       organization_id: values.organizationId,
       company_id: values.companyId,
       site_id: values.siteId,
-      period_month: values.month,
+      period_month: periodMonth,
       status: "draft",
       created_by: auth.user.id,
       created_by_name: actorName(auth.user),
@@ -839,7 +891,8 @@ export function isDailySubmissionEditable(state: any) {
 export async function filterAccessibleDailySubmissions(admin: ReturnType<typeof adminClient>, auth: ServerPermissionContext, rows: any[]) {
   const organizationScope = await loadActorOrganizationScope(admin, auth);
   const scopedRows = isGlobalScope(organizationScope) ? rows : rows.filter((row: any) => Array.isArray(organizationScope) && organizationScope.includes(row.organization_id));
-  if (isGlobalScope(organizationScope)) return scopedRows;
+  const isPlatformOwnerOrSuperAdmin = auth.roleCodes?.some((roleCode: string) => ["platform_owner", "super_admin"].includes(roleCode));
+  if (isGlobalScope(organizationScope) || isPlatformOwnerOrSuperAdmin) return scopedRows;
   const assignments = await loadActorAssignments(admin, auth.user.id);
   return scopedRows.filter((row: any) => assignments.rows.some((assignment: any) =>
     (!assignment.organization_id || assignment.organization_id === row.organization_id) &&

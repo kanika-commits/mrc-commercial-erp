@@ -142,7 +142,9 @@ function ChangeList({ changes }: { changes: any[] }) {
 
 export default function SystemActivityPage() {
   const { access, loading: accessLoading } = useAccessContext();
-  const allowed = Boolean(access?.roleCodes?.includes("platform_owner") || access?.roleCodes?.includes("super_admin"));
+  const allowed = access?.roleCodes?.includes("platform_owner") === true;
+  const [organizations, setOrganizations] = useState<any[]>([]);
+  const [organizationId, setOrganizationId] = useState("");
   const [users, setUsers] = useState<ActivityUser[]>([]);
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
   const [selectedSummary, setSelectedSummary] = useState<SelectedSummary | null>(EMPTY_SUMMARY);
@@ -161,6 +163,19 @@ export default function SystemActivityPage() {
     const { data: { session } } = await supabase.auth.getSession();
     return session?.access_token || "";
   }
+
+  useEffect(() => {
+    if (!allowed) return;
+    void (async () => {
+      const accessToken = await token();
+      if (!accessToken) return;
+      const response = await fetch("/api/admin/activity/organizations", { headers: { Authorization: `Bearer ${accessToken}` } });
+      const payload = await response.json().catch(() => ({}));
+      const next = payload.organizations || [];
+      setOrganizations(next);
+      setOrganizationId((current) => current && next.some((organization: any) => organization.id === current) ? current : next[0]?.id || "");
+    })();
+  }, [allowed]);
 
   const loadPresenceOnly = useCallback(async (activityUsers = users) => {
     if (!allowed) return;
@@ -189,7 +204,8 @@ export default function SystemActivityPage() {
     try {
       const accessToken = await token();
       if (!accessToken) throw new Error("Your session expired. Please log in again.");
-      const params = new URLSearchParams({ page: String(nextPage), page_size: String(PAGE_SIZE) });
+    if (!organizationId) throw new Error("Select an organization to load activity.");
+    const params = new URLSearchParams({ page: String(nextPage), page_size: String(PAGE_SIZE), organization_id: organizationId });
       Object.entries(overrideFilters).forEach(([key, value]) => { if (value) params.set(key, value); });
       const response = await fetch(`/api/admin/activity?${params}`, { headers: { Authorization: `Bearer ${accessToken}` } });
       const payload = await response.json();
@@ -215,11 +231,11 @@ export default function SystemActivityPage() {
     } finally {
       setLoading(false);
     }
-  }, [filters, page]);
+  }, [filters, page, organizationId]);
 
   useEffect(() => {
-    if (!accessLoading && allowed) loadActivity(1, filters);
-  }, [accessLoading, allowed]);
+    if (!accessLoading && allowed && organizationId) loadActivity(1, filters);
+  }, [accessLoading, allowed, organizationId]);
 
   useEffect(() => {
     if (!allowed) return;
@@ -242,7 +258,7 @@ export default function SystemActivityPage() {
 
   if (accessLoading) return <p className="p-8 text-sm text-slate-500">Loading system activity...</p>;
   if (!allowed) {
-    return <section className="p-8"><div className="rounded-lg border bg-white p-6 text-sm text-slate-600"><h1 className="text-xl font-semibold text-slate-950">Access Denied</h1><p className="mt-2">Only Platform Owner and Super Admin can view System Activity.</p></div></section>;
+    return <section className="p-8"><div className="rounded-lg border bg-white p-6 text-sm text-slate-600"><h1 className="text-xl font-semibold text-slate-950">Access Denied</h1><p className="mt-2">Only Platform Owner can view cross-organization System Activity.</p></div></section>;
   }
 
   return (
@@ -251,6 +267,8 @@ export default function SystemActivityPage() {
         <h1 className="text-3xl font-bold">System Activity</h1>
         <p className="mt-1 text-sm text-slate-500">Review live ERP sessions and user activity.</p>
       </div>
+
+      <label className="block max-w-md text-sm font-semibold">Organization<select value={organizationId} onChange={(event) => { setOrganizationId(event.target.value); setUsers([]); setOnlineUsers([]); setSelectedSummary(null); setExpandedUsers({}); setExpandedActivities({}); setPage(1); }} className="mt-1 h-10 w-full rounded border px-3"><option value="">Select organization</option>{organizations.map((organization) => <option key={organization.id} value={organization.id}>{organization.name || organization.code}</option>)}</select></label>
 
       {message && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-700">{message}</div>}
       {warning && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-800">{warning}</div>}

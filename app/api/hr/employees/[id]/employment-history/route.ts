@@ -12,6 +12,7 @@ import {
   type EmploymentHistoryEventType,
 } from "@/lib/hr/employmentHistory";
 import { insertErpAuditLog } from "@/lib/serverAudit";
+import { requireHrTenantPermission } from "../../_shared";
 
 const MODULE_CODE = "hr_employees";
 const validEventTypes = new Set(EMPLOYMENT_HISTORY_EVENTS.map((event) => event.code));
@@ -66,7 +67,8 @@ async function loadActorAssignments(admin: ReturnType<typeof adminClient>, userI
   };
 }
 
-async function canAccessEmployee(admin: ReturnType<typeof adminClient>, auth: ServerPermissionContext, employee: any) {
+async function canAccessEmployee(admin: ReturnType<typeof adminClient>, auth: ServerPermissionContext, employee: any, trustedOrganizationId?: string | null) {
+  if (trustedOrganizationId && employee.organization_id !== trustedOrganizationId) return false;
   const organizationScope = await loadActorOrganizationScope(admin, auth);
 
   if (!isInOrganizationScope(organizationScope, employee.organization_id)) {
@@ -94,18 +96,19 @@ async function canAccessEmployee(admin: ReturnType<typeof adminClient>, auth: Se
   return true;
 }
 
-async function loadAccessibleEmployee(admin: ReturnType<typeof adminClient>, auth: ServerPermissionContext, id: string) {
+async function loadAccessibleEmployee(admin: ReturnType<typeof adminClient>, auth: ServerPermissionContext, id: string, trustedOrganizationId?: string | null) {
   const { data: employee, error } = await admin
     .from("hr_employees")
     .select("id, organization_id, company_id, site_id")
     .eq("id", id)
+    .eq("organization_id", trustedOrganizationId)
     .neq("status", "deleted")
     .maybeSingle();
 
   if (error) throw error;
   if (!employee) return { response: jsonError("Employee was not found.", 404) } as const;
 
-  if (!(await canAccessEmployee(admin, auth, employee))) {
+  if (!(await canAccessEmployee(admin, auth, employee, trustedOrganizationId))) {
     return { response: jsonError("You do not have access to this employee.", 403) } as const;
   }
 
@@ -134,7 +137,6 @@ async function validateRelatedRows(
     const { data, error } = await admin.from("sites").select("id, organization_id, company_id").eq("id", values.siteId).maybeSingle();
     if (error) throw error;
     if (!data || data.organization_id !== organizationId) return "Selected site is not available for this organization.";
-    if (values.companyId && data.company_id && data.company_id !== values.companyId) return "Selected site is not available for this company.";
   }
 
   if (values.departmentId) {
@@ -169,12 +171,12 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = await requirePermission(request, MODULE_CODE, "view");
-    if ("response" in auth) return auth.response;
+    const access = await requireHrTenantPermission(request, MODULE_CODE, "view");
+    if ("response" in access) return access.response;
+    const { auth, admin, tenant } = access;
 
     const { id } = await context.params;
-    const admin = adminClient();
-    const employeeResult = await loadAccessibleEmployee(admin, auth, id);
+    const employeeResult = await loadAccessibleEmployee(admin, auth, id, tenant.organizationId);
     if ("response" in employeeResult) return employeeResult.response;
 
     const { searchParams } = new URL(request.url);
@@ -182,6 +184,7 @@ export async function GET(
       .from("employee_employment_history")
       .select("*")
       .eq("employee_id", id)
+      .eq("organization_id", tenant.organizationId)
       .order("event_date", { ascending: false })
       .order("created_at", { ascending: false });
 
@@ -209,12 +212,12 @@ export async function POST(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = await requirePermission(request, MODULE_CODE, "edit");
-    if ("response" in auth) return auth.response;
+    const access = await requireHrTenantPermission(request, MODULE_CODE, "edit");
+    if ("response" in access) return access.response;
+    const { auth, admin, tenant } = access;
 
     const { id } = await context.params;
-    const admin = adminClient();
-    const employeeResult = await loadAccessibleEmployee(admin, auth, id);
+    const employeeResult = await loadAccessibleEmployee(admin, auth, id, tenant.organizationId);
     if ("response" in employeeResult) return employeeResult.response;
 
     const payload = await request.json().catch(() => ({}));

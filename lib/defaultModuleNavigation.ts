@@ -1,9 +1,20 @@
+import { CANONICAL_CUSTOMER_MODULE_CODES, MODULE_PARENT_CODES } from "@/lib/platformModuleReadiness";
+
 const approvedNavigationModuleNames: Record<string, string> = {
   hr_employees: "Employee Registration",
-  reimbursements: "Reimbursement",
-  hr_attendance: "Attendance",
+  reimbursements: "Reimbursements",
+  hr_attendance: "Mark Attendance",
   hr_attendance_register: "Attendance Register",
+  hr_attendance_approval: "Attendance Approval",
+  hr_salary: "Salary",
+  hr_employee_document_import: "Employee Document Import",
+  hr_audit: "HR Audit",
+  labour_workspace: "Attendance Workspace",
+  labour_workers: "Labour Registration",
+  labour_attendance: "Labour Attendance",
+  labour_daily_submission: "Labour Approval",
   work_orders: "Work Order",
+  work_order_forms: "Work Order Form",
   wo_approval: "Work Order Approval",
   purchase_requisitions: "Material Indent",
   purchase_requisition_approval: "Indent Approval",
@@ -12,6 +23,7 @@ const approvedNavigationModuleNames: Record<string, string> = {
   procurement_purchase_queue: "Purchase Queue",
   procurement_purchase_orders: "Purchase Orders",
   ra_bills: "RA Bills",
+  ra_bill_forms: "RA Bill Form",
   debit_notes: "Debit Notes",
   credit_notes: "Credit Notes",
   ra_approval: "RA Bills & Debit Note Approvals",
@@ -33,21 +45,22 @@ const approvedNavigationModuleNames: Record<string, string> = {
   roles: "Roles",
   permissions: "Permissions",
   system_activity: "System Activity",
-  labour_workers: "Labour Registration",
   labour_site_in: "Site-In",
   labour_engineer_daily: "Engineer Daily Labour",
-  labour_attendance: "Attendance",
   labour_work_logs: "Daily Work",
-  labour_daily_submission: "Labour Approval",
   labour_muster_configuration: "Labour Attendance Policy",
   labour_attendance_unlock: "Attendance Date Access",
 };
 
 const approvedNavigationRoutes: Record<string, string> = {
+  "/": "dashboard",
   "/hr/employees": "hr",
+  "/labour": "hr",
   "/hr/reimbursements": "hr",
   "/hr/attendance/daily": "hr",
   "/hr/attendance/monthly": "hr",
+  "/hr/attendance-approval": "hr",
+  "/hr/employees/import-documents": "hr",
   "/labour/workers": "hr",
   "/labour/site-in": "hr",
   "/labour/engineer-daily": "hr",
@@ -63,6 +76,7 @@ const approvedNavigationRoutes: Record<string, string> = {
   "/purchase/purchase-orders": "purchase",
   "/purchase/requisitions/configuration": "settings",
   "/work-orders": "purchase",
+  "/forms/work-orders": "purchase",
   "/approvals/work-orders": "purchase",
   "/ra-bills": "project_management",
   "/forms/pilot/ra-bills": "project_management",
@@ -94,6 +108,14 @@ const approvedNavigationRoutes: Record<string, string> = {
 };
 
 const approvedGroups = [
+  {
+    id: "approved-dashboard",
+    module_code: "dashboard",
+    module_name: "Dashboard",
+    route: "/",
+    sort_order: 1,
+    status: "active",
+  },
   {
     id: "approved-project-management",
     module_code: "project_management",
@@ -170,6 +192,42 @@ const approvedGroups = [
 
 const approvedNavigationFallbackModules = [
   {
+    id: "approved-hr-attendance-approval",
+    module_group: "hr",
+    module_code: "hr_attendance_approval",
+    module_name: "Attendance Approval",
+    route: "/hr/attendance-approval",
+    sort_order: 5,
+    status: "active",
+  },
+  {
+    id: "approved-hr-salary",
+    module_group: "hr",
+    module_code: "hr_salary",
+    module_name: "Salary",
+    route: "/hr/employees",
+    sort_order: 6,
+    status: "active",
+  },
+  {
+    id: "approved-labour-workspace",
+    module_group: "hr",
+    module_code: "labour_workspace",
+    module_name: "Attendance Workspace",
+    route: "/labour",
+    sort_order: 7,
+    status: "active",
+  },
+  {
+    id: "approved-labour-attendance",
+    module_group: "hr",
+    module_code: "labour_attendance",
+    module_name: "Labour Attendance",
+    route: "/labour/attendance/daily",
+    sort_order: 8,
+    status: "active",
+  },
+  {
     id: "approved-tenant-branding",
     module_group: "administration",
     module_code: "tenant_branding",
@@ -226,6 +284,21 @@ function approvedModuleGroup(module: {
   return null;
 }
 
+const CUSTOMER_ASSIGNABLE_HR_MODULE_CODES = new Set([
+  "hr_employees",
+  "reimbursements",
+  "hr_attendance",
+  "hr_attendance_register",
+  "hr_attendance_approval",
+  "hr_salary",
+  "labour_workspace",
+  "labour_workers",
+  "labour_attendance",
+  "labour_daily_submission",
+  "hr_employee_document_import",
+  "hr_audit",
+]);
+
 function alignModuleToApprovedStructure<T extends {
   module_group?: string | null;
   module_code?: string | null;
@@ -235,6 +308,9 @@ function alignModuleToApprovedStructure<T extends {
 }>(module: T): T | null {
   const moduleGroup = approvedModuleGroup(module);
   if (!moduleGroup) return null;
+  if (!CANONICAL_CUSTOMER_MODULE_CODES.has(module.module_code || "")
+    && !MODULE_PARENT_CODES[module.module_code || ""]) return null;
+  if (moduleGroup === "hr" && !CUSTOMER_ASSIGNABLE_HR_MODULE_CODES.has(module.module_code || "")) return null;
   return {
     ...module,
     module_group: moduleGroup,
@@ -249,7 +325,12 @@ export function filterVisibleModuleNavigation<T extends { groups: any[]; modules
 ): T {
   const modules = (navigation.modules || [])
     .map(alignModuleToApprovedStructure)
-    .filter(Boolean) as T["modules"];
+    .filter(Boolean)
+    .filter((module: any, index: number, all: any[]) =>
+      all.findIndex((candidate) =>
+        candidate.module_code === module.module_code && candidate.route === module.route
+      ) === index
+    ) as T["modules"];
   const moduleKeys = new Set(modules.map((module: any) => `${module.module_code || ""}::${module.route || ""}`));
   const fallbackModules = approvedNavigationFallbackModules.filter(
     (module) => !moduleKeys.has(`${module.module_code}::${module.route}`),
@@ -347,12 +428,39 @@ export const DEFAULT_MODULE_NAVIGATION = filterVisibleModuleNavigation({
       status: "active",
     },
     {
+      id: "default-work-order-forms",
+      module_group: "purchase",
+      module_code: "work_order_forms",
+      module_name: "Work Order Form",
+      route: "/forms/work-orders",
+      sort_order: 1.5,
+      status: "active",
+    },
+    {
       id: "default-companies",
       module_group: "settings",
       module_code: "companies",
       module_name: "Companies",
       route: "/companies",
       sort_order: 1,
+      status: "active",
+    },
+    {
+      id: "default-sites",
+      module_group: "settings",
+      module_code: "sites",
+      module_name: "Sites",
+      route: "/sites",
+      sort_order: 2,
+      status: "active",
+    },
+    {
+      id: "default-users",
+      module_group: "administration",
+      module_code: "users",
+      module_name: "Users",
+      route: "/admin/users",
+      sort_order: 3,
       status: "active",
     },
     {
@@ -401,6 +509,15 @@ export const DEFAULT_MODULE_NAVIGATION = filterVisibleModuleNavigation({
       status: "active",
     },
     {
+      id: "default-hr-audit",
+      module_group: "hr",
+      module_code: "hr_audit",
+      module_name: "HR Audit",
+      route: "/hr/employees",
+      sort_order: 4.1,
+      status: "active",
+    },
+    {
       id: "default-users",
       module_group: "administration",
       module_code: "users",
@@ -443,6 +560,15 @@ export const DEFAULT_MODULE_NAVIGATION = filterVisibleModuleNavigation({
       module_name: "Vendors",
       route: "/vendors",
       sort_order: 3,
+      status: "active",
+    },
+    {
+      id: "default-ra-bill-forms",
+      module_group: "project_management",
+      module_code: "ra_bill_forms",
+      module_name: "RA Bill Form",
+      route: "/forms/pilot/ra-bills",
+      sort_order: 3.5,
       status: "active",
     },
     {

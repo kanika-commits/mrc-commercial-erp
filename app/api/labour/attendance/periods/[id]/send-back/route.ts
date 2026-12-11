@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { actorFields, applyCompanySiteScope, audit, jsonError, originatingAttendanceSystem, requireLabourPermission } from "@/app/api/labour/_shared";
+import { actorFields, applyCompanySiteScope, audit, jsonError, originatingAttendanceSystem, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { normalizeText } from "@/lib/labour/constants";
 import { applyOrganizationScope } from "@/lib/serverOrganizationScope";
 
@@ -16,7 +16,7 @@ async function loadPeriod(access: any, id: string) {
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, "labour_daily_submission", "pm_send_back");
+    const access = await requireLabourTenantPermission(request, "labour_daily_submission", "pm_send_back");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const payload = await request.json().catch(() => ({}));
@@ -36,7 +36,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       ...actorFields(access.auth, "reopened" as any),
       ...actorFields(access.auth, "updated"),
     };
-    const { error } = await access.admin.from("labour_attendance_periods").update(updatePayload).eq("id", id);
+    const { error } = await access.admin.from("labour_attendance_periods").update(updatePayload).eq("id", id).eq("organization_id", period.organization_id);
     if (error) throw error;
     await audit(access, request, {
       moduleCode: "labour_daily_submission",

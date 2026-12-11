@@ -102,8 +102,9 @@ export async function POST(request: Request) {
     assertEmployeeWorkbookColumnIntegrity(parsed);
     const admin = adminClient();
     const organizationId = await scopedOrganizationId(admin, auth, preferredOrganizationId);
+    const trustedOrganizationId = (auth as typeof auth & { __trustedOrganizationId?: string }).__trustedOrganizationId;
 
-    if (!organizationId) {
+    if (!organizationId || (trustedOrganizationId && organizationId !== trustedOrganizationId)) {
       return jsonError("Could not resolve an organization for this import.", 403);
     }
 

@@ -6,7 +6,7 @@ import {
   jsonError,
   loadEligibleDeployments,
   originatingAttendanceSystem,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   resolveSiteAttendanceSystem,
   validateLabourOperationalCompanySite,
   isGlobalOrSuperAdmin,
@@ -785,7 +785,7 @@ async function submitContractorPackages(access: any, request: Request, context: 
 
 export async function GET(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_engineer_daily", "view");
+    const access = await requireLabourTenantPermission(request, "labour_engineer_daily", "view");
     if ("response" in access) return access.response;
     const { searchParams } = new URL(request.url);
     const lookups = await loadBaseLookups(access);
@@ -852,7 +852,7 @@ export async function POST(request: Request) {
     const payload = await request.json().catch(() => ({}));
     const action = text(payload.action);
     if (action !== "save_draft" && action !== "submit") return jsonError("Unsupported Engineer Daily Labour action.");
-    const access = await requireLabourPermission(request, "labour_engineer_daily", "view");
+    const access = await requireLabourTenantPermission(request, "labour_engineer_daily", "view");
     if ("response" in access) return access.response;
     const allowed = action === "submit"
       ? hasLabourPermission(access, "labour_engineer_daily", "submit")

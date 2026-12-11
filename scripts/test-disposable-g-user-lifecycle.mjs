@@ -1,0 +1,10 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+const migration = fs.readFileSync("supabase/migrations/202612040013_disposable_g_user_lifecycle_tracking.sql", "utf8");
+const core = fs.readFileSync("lib/disposableGUserLifecycle.server.ts", "utf8");
+for (const s of ["disposable_g_user_lifecycle_records", "disposable_procurement_test_runs", "created_by_run", "existed_before", "platformOwner", "superAdmins", "auditRetained"]) assert.match(migration + core, new RegExp(s));
+assert.match(core, /protectedAuthUserIds/);
+assert.match(core, /readyForSyntheticUserAction: true/);
+assert.match(core, /noSyntheticUserCreated: true/);
+assert.match(core, /protected control-plane owner/);
+console.log("G user lifecycle tracking dry-run contract: PASS");

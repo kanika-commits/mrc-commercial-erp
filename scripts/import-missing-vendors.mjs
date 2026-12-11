@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
+import { assertRestrictedMultiTenantScriptDisabled } from "./lib/restricted-multitenant-script.mjs";
 
 const DEFAULT_SOURCE =
   "reports/work-order-vendor-links/missing_vendors_to_create.csv";
@@ -148,6 +149,7 @@ async function fetchAll(supabase, table, select) {
 }
 
 async function main() {
+  assertRestrictedMultiTenantScriptDisabled("import-missing-vendors");
   const args = parseArgs(process.argv.slice(2));
   loadEnv();
 

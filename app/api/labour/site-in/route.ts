@@ -6,7 +6,7 @@ import {
   loadEligibleDeployments,
   loadMusterSiteHrBlocker,
   originatingAttendanceSystem,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   resolveSiteAttendanceSystem,
   validateLabourCompanySiteIndependent,
   validateContractorProfile,
@@ -274,7 +274,7 @@ async function loadAuthorizedDeployment(access: any, input: {
 
 export async function GET(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_site_in", "view");
+    const access = await requireLabourTenantPermission(request, "labour_site_in", "view");
     if ("response" in access) return access.response;
     const { searchParams } = new URL(request.url);
     const companyId = text(searchParams.get("company_id"));
@@ -396,7 +396,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_site_in", "add");
+    const access = await requireLabourTenantPermission(request, "labour_site_in", "add");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     if (payload.action === "assign_engineer") {
@@ -734,7 +734,7 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   try {
     const payload = await request.json().catch(() => ({}));
-    const access = await requireLabourPermission(request, "labour_site_in", "correct_time");
+    const access = await requireLabourTenantPermission(request, "labour_site_in", "correct_time");
     if ("response" in access) return access.response;
     const siteInId = text(payload.site_in_id);
     const correctedTime = timeValue(payload.site_in_time);
@@ -747,6 +747,7 @@ export async function PATCH(request: Request) {
       .from("labour_site_ins")
       .select("*")
       .eq("id", siteInId)
+      .in("organization_id", Array.isArray(access.organizationScope) ? access.organizationScope : [])
       .eq("status", "active")
       .maybeSingle();
     if (existingError) throw existingError;
@@ -775,6 +776,7 @@ export async function PATCH(request: Request) {
       .from("labour_site_ins")
       .update(updatePayload)
       .eq("id", siteInId)
+      .eq("organization_id", existing.organization_id)
       .select("*")
       .single();
     if (error) throw error;

@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
-import { requirePermission } from "@/lib/serverPermissions";
 import {
   adminClient,
   DOCUMENT_BUCKET,
   isEditableClaim,
+  isOwnedReimbursementStoragePath,
   jsonError,
   loadClaimForAccess,
   MODULE_CODE,
+  requireReimbursementPermission,
   normalizeStoragePath,
 } from "../../../_shared";
 
@@ -15,7 +16,7 @@ export async function DELETE(
   context: { params: Promise<{ id: string; docId: string }> }
 ) {
   try {
-    const auth = await requirePermission(request, MODULE_CODE, "upload");
+    const auth = await requireReimbursementPermission(request, "upload");
     if ("response" in auth) return auth.response;
 
     const { id, docId } = await context.params;
@@ -49,6 +50,9 @@ export async function DELETE(
     }
 
     const path = normalizeStoragePath(document.file_path || document.file_url);
+    if (path && !isOwnedReimbursementStoragePath(path, claim.organization_id, id)) {
+      return jsonError("Reimbursement document storage ownership could not be verified.", 403);
+    }
     if (path) {
       await admin.storage.from(DOCUMENT_BUCKET).remove([path]);
     }

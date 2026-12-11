@@ -3,7 +3,7 @@
 import { createContext, useContext } from "react";
 import { defaultTenantBranding, type TenantBranding } from "@/lib/tenantBranding";
 
-export type TenantBrandingStatus = "loading" | "ready" | "fallback";
+export type TenantBrandingStatus = "loading" | "ready" | "unavailable";
 
 type TenantBrandingContextValue = {
   branding: TenantBranding;

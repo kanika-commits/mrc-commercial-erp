@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { recordAuditEvent } from "@/lib/auditEvent";
-import { requirePermission } from "@/lib/serverPermissions";
+import { requirePlatformOwner } from "@/lib/serverPlatform";
 
 const ACTIVE_MRC_ORGANIZATION_ID = "3b65abde-9f9f-4f1b-bd40-fa261a76920b";
 
@@ -21,7 +21,7 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const permission = await requirePermission(request, "organizations", "edit");
+    const permission = await requirePlatformOwner(request);
 
     if ("response" in permission) {
       return permission.response;
@@ -118,7 +118,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const permission = await requirePermission(request, "organizations", "delete");
+    const permission = await requirePlatformOwner(request);
 
     if ("response" in permission) {
       return permission.response;

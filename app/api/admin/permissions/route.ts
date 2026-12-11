@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { recordAuditEvent } from "@/lib/auditEvent";
-import { requireAnyPermission } from "@/lib/serverPermissions";
+import { requirePlatformOwner } from "@/lib/serverPlatform";
+import { requirePermission } from "@/lib/serverPermissions";
 import { isValidPermissionAction } from "@/lib/permissionMatrix";
 
 function adminClient() {
@@ -13,6 +14,12 @@ function adminClient() {
   }
 
   return createClient(supabaseUrl, serviceRoleKey);
+}
+
+async function authorize(request: Request, action: "view" | "edit") {
+  const platform = await requirePlatformOwner(request);
+  if (!("response" in platform)) return platform;
+  return requirePermission(request, "permissions", action);
 }
 
 function parseVisiblePermissionKeys(value: unknown): string[] {
@@ -27,9 +34,38 @@ function parseVisiblePermissionKeys(value: unknown): string[] {
   );
 }
 
+export async function GET(request: Request) {
+  try {
+    const permission = await authorize(request, "view");
+    if ("response" in permission) return permission.response;
+
+    const admin = adminClient();
+    const roleQuery = admin.from("roles").select("id, organization_id, role_name, role_code, is_system_role").eq("status", "active").order("role_name");
+    const scopedRoleQuery = permission.roleCodes.includes("platform_owner")
+      ? roleQuery
+      : roleQuery.eq("organization_id", (permission as any).tenantContext?.organizationId || "");
+    const permissionsQuery = admin
+      .from("role_permissions")
+      .select("id, organization_id, role_id, module_code, action_code, allowed");
+    const scopedPermissionsQuery = permission.roleCodes.includes("platform_owner")
+      ? permissionsQuery
+      : permissionsQuery.eq("organization_id", (permission as any).tenantContext?.organizationId || "");
+    const [roles, modules, permissions] = await Promise.all([
+      scopedRoleQuery,
+      admin.from("erp_modules").select("id, module_group, module_code, module_name, sort_order, status").eq("status", "active"),
+      scopedPermissionsQuery,
+    ]);
+    for (const result of [roles, modules, permissions]) if (result.error) throw result.error;
+    return NextResponse.json({ roles: roles.data || [], modules: modules.data || [], permissions: permissions.data || [] });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load permissions." }, { status: 500 });
+  }
+}
+
 async function deleteScopedRolePermissions(
   admin: ReturnType<typeof adminClient>,
   roleId: string,
+  organizationId: string | null,
   visibleModuleCodes: string[],
   visiblePermissionKeys: string[],
 ) {
@@ -40,11 +76,14 @@ async function deleteScopedRolePermissions(
 
     if (moduleCodes.length === 0) return;
 
-    const { data: existingRows, error: existingError } = await admin
+    let existingRowsQuery = admin
       .from("role_permissions")
       .select("id, module_code, action_code")
-      .eq("role_id", roleId)
-      .in("module_code", moduleCodes);
+      .eq("role_id", roleId);
+    existingRowsQuery = organizationId
+      ? existingRowsQuery.eq("organization_id", organizationId)
+      : existingRowsQuery.is("organization_id", null);
+    const { data: existingRows, error: existingError } = await existingRowsQuery.in("module_code", moduleCodes);
 
     if (existingError) throw existingError;
 
@@ -66,10 +105,13 @@ async function deleteScopedRolePermissions(
     return;
   }
 
-  const deleteQuery = admin
+  let deleteQuery = admin
     .from("role_permissions")
     .delete()
     .eq("role_id", roleId);
+  deleteQuery = organizationId
+    ? deleteQuery.eq("organization_id", organizationId)
+    : deleteQuery.is("organization_id", null);
   const { error } = visibleModuleCodes.length > 0
     ? await deleteQuery.in("module_code", visibleModuleCodes)
     : await deleteQuery;
@@ -79,10 +121,7 @@ async function deleteScopedRolePermissions(
 
 export async function PUT(request: Request) {
   try {
-    const permission = await requireAnyPermission(request, [
-      { moduleCode: "permissions", actionCode: "edit" },
-      { moduleCode: "roles", actionCode: "edit" },
-    ]);
+    const permission = await authorize(request, "edit");
 
     if ("response" in permission) {
       return permission.response;
@@ -112,15 +151,25 @@ export async function PUT(request: Request) {
     }
 
     const admin = adminClient();
-    const { data: role, error: roleError } = await admin
+    const organizationId = permission.roleCodes.includes("platform_owner")
+      ? null
+      : (permission as any).tenantContext?.organizationId || null;
+    if (!permission.roleCodes.includes("platform_owner") && !organizationId) {
+      return NextResponse.json({ error: "Tenant organization context is required." }, { status: 403 });
+    }
+    let roleQuery = admin
       .from("roles")
-      .select("id, role_name, role_code")
-      .eq("id", roleId)
-      .maybeSingle();
+      .select("id, organization_id, role_name, role_code")
+      .eq("id", roleId);
+    if (organizationId) roleQuery = roleQuery.eq("organization_id", organizationId);
+    const { data: role, error: roleError } = await roleQuery.maybeSingle();
 
     if (roleError) throw roleError;
+    if (!role) {
+      return NextResponse.json({ error: "Role is outside the authenticated organization." }, { status: 404 });
+    }
 
-    await deleteScopedRolePermissions(admin, roleId, visibleModuleCodes, visiblePermissionKeys);
+    await deleteScopedRolePermissions(admin, roleId, organizationId, visibleModuleCodes, visiblePermissionKeys);
 
     const uniqueRows = new Map<string, any>();
 
@@ -147,7 +196,7 @@ export async function PUT(request: Request) {
         });
       });
 
-    const rows = Array.from(uniqueRows.values());
+    const rows = Array.from(uniqueRows.values()).map((row) => ({ ...row, organization_id: organizationId }));
 
     if (rows.length > 0) {
       const { error: insertError } = await admin

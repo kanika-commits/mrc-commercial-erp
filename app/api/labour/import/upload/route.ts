@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { actorFields, audit, jsonError, requireLabourPermission, resolveOrganizationId, validateLabourCompanySiteIndependent } from "@/app/api/labour/_shared";
+import { actorFields, audit, jsonError, requireLabourTenantPermission, resolveOrganizationId, validateLabourCompanySiteIndependent } from "@/app/api/labour/_shared";
 import { fileHash, parseLabourWorkbook } from "@/lib/labour/import";
 import { normalizeText } from "@/lib/labour/constants";
 import { extractGoogleDriveFolderId } from "@/src/lib/googleDrive";
@@ -13,7 +13,7 @@ function text(value: unknown) {
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_workers", "import");
+    const access = await requireLabourTenantPermission(request, "labour_workers", "import");
     if ("response" in access) return access.response;
     const formData = await request.formData();
     const file = formData.get("file");

@@ -1,17 +1,16 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { recordAuditEvent } from "@/lib/auditEvent";
-import { createDriveSubfolder, uploadDriveFile } from "@/src/lib/googleDrive";
+import { createPrivateStorageAdapter, safeObjectKey } from "@/lib/storage/privateStorage";
 import {
   applyOrganizationScope,
   loadOrganizationScopeForUser,
   resolveWriteOrganizationId,
 } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
+import { requireTenantVendorPermission } from "@/lib/serverVendorAccess";
+import { trackHrLabourRecordIfActive, trackHrLabourStorageObjectIfActive } from "@/lib/disposableHrLabourCleanup.server";
 
-const ORGANIZATION_ID = "3b65abde-9f9f-4f1b-bd40-fa261a76920b";
-const VENDOR_MASTER_DRIVE_ROOT_FOLDER_ID =
-  process.env.GOOGLE_DRIVE_VENDOR_MASTER_FOLDER_ID ||
-  "1_3FCygGl8wOMS8IBEInhIkEFt-C93I-5";
 const VENDOR_AUDIT_FIELDS = [
   "organization_id",
   "vendor_name",
@@ -71,7 +70,7 @@ function adminClient() {
   return createClient(supabaseUrl, serviceRoleKey);
 }
 
-async function assertPermission(request: Request, actionCode: "view" | "add" | "edit") {
+async function legacyAssertPermission(request: Request, actionCode: "view" | "add" | "edit") {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
@@ -156,6 +155,8 @@ async function assertPermission(request: Request, actionCode: "view" | "add" | "
   return { user };
 }
 
+const assertPermission = requireTenantVendorPermission;
+
 function parseJson<T>(formData: FormData, key: string, fallback: T): T {
   const value = formData.get(key);
 
@@ -238,10 +239,6 @@ function normalizeVendorIdentity(vendor: VendorPayload) {
   };
 }
 
-function vendorDriveFolderName(vendorName: string, vendorId: string) {
-  return `${vendorName.trim()} - ${vendorId.slice(0, 8)}`;
-}
-
 function vendorSnapshot(row: any) {
   return Object.fromEntries(
     VENDOR_AUDIT_FIELDS.map((field) => [field, row?.[field] ?? null])
@@ -322,74 +319,22 @@ async function findDuplicateVendor(
   return null;
 }
 
-async function ensureVendorDriveFolder(
-  supabase: ReturnType<typeof adminClient>,
-  vendorId: string,
-  vendorName: string,
-  existingFolderId?: string | null,
-  existingFolderName?: string | null
-) {
-  if (existingFolderId) {
-    return {
-      folderId: existingFolderId,
-      folderName: existingFolderName || vendorDriveFolderName(vendorName, vendorId),
-    };
-  }
-
-  const folderName = vendorDriveFolderName(vendorName, vendorId);
-  const folder = await createDriveSubfolder({
-    parentFolderId: VENDOR_MASTER_DRIVE_ROOT_FOLDER_ID,
-    folderName,
-  });
-
-  if (!folder.folder_id) {
-    throw new Error("Google Drive Vendor folder was not created.");
-  }
-
-  const { error } = await supabase
-    .from("vendors")
-    .update({
-      vendor_drive_folder_id: folder.folder_id,
-      vendor_drive_folder_name: folder.folder_name || folderName,
-    })
-    .eq("id", vendorId);
-
-  if (error) throw error;
-
-  return {
-    folderId: folder.folder_id,
-    folderName: folder.folder_name || folderName,
-  };
-}
-
 async function uploadDocument(
+  supabase: ReturnType<typeof adminClient>,
   organizationId: string,
   vendorId: string,
-  driveFolderId: string,
   documentType: string,
   file: File
 ) {
-  const { optimizeUploadFile } = await import("@/lib/fileOptimization");
-  const bytes = Buffer.from(await file.arrayBuffer());
-  const optimizedFile = await optimizeUploadFile(
-    bytes,
-    file.type || "application/octet-stream",
-    file.name,
-  );
-
-  const driveFile = await uploadDriveFile({
-    targetFolderId: driveFolderId,
-    fileName: `${documentType}_${Date.now()}_${safeFileName(file.name)}`,
-    mimeType: optimizedFile.mimeType || "application/octet-stream",
-    base64: optimizedFile.buffer.toString("base64"),
-  });
+  const key = safeObjectKey([organizationId, "vendors", vendorId, documentType, `${Date.now()}_${safeFileName(file.name)}`]);
+  const stored = await createPrivateStorageAdapter(supabase).upload({ bucket: "Vendor-Documents", key, file });
 
   return {
     organization_id: organizationId,
     vendor_id: vendorId,
     document_type: documentType,
     file_name: file.name,
-    file_url: driveFile.file_url,
+    file_url: stored.key,
   };
 }
 
@@ -402,7 +347,9 @@ export async function GET(request: Request) {
     }
 
     const supabase = adminClient();
-    const organizationScope = await loadOrganizationScopeForUser(supabase, access.user.id);
+    const tenant = await resolveTenantContextForRequest(supabase, request, access.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    const organizationScope = [access.organizationId];
     const { searchParams } = new URL(request.url);
     const includeChildren = searchParams.get("include_children");
     const search = String(searchParams.get("search") || "").trim();
@@ -654,7 +601,9 @@ export async function POST(request: Request) {
     }
 
     const supabase = adminClient();
-    const organizationScope = await loadOrganizationScopeForUser(supabase, access.user.id);
+    const tenant = await resolveTenantContextForRequest(supabase, request, access.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    const organizationScope = [access.organizationId];
 
     const formData = await request.formData();
     const vendor = parseJson<VendorPayload>(formData, "vendor", {} as VendorPayload);
@@ -881,7 +830,7 @@ export async function POST(request: Request) {
       (vendor as any).organization_id
     );
 
-    if (!organizationId) {
+    if (!organizationId || organizationId !== tenant.organizationId) {
       return NextResponse.json(
         { error: "You cannot create vendors outside your organization." },
         { status: 403 }
@@ -939,25 +888,20 @@ export async function POST(request: Request) {
     vendorIdForLog = vendorId;
     const createdSnapshot = vendorSnapshot(createdVendor);
 
-    const vendorFolder = await ensureVendorDriveFolder(
-      supabase,
-      vendorId,
-      vendor.vendor_name.trim()
-    );
-
     const documentRows = [];
+    const uploadedObjectKeys: string[] = [];
 
     for (const [key, value] of formData.entries()) {
       if (key.startsWith("document:") && value instanceof File && value.size > 0) {
-        documentRows.push(
-          await uploadDocument(
+        const document = await uploadDocument(
+            supabase,
             organizationId,
             vendorId,
-            vendorFolder.folderId,
             key.replace("document:", ""),
             value
-          )
-        );
+          );
+        documentRows.push(document);
+        uploadedObjectKeys.push(document.file_url);
       }
     }
 
@@ -966,8 +910,22 @@ export async function POST(request: Request) {
         .from("vendor_documents")
         .insert(documentRows);
 
-      if (documentError) throw documentError;
+      if (documentError) {
+        const storage = createPrivateStorageAdapter(supabase);
+        await Promise.allSettled(uploadedObjectKeys.map((key) => storage.delete({ bucket: "Vendor-Documents", key })));
+        throw documentError;
+      }
     }
+
+    // Disposable clone vendor lifecycle: capture every supported vendor row
+    // and exact organization-prefixed document object before the response.
+    await trackHrLabourRecordIfActive(supabase, organizationId, "vendors", vendorId);
+    for (const table of ["vendor_contacts", "vendor_bank_accounts", "vendor_gstins", "vendor_documents", "vendor_msme_details"] as const) {
+      const childRows = await supabase.from(table).select("id").eq("organization_id", organizationId).eq("vendor_id", vendorId);
+      if (childRows.error) throw childRows.error;
+      for (const row of childRows.data || []) await trackHrLabourRecordIfActive(supabase, organizationId, table, row.id);
+    }
+    for (const key of uploadedObjectKeys) await trackHrLabourStorageObjectIfActive(supabase, organizationId, "Vendor-Documents", key);
 
     try {
       await insertVendorAuditLog(supabase, {

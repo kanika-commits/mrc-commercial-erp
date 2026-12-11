@@ -1,8 +1,11 @@
 import { NextResponse } from "next/server";
 import { recordAuditEvent } from "@/lib/auditEvent";
-import { adminClient, actorFields, applyCompanySiteAccess, applyOrganizationAccess, createActorFields, jsonError, REQUISITION_MODULE, requireProcurementPermission, text, validateCompanySiteAccess } from "@/lib/serverProcurementAccess";
+import { adminClient, actorFields, applyCompanySiteAccess, applyOrganizationAccess, createActorFields, jsonError, REQUISITION_MODULE, text, validateOrganizationSiteAccess } from "@/lib/serverProcurementAccess";
+import { requirePurchaseOrderPermission } from "@/lib/serverPurchaseOrderAccess";
+import { trackDisposableProcurementRecord } from "@/lib/disposableProcurementCleanup.server";
 
 function dateText(value: unknown) { return text(value); }
+function tenantId(auth: any) { return auth.tenantContext?.organizationId || auth.organizations?.[0] || ""; }
 function validPriority(value: unknown) { const next = text(value) || "Normal"; return ["Normal", "Urgent", "Critical"].includes(next) ? next : "Normal"; }
 function uniqueMakes(values: unknown[]) {
   const seen = new Set<string>();
@@ -144,12 +147,12 @@ async function buildLineItems(admin: any, organizationId: string, siteId: string
 
 export async function GET(request: Request) {
   try {
-    const auth = await requireProcurementPermission(request, REQUISITION_MODULE, "view");
+    const auth = await requirePurchaseOrderPermission(request, REQUISITION_MODULE, "view");
     if ("response" in auth) return auth.response;
     const { searchParams } = new URL(request.url);
     const admin = adminClient();
     const isApprovalAdmin = auth.isGlobalAccess === true || (auth.roleCodes || []).includes("super_admin") || (auth.roleCodes || []).includes("platform_owner");
-    let query = isApprovalAdmin ? admin.from("purchase_requisitions").select("*, company:companies(id, company_name, company_code), site:sites(id, site_name, site_code), items:purchase_requisition_items(*, approved_makes:purchase_requisition_item_approved_makes(*))").neq("status", "deleted").order("created_at", { ascending: false }) : applyOrganizationAccess(admin.from("purchase_requisitions").select("*, company:companies(id, company_name, company_code), site:sites(id, site_name, site_code), items:purchase_requisition_items(*, approved_makes:purchase_requisition_item_approved_makes(*))").neq("status", "deleted").order("created_at", { ascending: false }), auth);
+    let query = admin.from("purchase_requisitions").select("*, company:companies(id, company_name, company_code), site:sites(id, site_name, site_code), items:purchase_requisition_items!purchase_requisition_items_requisition_org_fk(*, approved_makes:purchase_requisition_item_approved_makes(*))").eq("organization_id", tenantId(auth)).neq("status", "deleted").order("created_at", { ascending: false });
     if (!query) return NextResponse.json({ requisitions: [], total_all: 0 });
     query = applyCompanySiteAccess(query, auth);
     if (!query) return NextResponse.json({ requisitions: [], total_all: 0 });
@@ -261,7 +264,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const auth = await requireProcurementPermission(request, REQUISITION_MODULE, "add");
+    const auth = await requirePurchaseOrderPermission(request, REQUISITION_MODULE, "add");
     if ("response" in auth) return auth.response;
     const payload = await request.json().catch(() => ({}));
     const admin = adminClient();
@@ -269,7 +272,7 @@ export async function POST(request: Request) {
     const siteId = text(payload.site_id);
     if (!companyId) return jsonError("Company is required.", 400);
     if (!siteId) return jsonError("Site is required.", 400);
-    const scope = await validateCompanySiteAccess(admin, auth, companyId, siteId);
+    const scope = await validateOrganizationSiteAccess(admin, auth, companyId, siteId);
     if ("error" in scope) return jsonError(scope.error || "Selected company/site is invalid.", scope.status || 400);
     const requisitionDate = dateText(payload.requisition_date) || new Date().toISOString().slice(0, 10);
     const { rows: lines, snapshots } = await buildLineItems(admin, scope.organizationId, siteId, payload.items || []);
@@ -280,11 +283,24 @@ export async function POST(request: Request) {
     if (error) throw error;
     const requisitionId = result?.id;
     const requisitionNumber = result?.requisition_number;
-    const { error: flowError } = await admin.from("purchase_requisitions").update({ procurement_flow: "billing_engineer" }).eq("id", requisitionId).eq("status", "draft");
-    if (flowError) throw flowError;
+    // New Material Indents use the standard layered approval workflow. The
+    // billing-engineer flow requires a separate RPC that is not part of the
+    // clone baseline; never route a normal indent into that unsupported path.
+    try {
+      await trackDisposableProcurementRecord(admin, scope.organizationId, "purchase_requisitions", requisitionId);
+    } catch (trackingError: any) {
+      await admin.rpc("delete_purchase_requisition_atomic", {
+        p_requisition_id: requisitionId,
+        p_organization_id: scope.organizationId,
+        p_actor: { user_id: auth.user.id, name: header.created_by_name, email: header.created_by_email },
+        p_reason: "Disposable exact-run tracking failed; rolled back the newly created draft.",
+      });
+      throw new Error(`Disposable exact-run tracking failed; draft rolled back: ${trackingError?.message || "unknown tracker error"}`);
+    }
     try { await recordAuditEvent(admin, auth.user, { organizationId: scope.organizationId, companyId, siteId, moduleCode: REQUISITION_MODULE, entityType: "purchase_requisition", recordId: requisitionId, recordNumber: requisitionNumber, action: "create", actionCategory: "create", activityLabel: "Created Purchase Requisition", description: `Created purchase requisition ${requisitionNumber}.`, newValues: { header, items: lines, approved_makes: snapshots } }, request); } catch (auditError) { console.error("[Procurement Audit] Requisition create audit failed", auditError); }
     return NextResponse.json({ requisition_id: requisitionId, requisition_number: requisitionNumber });
   } catch (error: any) {
+    console.error("[G-runtime] requisition create error", { message: error?.message || "unknown" });
     return NextResponse.json({ error: error.message || "Failed to save requisition." }, { status: 500 });
   }
 }

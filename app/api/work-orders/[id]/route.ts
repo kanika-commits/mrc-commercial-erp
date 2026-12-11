@@ -1,20 +1,20 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { optimizeUploadFile } from "@/lib/fileOptimization";
 import { requireAnyPermission, requirePermission } from "@/lib/serverPermissions";
 import { recordAuditEvent } from "@/lib/auditEvent";
 import {
   isInOrganizationScope,
   loadOrganizationScopeForUser,
 } from "@/lib/serverOrganizationScope";
-import {
-  createWorkOrderDriveFolder,
-  uploadDriveFile,
-} from "@/src/lib/googleDrive";
 import { syncPilotWorkOrderToDrive } from "@/lib/workOrderPilotDriveSync.server";
+import {
+  removeWorkOrderStorageObjects,
+  uploadPendingWorkOrderDocument,
+  WORK_ORDER_DOCUMENT_BUCKET,
+} from "@/lib/workOrderDocumentLifecycle.server";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 const MODULE_CODE = "work_orders";
-const DOCUMENT_BUCKET = "work-order-documents";
 const ALLOWED_STATUSES = new Set([
   "yet_to_start",
   "active",
@@ -134,8 +134,8 @@ function normalizeStoragePath(document: any) {
   if (!raw.startsWith("http")) return raw.replace(/^\/+/, "");
 
   const markers = [
-    `/storage/v1/object/public/${DOCUMENT_BUCKET}/`,
-    `/storage/v1/object/sign/${DOCUMENT_BUCKET}/`,
+    `/storage/v1/object/public/${WORK_ORDER_DOCUMENT_BUCKET}/`,
+    `/storage/v1/object/sign/${WORK_ORDER_DOCUMENT_BUCKET}/`,
   ];
 
   for (const marker of markers) {
@@ -148,295 +148,58 @@ function normalizeStoragePath(document: any) {
   return raw;
 }
 
-function requireDriveFolderValue(value: unknown, label: string) {
-  const text = String(value || "").trim();
-
-  if (!text) {
-    throw new Error(`Google Drive Work Order folder response missing ${label}.`);
-  }
-
-  return text;
-}
-
-function validateWorkOrderDriveFolder(driveFolder: any) {
-  return {
-    drive_folder_id: requireDriveFolderValue(driveFolder?.folder_id, "folder_id"),
-    drive_folder_name: requireDriveFolderValue(
-      driveFolder?.folder_name,
-      "folder_name"
-    ),
-    ra_bills_folder_id: requireDriveFolderValue(
-      driveFolder?.ra_bills_folder_id,
-      "ra_bills_folder_id"
-    ),
-    invoices_folder_id: requireDriveFolderValue(
-      driveFolder?.invoices_folder_id,
-      "invoices_folder_id"
-    ),
-    debit_notes_folder_id: requireDriveFolderValue(
-      driveFolder?.debit_notes_folder_id,
-      "debit_notes_folder_id"
-    ),
-    contractor_docs_folder_id: requireDriveFolderValue(
-      driveFolder?.contractor_docs_folder_id,
-      "contractor_docs_folder_id"
-    ),
-    work_order_file_id: requireDriveFolderValue(
-      driveFolder?.work_order_file_id,
-      "work_order_file_id"
-    ),
-    work_order_file_url: requireDriveFolderValue(
-      driveFolder?.work_order_file_url,
-      "work_order_file_url"
-    ),
-    work_order_file_name:
-      String(driveFolder?.work_order_file_name || "").trim() || null,
-  };
-}
-
-async function fileToOptimizedDrivePayload(
-  buffer: Buffer,
-  mimeType: string,
-  fileName: string
-) {
-  const optimized = await optimizeUploadFile(buffer, mimeType, fileName);
-  return {
-    fileName: optimized.fileName,
-    mimeType: optimized.mimeType,
-    base64: optimized.buffer.toString("base64"),
-  };
-}
-
-async function promoteWorkOrderFileToDrive(
-  admin: ReturnType<typeof adminClient>,
-  workOrder: any
-) {
-  const { data: existingFolder, error: existingFolderError } = await admin
-    .from("work_order_drive_folders")
-    .select(
-      "drive_folder_id, drive_folder_name, ra_bills_folder_id, invoices_folder_id, debit_notes_folder_id, contractor_docs_folder_id"
-    )
-    .eq("work_order_id", workOrder.id)
-    .maybeSingle();
-
-  if (existingFolderError) throw existingFolderError;
-
-  const { data: document, error: documentError } = await admin
-    .from("work_order_documents")
-    .select("id, file_name, file_url, file_path")
-    .eq("work_order_id", workOrder.id)
-    .order("uploaded_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (documentError) throw documentError;
-
-  if (!document) {
-    throw new Error("Pending Work Order file was not found.");
-  }
-
-  if (isGoogleDriveUrl(document.file_url)) {
-    if (!existingFolder?.drive_folder_id) {
-      throw new Error(
-        "Work Order file is already on Google Drive, but Drive folder metadata is missing."
-      );
-    }
-
-    return;
-  }
-
-  const storagePath = normalizeStoragePath(document);
-  if (!storagePath) {
-    throw new Error("Pending Work Order file storage path was not found.");
-  }
-
-  const { data: downloadedFile, error: downloadError } = await admin.storage
-    .from(DOCUMENT_BUCKET)
-    .download(storagePath);
-
-  if (downloadError) throw downloadError;
-  if (!downloadedFile) {
-    throw new Error("Pending Work Order file could not be downloaded.");
-  }
-
-  const fileBuffer = Buffer.from(await downloadedFile.arrayBuffer());
-  const mimeType =
-    downloadedFile.type || "application/octet-stream";
-  const fileName = document.file_name || "Work Order File";
-  const optimizedFile = await fileToOptimizedDrivePayload(
-    fileBuffer,
-    mimeType,
-    fileName
-  );
-
-  let driveFile: {
-    file_id: string;
-    file_url: string;
-    file_name: string;
-  };
-  let driveFolderValues:
-    | ReturnType<typeof validateWorkOrderDriveFolder>
-    | null = null;
-
-  if (existingFolder?.drive_folder_id) {
-    driveFile = await uploadDriveFile({
-      targetFolderId: existingFolder.drive_folder_id,
-      fileName: optimizedFile.fileName,
-      mimeType: optimizedFile.mimeType,
-      base64: optimizedFile.base64,
-    });
-
-    if (!driveFile.file_id || !driveFile.file_url) {
-      throw new Error("Google Drive Work Order file was not uploaded.");
-    }
-  } else {
-    const driveFolder = await createWorkOrderDriveFolder(
-      workOrder.wo_number,
-      optimizedFile
-    );
-    driveFolderValues = validateWorkOrderDriveFolder(driveFolder);
-    driveFile = {
-      file_id: driveFolderValues.work_order_file_id,
-      file_url: driveFolderValues.work_order_file_url,
-      file_name: driveFolderValues.work_order_file_name || fileName,
-    };
-  }
-
-  if (driveFolderValues) {
-    const { error: driveFolderError } = await admin
-      .from("work_order_drive_folders")
-      .upsert(
-        {
-          organization_id: workOrder.organization_id,
-          work_order_id: workOrder.id,
-          drive_folder_id: driveFolderValues.drive_folder_id,
-          drive_folder_name: driveFolderValues.drive_folder_name,
-          ra_bills_folder_id: driveFolderValues.ra_bills_folder_id,
-          invoices_folder_id: driveFolderValues.invoices_folder_id,
-          debit_notes_folder_id: driveFolderValues.debit_notes_folder_id,
-          contractor_docs_folder_id:
-            driveFolderValues.contractor_docs_folder_id,
-        },
-        { onConflict: "work_order_id" }
-      );
-
-    if (driveFolderError) {
-      throw new Error(
-        `Google Drive folder was created but ERP folder metadata could not be saved: ${driveFolderError.message}`
-      );
-    }
-  }
-
-  const { error: documentUpdateError } = await admin
-    .from("work_order_documents")
-    .update({
-      file_name: driveFile.file_name || fileName,
-      file_url: driveFile.file_url,
-      file_path: driveFile.file_id,
-      uploaded_at: new Date().toISOString(),
-    })
-    .eq("id", document.id);
-
-  if (documentUpdateError) {
-    throw new Error(
-      `Google Drive file was uploaded but ERP file metadata could not be saved: ${documentUpdateError.message}`
-    );
-  }
-
-  const { error: removeError } = await admin.storage
-    .from(DOCUMENT_BUCKET)
-    .remove([storagePath]);
-
-  if (removeError) {
-    console.error("Failed to remove pending Work Order temp file", {
-      workOrderId: workOrder.id,
-      storagePath,
-      error: removeError.message,
-    });
-  }
-}
-
 async function replacePendingWorkOrderPdf(
   admin: ReturnType<typeof adminClient>,
   workOrder: any,
   file: File,
   user: any
 ) {
-  const { data: existingFolder, error: existingFolderError } = await admin
-    .from("work_order_drive_folders")
-    .select("drive_folder_id, drive_folder_name")
-    .eq("work_order_id", workOrder.id)
-    .maybeSingle();
-
-  if (existingFolderError) throw existingFolderError;
-
-  if (!existingFolder?.drive_folder_id) {
-    throw new Error("Work Order Drive folder was not found for PDF replacement.");
-  }
-
   const { data: currentDocument, error: documentError } = await admin
     .from("work_order_documents")
     .select("id, file_name, file_url, file_path, uploaded_at")
     .eq("work_order_id", workOrder.id)
+    .eq("organization_id", workOrder.organization_id)
     .order("uploaded_at", { ascending: false })
     .limit(1)
     .maybeSingle();
 
   if (documentError) throw documentError;
 
-  const fileBuffer = Buffer.from(await file.arrayBuffer());
-  const optimizedFile = await fileToOptimizedDrivePayload(
-    fileBuffer,
-    file.type || "application/octet-stream",
-    file.name || "Work Order File"
-  );
-
-  const driveFile = await uploadDriveFile({
-    targetFolderId: existingFolder.drive_folder_id,
-    fileName: optimizedFile.fileName,
-    mimeType: optimizedFile.mimeType,
-    base64: optimizedFile.base64,
-  });
-
-  if (!driveFile.file_id || !driveFile.file_url) {
-    throw new Error("Replacement Work Order PDF was not uploaded to Google Drive.");
+  if (isGoogleDriveUrl(currentDocument?.file_url) || isGoogleDriveUrl(currentDocument?.file_path)) {
+    throw new Error("A pending Work Order document cannot already be stored in Google Drive.");
   }
+
+  const previousPath = currentDocument ? normalizeStoragePath(currentDocument) : "";
+  const pendingDocument = await uploadPendingWorkOrderDocument(
+    admin,
+    workOrder.organization_id,
+    workOrder.id,
+    file,
+  );
 
   const nextDocument = {
     organization_id: workOrder.organization_id,
     work_order_id: workOrder.id,
-    file_name: driveFile.file_name || optimizedFile.fileName,
-    file_url: driveFile.file_url,
-    file_path: driveFile.file_id,
+    file_name: pendingDocument.fileName,
+    file_url: pendingDocument.filePath,
+    file_path: pendingDocument.filePath,
     uploaded_at: new Date().toISOString(),
+    drive_sync_key: "pending-work-order",
+    drive_sync_status: "pending",
   };
 
-  if (currentDocument?.id) {
-    const { error: updateError } = await admin
-      .from("work_order_documents")
-      .update({
-        file_name: nextDocument.file_name,
-        file_url: nextDocument.file_url,
-        file_path: nextDocument.file_path,
-        uploaded_at: nextDocument.uploaded_at,
-      })
-      .eq("id", currentDocument.id);
+  try {
+    const result = currentDocument?.id
+      ? await admin.from("work_order_documents").update(nextDocument).eq("id", currentDocument.id).eq("organization_id", workOrder.organization_id)
+      : await admin.from("work_order_documents").insert(nextDocument);
+    if (result.error) throw result.error;
+  } catch (error: any) {
+    await removeWorkOrderStorageObjects(admin, [pendingDocument.filePath]).catch(() => undefined);
+    throw new Error(`Replacement PDF was stored but ERP file metadata could not be updated: ${error.message}`);
+  }
 
-    if (updateError) {
-      throw new Error(
-        `Replacement PDF was uploaded but ERP file metadata could not be updated: ${updateError.message}`
-      );
-    }
-  } else {
-    const { error: insertError } = await admin
-      .from("work_order_documents")
-      .insert(nextDocument);
-
-    if (insertError) {
-      throw new Error(
-        `Replacement PDF was uploaded but ERP file metadata could not be saved: ${insertError.message}`
-      );
-    }
+  if (previousPath && previousPath !== pendingDocument.filePath) {
+    await removeWorkOrderStorageObjects(admin, [previousPath]);
   }
 
   const replacementSnapshot = {
@@ -462,7 +225,7 @@ async function replacePendingWorkOrderPdf(
       action: "upload",
       actionCategory: "document",
       activityLabel: "Replaced Work Order PDF",
-      description: "Pending Work Order original PDF replaced before approval.",
+      description: "Pending Work Order original PDF replaced in Supabase Storage before approval.",
       workflowStage: "Before Approval",
       oldValues: { previous_file: currentDocument || null },
       newValues: replacementSnapshot.replacement_file,
@@ -483,6 +246,8 @@ async function loadScopedWorkOrder(
   admin: ReturnType<typeof adminClient>,
   userId: string,
   workOrderId: string,
+  request?: Request,
+  user?: any,
 ) {
   const { data: workOrder, error } = await admin
     .from("work_orders")
@@ -496,6 +261,13 @@ async function loadScopedWorkOrder(
     return { error: "Work Order was not found.", status: 404 } as const;
   }
 
+  if (request) {
+    const tenant = await resolveTenantContextForRequest(admin, request, user || ({ id: userId } as any));
+    if (!tenant || tenant.organizationId !== workOrder.organization_id) {
+      return { error: "You do not have access to this Work Order.", status: 403 } as const;
+    }
+  }
+
   const [organizationScope, assignments] = await Promise.all([
     loadOrganizationScopeForUser(admin, userId),
     loadActorAssignments(admin, userId),
@@ -506,6 +278,82 @@ async function loadScopedWorkOrder(
   }
 
   return { workOrder } as const;
+}
+
+async function loadOptionalWorkOrderRows(
+  admin: ReturnType<typeof adminClient>,
+  table: string,
+  workOrderId: string,
+) {
+  const { data, error } = await admin.from(table).select("*").eq("work_order_id", workOrderId);
+  if (error && ["42P01", "42703", "PGRST204", "PGRST205"].includes(error.code)) return [];
+  if (error) throw error;
+  return data || [];
+}
+
+async function rejectPendingWorkOrder(
+  admin: ReturnType<typeof adminClient>,
+  workOrder: any,
+  actor: any,
+  request: Request,
+) {
+  const [documents, driveFolders, fileRows] = await Promise.all([
+    loadOptionalWorkOrderRows(admin, "work_order_documents", workOrder.id),
+    loadOptionalWorkOrderRows(admin, "work_order_drive_folders", workOrder.id),
+    loadOptionalWorkOrderRows(admin, "work_order_files", workOrder.id),
+  ]);
+
+  const driveDocuments = documents.filter((document: any) => isGoogleDriveUrl(document.file_url) || isGoogleDriveUrl(document.file_path));
+  if (driveFolders.length || fileRows.length || driveDocuments.length) {
+    return {
+      blocked: true as const,
+      reason: driveFolders.length || driveDocuments.length
+        ? "Pending Work Order has Drive references or folder metadata; external Drive cleanup must be reviewed before rejection."
+        : "Pending Work Order has legacy file records; their retention and cleanup contract must be reviewed before rejection.",
+    };
+  }
+
+  const storagePaths = documents
+    .filter((document: any) => !isGoogleDriveUrl(document.file_url) && !isGoogleDriveUrl(document.file_path))
+    .map((document: any) => normalizeStoragePath(document))
+    .filter(Boolean);
+
+  try {
+    await recordAuditEvent(admin, actor, {
+      organizationId: workOrder.organization_id,
+      companyId: workOrder.company_id,
+      siteId: workOrder.site_id,
+      moduleCode: MODULE_CODE,
+      entityType: "work_order",
+      recordId: workOrder.id,
+      recordNumber: workOrder.wo_number,
+      action: "reject",
+      actionCategory: "workflow",
+      activityLabel: "Rejected and Deleted Work Order",
+      description: "Pending Work Order rejected and hard-deleted from the approval workflow.",
+      workflowStage: "Before Approval",
+      oldValues: workOrder,
+      deleteSnapshot: {
+        documentType: "Rejected Work Order",
+        documentId: workOrder.id,
+        documentNumber: workOrder.wo_number,
+        deletionReason: "Pending Work Order rejected and hard-deleted.",
+        recordSnapshot: workOrder,
+        relatedSnapshot: { work_order_documents: documents },
+        fileSnapshot: { bucket: WORK_ORDER_DOCUMENT_BUCKET, paths: storagePaths },
+      },
+    }, request);
+  } catch (auditError) {
+    console.error("[Commercial Audit] Rejected Work Order audit failed", auditError);
+  }
+
+  const { data: deleted, error: deleteError } = await admin.rpc("delete_work_order_atomic", {
+    p_work_order_id: workOrder.id,
+  });
+  if (deleteError) throw deleteError;
+
+  await removeWorkOrderStorageObjects(admin, storagePaths);
+  return { blocked: false as const, deleted: true, snapshot: deleted || workOrder };
 }
 
 async function requireEditPermission(request: Request) {
@@ -683,6 +531,53 @@ export async function PATCH(
 
     const action = String(payload.action || "").trim().toLowerCase();
 
+    if (["sync_drive", "sync_to_drive", "resync_drive"].includes(action)) {
+      const admin = adminClient();
+      const permission = await requirePermission(request, MODULE_CODE, "edit");
+
+      if ("response" in permission) {
+        return permission.response;
+      }
+
+      const scopedWorkOrder = await loadScopedWorkOrder(admin, permission.user.id, id, request, permission.user);
+
+      if ("error" in scopedWorkOrder) {
+        return NextResponse.json({ error: scopedWorkOrder.error }, { status: scopedWorkOrder.status });
+      }
+
+      if (!isApprovedApproval(scopedWorkOrder.workOrder.approval_status)) {
+        return NextResponse.json(
+          { error: "Drive sync is available only for an approved Work Order." },
+          { status: 409 },
+        );
+      }
+
+      const driveSync = await syncPilotWorkOrderToDrive(
+        admin,
+        id,
+        scopedWorkOrder.workOrder.organization_id,
+      );
+
+      return NextResponse.json({ work_order_id: id, drive_sync: driveSync });
+    }
+
+    if (action === "delete") {
+      const permission = await requirePermission(request, "work_orders", "delete");
+      if ("response" in permission) return permission.response;
+      const admin = adminClient();
+      const scopedWorkOrder = await loadScopedWorkOrder(admin, permission.user.id, id, request);
+      if ("error" in scopedWorkOrder) {
+        return NextResponse.json({ error: scopedWorkOrder.error }, { status: scopedWorkOrder.status });
+      }
+      const { error } = await admin
+        .from("work_orders")
+        .update({ status: "deleted" })
+        .eq("id", id)
+        .eq("organization_id", scopedWorkOrder.workOrder.organization_id);
+      if (error) throw error;
+      return NextResponse.json({ work_order_id: id, deleted: true });
+    }
+
     if (action === "send_back") {
       const permission = await requirePermission(request, "wo_approval", "approve");
       if ("response" in permission) return permission.response;
@@ -691,7 +586,7 @@ export async function PATCH(
         return NextResponse.json({ error: "A send-back comment is required." }, { status: 400 });
       }
       const admin = adminClient();
-      const scopedWorkOrder = await loadScopedWorkOrder(admin, permission.user.id, id);
+      const scopedWorkOrder = await loadScopedWorkOrder(admin, permission.user.id, id, request);
       if ("error" in scopedWorkOrder) {
         return NextResponse.json({ error: scopedWorkOrder.error }, { status: scopedWorkOrder.status });
       }
@@ -817,7 +712,8 @@ export async function PATCH(
           status: "active",
           approval_status: restoredApprovalStatus,
         })
-        .eq("id", id);
+        .eq("id", id)
+        .eq("organization_id", workOrder.organization_id);
 
       if (updateError) throw updateError;
 
@@ -926,7 +822,7 @@ export async function PATCH(
         return permission.response;
       }
 
-      const scopedWorkOrder = await loadScopedWorkOrder(admin, permission.user.id, id);
+      const scopedWorkOrder = await loadScopedWorkOrder(admin, permission.user.id, id, request, permission.user);
 
       if ("error" in scopedWorkOrder) {
         return NextResponse.json(
@@ -1086,7 +982,8 @@ export async function PATCH(
         const { error: updateError } = await admin
           .from("work_orders")
           .update(updatePayload)
-          .eq("id", id);
+          .eq("id", id)
+          .eq("organization_id", scopedWorkOrder.workOrder.organization_id);
 
         if (updateError) throw updateError;
 
@@ -1153,12 +1050,19 @@ export async function PATCH(
       }
 
       const admin = adminClient();
-      const scopedWorkOrder = await loadScopedWorkOrder(admin, permission.user.id, id);
+      const scopedWorkOrder = await loadScopedWorkOrder(admin, permission.user.id, id, request, permission.user);
 
       if ("error" in scopedWorkOrder) {
         return NextResponse.json(
           { error: scopedWorkOrder.error },
           { status: scopedWorkOrder.status },
+        );
+      }
+
+      if (String(scopedWorkOrder.workOrder.approval_status || "").trim().toLowerCase() !== "pending") {
+        return NextResponse.json(
+          { error: "Only submitted pending Work Orders can be approved." },
+          { status: 409 },
         );
       }
 
@@ -1168,19 +1072,25 @@ export async function PATCH(
         permission.user.user_metadata?.name ||
         userEmail;
 
-      const { error: updateError } = await admin
+      const { data: updatedApproval, error: updateError } = await admin
         .from("work_orders")
         .update({
           approval_status: "approved",
           status: "active",
-          approved_by: permission.user.id,
           approved_by_name: userName,
           approved_by_email: userEmail,
           approved_at: new Date().toISOString(),
         })
-        .eq("id", id);
+        .eq("id", id)
+        .eq("organization_id", scopedWorkOrder.workOrder.organization_id)
+        .eq("approval_status", "pending")
+        .select("id")
+        .maybeSingle();
 
       if (updateError) throw updateError;
+      if (!updatedApproval) {
+        return NextResponse.json({ error: "The Work Order approval state changed; reload and try again." }, { status: 409 });
+      }
 
       try {
         await recordAuditEvent(admin, permission.user, {
@@ -1211,7 +1121,7 @@ export async function PATCH(
         console.error("[Commercial Audit] Work Order approval audit failed", auditError);
       }
 
-      const driveSync = await syncPilotWorkOrderToDrive(admin, id);
+      const driveSync = await syncPilotWorkOrderToDrive(admin, id, scopedWorkOrder.workOrder.organization_id);
       return NextResponse.json({ work_order_id: id, approved: true, drive_sync: driveSync });
     }
 
@@ -1223,7 +1133,7 @@ export async function PATCH(
       }
 
       const admin = adminClient();
-      const scopedWorkOrder = await loadScopedWorkOrder(admin, permission.user.id, id);
+      const scopedWorkOrder = await loadScopedWorkOrder(admin, permission.user.id, id, request, permission.user);
 
       if ("error" in scopedWorkOrder) {
         return NextResponse.json(
@@ -1232,13 +1142,21 @@ export async function PATCH(
         );
       }
 
+      if (["rejected", "reject"].includes(action)
+        && String(scopedWorkOrder.workOrder.approval_status || "").trim().toLowerCase() === "pending") {
+        const result = await rejectPendingWorkOrder(admin, scopedWorkOrder.workOrder, permission.user, request);
+        if (result.blocked) return NextResponse.json({ error: result.reason }, { status: 409 });
+        return NextResponse.json({ work_order_id: id, rejected: true, deleted: true, audit_logged: true });
+      }
+
       const { error: updateError } = await admin
         .from("work_orders")
         .update({
           approval_status: "suspended",
           status: "suspended",
         })
-        .eq("id", id);
+        .eq("id", id)
+        .eq("organization_id", scopedWorkOrder.workOrder.organization_id);
 
       if (updateError) throw updateError;
 
@@ -1317,7 +1235,8 @@ export async function PATCH(
     const { error: updateError } = await admin
       .from("work_orders")
       .update({ status })
-      .eq("id", id);
+      .eq("id", id)
+      .eq("organization_id", scopedWorkOrder.workOrder.organization_id);
 
     if (updateError) throw updateError;
 

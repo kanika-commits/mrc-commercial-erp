@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAnyPermission } from "@/lib/serverPermissions";
-import { isInOrganizationScope, loadOrganizationScopeForUser } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 import { canAny, loadApprovalScope } from "@/app/api/approvals/_shared";
 import { adminClient } from "@/lib/serverProcurementAccess";
 import { renderApprovedWorkOrderPdfById } from "@/lib/workOrderApprovedPdf.server";
@@ -22,10 +22,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     if ("response" in auth) return auth.response;
     const { id } = await params;
     const admin = adminClient();
-    const { data: order, error: orderError } = await admin.from("work_orders").select("*").eq("id", id).maybeSingle();
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant?.organizationId) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    const { data: order, error: orderError } = await admin.from("work_orders").select("*").eq("id", id).eq("organization_id", tenant.organizationId).maybeSingle();
     if (orderError) throw orderError;
-    const scope = await loadOrganizationScopeForUser(admin, auth.user.id);
-    if (!order || !isInOrganizationScope(scope, order.organization_id)) return NextResponse.json({ error: "Work Order was not found." }, { status: 404 });
+    if (!order) return NextResponse.json({ error: "Work Order was not found." }, { status: 404 });
     if (canAny(auth.permissions, "wo_approval", ["view", "edit", "approve", "reject", "upload"])) {
       const approvalScope = await loadApprovalScope(admin, auth);
       const { companyIds, siteIds } = approvalScope.assignments;
@@ -36,10 +37,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     }
     if (String(order.approval_status || "").toLowerCase() !== "approved") {
       const [companyResult, siteResult, vendorResult, itemsResult] = await Promise.all([
-        admin.from("companies").select("company_name").eq("id", order.company_id).maybeSingle(),
-        admin.from("sites").select("site_name").eq("id", order.site_id).maybeSingle(),
-        admin.from("work_order_vendors").select("vendor_id,vendor_role,vendors(*)").eq("work_order_id", id).eq("is_primary", true).maybeSingle(),
-        admin.from("work_order_items").select("*").eq("work_order_id", id).order("sort_order"),
+        admin.from("companies").select("company_name").eq("id", order.company_id).eq("organization_id", tenant.organizationId).maybeSingle(),
+        admin.from("sites").select("site_name").eq("id", order.site_id).eq("organization_id", tenant.organizationId).maybeSingle(),
+        admin.from("work_order_vendors").select("vendor_id,vendor_role,vendors(*)").eq("work_order_id", id).eq("organization_id", tenant.organizationId).eq("is_primary", true).maybeSingle(),
+        admin.from("work_order_items").select("*").eq("work_order_id", id).eq("organization_id", tenant.organizationId).order("sort_order"),
       ]);
       const queryError = companyResult.error || siteResult.error || vendorResult.error || itemsResult.error;
       if (queryError) throw queryError;
@@ -50,7 +51,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       const packaged = await addWorkOrderPackagePageNumbers(await addWorkOrderDraftWatermark(pdf), { plain: true });
       return new NextResponse(packaged, { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${value(order.wo_number) || "work-order"}-draft.pdf"` } });
     }
-    return new NextResponse(await renderApprovedWorkOrderPdfById(admin, id), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${value(order.wo_number) || "work-order"}.pdf"` } });
+    return new NextResponse(await renderApprovedWorkOrderPdfById(admin, id, tenant.organizationId), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${value(order.wo_number) || "work-order"}.pdf"` } });
   } catch (error: any) {
     return NextResponse.json({ error: error.message || "Could not generate Work Order PDF." }, { status: 500 });
   }

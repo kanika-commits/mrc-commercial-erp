@@ -11,10 +11,10 @@ import { DOCUMENT_IMPORT_MIME_TYPES, MAX_DOCUMENT_IMPORT_FILE_SIZE } from "@/lib
 import { downloadDriveFile, extractGoogleDriveFileId, googleDriveFileUrl } from "@/src/lib/googleDrive";
 import { actorName, adminClient, jsonError, loadBatchForActor, requireImportPermission } from "../_shared";
 
-async function verifyDriveDocument(link: string, label: string) {
+async function verifyDriveDocument(link: string, label: string, organizationId: string) {
   const driveFileId = extractGoogleDriveFileId(link);
   if (!driveFileId) throw new Error(`${label} must be a valid Google Drive file link.`);
-  const driveFile = await downloadDriveFile({ fileId: driveFileId, maxSizeBytes: MAX_DOCUMENT_IMPORT_FILE_SIZE });
+  const driveFile = await downloadDriveFile({ organizationId, fileId: driveFileId, maxSizeBytes: MAX_DOCUMENT_IMPORT_FILE_SIZE });
   if (!DOCUMENT_IMPORT_MIME_TYPES.has(driveFile.mime_type)) {
     throw new Error(`${label} must point to a supported PDF or image file.`);
   }
@@ -28,7 +28,7 @@ async function verifyDriveDocument(link: string, label: string) {
   };
 }
 
-async function verifyEmployeeDocuments(normalized: Record<string, any>) {
+async function verifyEmployeeDocuments(normalized: Record<string, any>, organizationId: string) {
   const manifest: Record<string, any> = {};
   const errors: string[] = [];
   await Promise.all(EMPLOYEE_IMPORT_DOCUMENT_FIELDS.map(async (config) => {
@@ -36,7 +36,7 @@ async function verifyEmployeeDocuments(normalized: Record<string, any>) {
     if (!link) return;
     try {
       manifest[config.field] = {
-        ...await verifyDriveDocument(link, config.label),
+        ...await verifyDriveDocument(link, config.label, organizationId),
         document_type: config.documentType,
         metadata: "metadata" in config ? config.metadata : {},
       };
@@ -69,6 +69,13 @@ export async function POST(request: Request) {
       .order("source_row_number");
 
     if (error) throw error;
+
+    const hasDriveSources = (rows || []).some((row: any) =>
+      EMPLOYEE_IMPORT_DOCUMENT_FIELDS.some((field) => String(row.raw_data?.[field.field] || "").trim()),
+    );
+    if (hasDriveSources) {
+      return jsonError("Employee import Drive sources cannot be verified for this organization until the Drive mapping stage is complete.", 503);
+    }
 
     const existingEmployeeByCode = new Map(
       (masters.employees || [])
@@ -109,7 +116,7 @@ export async function POST(request: Request) {
         continue;
       }
 
-      const { manifest, errors: documentErrors } = await verifyEmployeeDocuments(validation.normalized || normalized);
+      const { manifest, errors: documentErrors } = await verifyEmployeeDocuments(validation.normalized || normalized, batchResult.batch.organization_id);
       const documentCount = Object.keys(manifest).length;
       const documentLinkCount = EMPLOYEE_IMPORT_DOCUMENT_FIELDS.filter((field) => normalized[field.field]).length;
       const errors = [...validation.errors, ...documentErrors];

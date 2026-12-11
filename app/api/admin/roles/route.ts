@@ -1,11 +1,18 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { recordAuditEvent } from "@/lib/auditEvent";
+import { requirePlatformOwner } from "@/lib/serverPlatform";
 import { requirePermission } from "@/lib/serverPermissions";
+
+async function authorize(request: Request, action: "view" | "add") {
+  const platform = await requirePlatformOwner(request);
+  if (!("response" in platform)) return platform;
+  return requirePermission(request, "roles", action);
+}
 
 export async function GET(request: Request) {
   try {
-    const permission = await requirePermission(request, "roles", "view");
+    const permission = await authorize(request, "view");
 
     if ("response" in permission) {
       return permission.response;
@@ -20,10 +27,15 @@ export async function GET(request: Request) {
 
     const supabase = createClient(supabaseUrl, serviceRoleKey);
 
-    const { data, error } = await supabase
+    const query = supabase
       .from("roles")
-      .select("id, role_name, role_code, status, is_system_role, created_at")
+      .select("id, organization_id, role_name, role_code, status, is_system_role, created_at")
       .order("created_at", { ascending: true });
+
+    const scopedQuery = permission.roleCodes.includes("platform_owner")
+      ? query
+      : query.eq("organization_id", (permission as any).tenantContext?.organizationId || "");
+    const { data, error } = await scopedQuery;
 
     if (error) throw error;
 
@@ -38,7 +50,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const permission = await requirePermission(request, "roles", "add");
+    const permission = await authorize(request, "add");
 
     if ("response" in permission) {
       return permission.response;
@@ -70,9 +82,18 @@ export async function POST(request: Request) {
     }
 
     const supabase = createClient(supabaseUrl, serviceRoleKey);
+    // Platform owners may operate the admin UI on a tenant hostname. Keep a
+    // role created from that tenant-scoped UI owned by the tenant so it can be
+    // selected for that organization's users; only a host without tenant
+    // context creates a global platform role.
+    const organizationId = (permission as any).tenantContext?.organizationId || null;
+    if (!permission.roleCodes.includes("platform_owner") && !organizationId) {
+      return NextResponse.json({ error: "Tenant organization context is required." }, { status: 403 });
+    }
     const { data, error } = await supabase
       .from("roles")
       .insert({
+        organization_id: organizationId,
         role_name: roleName,
         role_code: roleCode,
         status: "active",
@@ -96,6 +117,7 @@ export async function POST(request: Request) {
         workflowStage: "Role Setup",
         newValues: {
           id: data.id,
+          organization_id: organizationId,
           role_name: roleName,
           role_code: roleCode,
           status: "active",

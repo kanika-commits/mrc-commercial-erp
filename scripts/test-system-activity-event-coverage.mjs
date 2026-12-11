@@ -49,6 +49,9 @@ for (const source of [pilotCreate, pilotMutation]) {
 }
 assert.match(clientRoute, /loadPermissionContext/);
 assert.match(clientRoute, /allowedInScope/);
-assert.match(clientRoute, /organizationId: context\.organizations\?\.length === 1/);
+assert.match(clientRoute, /resolveTenantContextForRequest/);
+assert.match(clientRoute, /authorizedOrganizations/);
+assert.match(clientRoute, /authorizedOrganizations\.includes\(tenant\.organizationId\)/);
+assert.match(clientRoute, /tenant\.organizationId/);
 assert.doesNotMatch(clientRoute, /old_values|new_values.*body|document_contents/i);
 console.log("System Activity page and Pilot workflow audit coverage contract passed.");

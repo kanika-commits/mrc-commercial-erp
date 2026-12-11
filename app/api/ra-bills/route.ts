@@ -7,6 +7,8 @@ import {
   isInOrganizationScope,
   loadActorOrganizationScope,
 } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
+import { trackDisposableProcurementStorageObject } from "@/lib/disposableProcurementCleanup.server";
 
 
 const MODULE_CODE = "ra_bills";
@@ -152,6 +154,8 @@ export async function POST(request: Request) {
     }
 
     const admin = adminClient();
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
 
     const { data: workOrder, error: workOrderError } = await admin
       .from("work_orders")
@@ -191,6 +195,7 @@ export async function POST(request: Request) {
         { status: 403 }
       );
     }
+    if (tenant.organizationId !== workOrder.organization_id || (tenant.companyAccess.length > 0 && !tenant.companyAccess.includes(workOrder.company_id)) || (tenant.siteAccess.length > 0 && !tenant.siteAccess.includes(workOrder.site_id))) return NextResponse.json({ error: "Work Order is outside your tenant or assignment scope." }, { status: 403 });
 
     const { data: vendorLink, error: vendorLinkError } = await admin
       .from("work_order_vendors")
@@ -207,6 +212,9 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
+    const vendor = await admin.from("vendors").select("id,organization_id,status,is_deleted").eq("id", vendorId).eq("organization_id", workOrder.organization_id).maybeSingle();
+    if (vendor.error) throw vendor.error;
+    if (!vendor.data || vendor.data.status === "deleted" || vendor.data.is_deleted) return NextResponse.json({ error: "Vendor is outside the verified tenant." }, { status: 400 });
 
     const { data: existingRaBills, error: duplicateError } = await admin
       .from("ra_bills")
@@ -287,6 +295,7 @@ export async function POST(request: Request) {
         if (uploadError) throw uploadError;
 
         uploadedPaths.push(storagePath);
+        await trackDisposableProcurementStorageObject(admin, workOrder.organization_id, DOCUMENT_BUCKET, storagePath);
 
         const { error: documentError } = await admin
           .from("ra_bill_documents")

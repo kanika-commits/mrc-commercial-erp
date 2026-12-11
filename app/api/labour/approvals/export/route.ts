@@ -1,13 +1,13 @@
 import { enrichStandardSubmitterSnapshots, loadApprovedStandardMonthlyRegister, loadStandardApprovalRows, loadStandardPeriod } from "@/app/api/labour/approvals/route";
 import { formatAttendanceExportTimestamp, labourAttendancePdf, labourAttendanceXlsx, labourMonthlyAttendancePdf, labourMonthlyAttendanceXlsx, sanitizeFilename } from "@/lib/labour/attendanceExport";
-import { requireLabourPermission, validateLabourOperationalCompanySite } from "@/app/api/labour/_shared";
+import { requireLabourTenantPermission, validateLabourOperationalCompanySite } from "@/app/api/labour/_shared";
 
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const format = searchParams.get("format");
     if (format !== "xlsx" && format !== "pdf") return new Response("Unsupported export format.", { status: 400 });
-    const access = await requireLabourPermission(request, "labour_daily_submission", "view");
+    const access = await requireLabourTenantPermission(request, "labour_daily_submission", "view");
     if ("response" in access) return access.response;
     if (searchParams.get("view") === "monthly") {
       const companyId = String(searchParams.get("company_id") || "");

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError, requireProcurementAny, text } from "@/lib/serverProcurementAccess";
+import { adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError, text } from "@/lib/serverProcurementAccess";
+import { requirePurchaseOrderAny } from "@/lib/serverPurchaseOrderAccess";
 
 const MODULE = "procurement_goods_receipts";
 const OCR_TIMEOUT_MS = 60000;
@@ -7,6 +8,7 @@ const OCR_PRIMARY_MODEL = "gemini-3.5-flash-lite";
 const OCR_FALLBACK_MODEL = "gemini-3.6-flash";
 const SUPPORTED_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
 const TRANSIENT_PROVIDER_STATUSES = new Set([429, 500, 502, 503, 504]);
+function ownedStorageKey(key: unknown, organizationId: string, receiptId: string) { return typeof key === "string" && key.startsWith(`${organizationId}/goods-receipts/${receiptId}/`); }
 
 class OcrError extends Error {
   constructor(readonly retryable: boolean, message = "Automatic reading is unavailable. Enter the values manually.", readonly status?: number) {
@@ -16,7 +18,7 @@ class OcrError extends Error {
 }
 
 function clean(value: unknown) {
-  return String(value ?? "").trim();
+  return String(value ?? "").replace(/\u0000/g, "").trim();
 }
 
 function normalizeDate(value: unknown) {
@@ -221,13 +223,13 @@ async function extract(file: Blob, mimeType: string, documentType: string) {
 }
 
 async function load(request: Request, id: string) {
-  const access = await requireProcurementAny(request, [{ moduleCode: MODULE, actionCode: "view" }, { moduleCode: MODULE, actionCode: "edit" }]);
+  const access = await requirePurchaseOrderAny(request, [{ moduleCode: MODULE, actionCode: "view" }, { moduleCode: MODULE, actionCode: "edit" }]);
   if ("response" in access) return { response: access.response } as const;
   const admin = adminClient();
-  let query: any = applyOrganizationAccess(admin.from("procurement_goods_receipts").select("id,organization_id,company_id,site_id,status").eq("id", id).maybeSingle(), access);
+  let query: any = applyOrganizationAccess(admin.from("procurement_goods_receipts").select("id,organization_id,company_id,site_id,status").eq("id", id), access);
   query = query && applyCompanySiteAccess(query, access);
   if (!query) return { response: jsonError("Goods Receipt Note was not found.", 404) } as const;
-  const { data, error } = await query;
+  const { data, error } = await query.maybeSingle();
   if (error) throw error;
   if (!data) return { response: jsonError("Goods Receipt Note was not found.", 404) } as const;
   return { access, admin, row: data } as const;
@@ -245,7 +247,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (!documentId) return jsonError("Document ID is required.", 400);
     const { data: document, error } = await result.admin.from("procurement_goods_receipt_documents").select("id,document_type,storage_bucket,storage_key,mime_type,status").eq("id", documentId).eq("grn_id", id).eq("organization_id", result.row.organization_id).eq("status", "active").maybeSingle();
     if (error) throw error;
-    if (!document) return jsonError("Document was not found.", 404);
+    if (!document || !ownedStorageKey(document.storage_key, result.row.organization_id, id)) return jsonError("Document was not found.", 404);
     if (!["weighbridge_slip", "delivery_challan", "invoice"].includes(document.document_type)) return NextResponse.json({ extraction_status: "unsupported", values: [], message: "Automatic reading is unavailable. Enter the values manually." });
     if (!SUPPORTED_MIME_TYPES.has(document.mime_type)) return NextResponse.json({ extraction_status: "unsupported", values: [], message: "Automatic reading is unavailable. Enter the values manually." });
     if (!process.env.GEMINI_API_KEY) return NextResponse.json({ extraction_status: "unavailable", values: [], message: "Automatic reading is unavailable. Enter the values manually." });

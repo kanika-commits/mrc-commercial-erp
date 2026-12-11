@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { recordAuditEvent } from "@/lib/auditEvent";
-import { adminClient, actorFields, applyCompanySiteAccess, applyOrganizationAccess, jsonError, REQUISITION_MODULE, requireProcurementPermission, text, validateCompanySiteAccess } from "@/lib/serverProcurementAccess";
+import { adminClient, actorFields, applyOrganizationAccess, jsonError, REQUISITION_MODULE, text, validateOrganizationSiteAccess } from "@/lib/serverProcurementAccess";
+import { requirePurchaseOrderPermission } from "@/lib/serverPurchaseOrderAccess";
 
 function canEditStatus(status: string) { return ["draft", "sent_back"].includes(status); }
 function uniqueMakes(values: unknown[]) {
@@ -45,12 +46,13 @@ async function ensureSiteItemMakes(admin: any, organizationId: string, siteId: s
 }
 
 async function loadRequisition(admin: any, auth: any, id: string) {
-  let query = applyOrganizationAccess(admin.from("purchase_requisitions").select("*, company:companies(id, company_name, company_code), site:sites(id, site_name, site_code), items:purchase_requisition_items(*, approved_makes:purchase_requisition_item_approved_makes(*)), events:purchase_requisition_events(*), approval_steps:purchase_requisition_approval_steps(*)").eq("id", id).neq("status", "deleted").maybeSingle(), auth);
+  let query = applyOrganizationAccess(admin.from("purchase_requisitions").select("*, company:companies(id, company_name, company_code), site:sites(id, site_name, site_code), items:purchase_requisition_items!purchase_requisition_items_requisition_org_fk(*, approved_makes:purchase_requisition_item_approved_makes(*)), events:purchase_requisition_events!purchase_requisition_events_requisition_org_fk(*), approval_steps:purchase_requisition_approval_steps!purchase_requisition_approval_steps_requisition_org_fk(*)").eq("id", id).neq("status", "deleted"), auth);
   if (!query) return null;
-  query = applyCompanySiteAccess(query, auth);
-  if (!query) return null;
-  const { data, error } = await query;
+  const { data, error } = await query.maybeSingle();
   if (error) throw error;
+  if (!data) return null;
+  const scope = await validateOrganizationSiteAccess(admin, auth, data.company_id, data.site_id);
+  if ("error" in scope) return null;
   if (data?.items) data.items = [...data.items].sort((a: any, b: any) => Number(a.sort_order || 0) - Number(b.sort_order || 0));
   if (data?.events) data.events = [...data.events].sort((a: any, b: any) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
   if (data?.approval_steps) data.approval_steps = [...data.approval_steps].sort((a: any, b: any) => Number(a.submission_cycle) - Number(b.submission_cycle) || Number(a.layer_number) - Number(b.layer_number));
@@ -112,43 +114,54 @@ async function buildLineItems(admin: any, organizationId: string, siteId: string
 }
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+  const requestId = crypto.randomUUID(); const trace = (stage: string) => console.info(`[PR-trace ${requestId}] GET ${stage}`);
   try {
-    const auth = await requireProcurementPermission(request, REQUISITION_MODULE, "view");
+    trace("entry");
+    const auth = await requirePurchaseOrderPermission(request, REQUISITION_MODULE, "view");
+    trace("auth");
     if ("response" in auth) return auth.response;
     const { id } = await context.params;
     const requisition = await loadRequisition(adminClient(), auth, id);
+    trace("draft-read");
     if (!requisition) return jsonError("Requisition was not found.", 404);
-    return NextResponse.json({ requisition });
-  } catch (error: any) { return NextResponse.json({ error: error.message || "Failed to load requisition." }, { status: 500 }); }
+    trace("response"); return NextResponse.json({ requisition });
+  } catch (error: any) { trace("error"); return NextResponse.json({ error: error.message || "Failed to load requisition." }, { status: 500 }); }
 }
 
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
+  const requestId = crypto.randomUUID(); const trace = (stage: string) => console.info(`[PR-trace ${requestId}] PUT ${stage}`);
   try {
-    const auth = await requireProcurementPermission(request, REQUISITION_MODULE, "edit");
+    trace("entry");
+    const auth = await requirePurchaseOrderPermission(request, REQUISITION_MODULE, "edit");
+    trace("auth");
     if ("response" in auth) return auth.response;
     const { id } = await context.params;
     const admin = adminClient();
     const existing = await loadRequisition(admin, auth, id);
+    trace("draft-read");
     if (!existing) return jsonError("Requisition was not found.", 404);
     if (!canEditStatus(existing.status)) return jsonError("Only Draft or Sent Back requisitions can be edited.", 409);
     const payload = await request.json().catch(() => ({}));
     const companyId = text(payload.company_id);
     const siteId = text(payload.site_id);
-    const scope = await validateCompanySiteAccess(admin, auth, companyId, siteId);
+    const scope = await validateOrganizationSiteAccess(admin, auth, companyId, siteId);
+    trace("scope");
     if ("error" in scope) return jsonError(scope.error || "Selected company/site is invalid.", scope.status || 400);
     const { rows: lines, snapshots } = await buildLineItems(admin, scope.organizationId, siteId, payload.items || []);
+    trace("validation");
     const updatePayload = { company_id: companyId, site_id: siteId, requisition_date: text(payload.requisition_date) || existing.requisition_date, sent_back_reason: existing.status === "sent_back" ? existing.sent_back_reason : null, ...actorFields(auth.user), updated_at: new Date().toISOString() };
     const event = { event_type: "updated", event_note: "Draft details updated.", from_status: existing.status, to_status: existing.status, created_by: auth.user.id, created_by_name: updatePayload.updated_by_name, created_by_email: updatePayload.updated_by_email };
     const { error } = await admin.rpc("update_purchase_requisition_atomic", { p_requisition_id: id, p_organization_id: existing.organization_id, p_header: updatePayload, p_items: lines, p_snapshots: snapshots, p_event: event });
+    trace("update");
     if (error) throw error;
     try { await recordAuditEvent(admin, auth.user, { organizationId: existing.organization_id, companyId, siteId, moduleCode: REQUISITION_MODULE, entityType: "purchase_requisition", recordId: id, recordNumber: existing.requisition_number, action: "update", actionCategory: "update", activityLabel: "Updated Purchase Requisition", description: `Updated purchase requisition ${existing.requisition_number}.`, oldValues: existing, newValues: { updatePayload, items: lines, approved_makes: snapshots } }, request); } catch (auditError) { console.error("[Procurement Audit] Requisition update audit failed", auditError); }
-    return NextResponse.json({ ok: true });
-  } catch (error: any) { return NextResponse.json({ error: error.message || "Failed to update requisition." }, { status: 500 }); }
+    trace("tracking-response"); return NextResponse.json({ ok: true });
+  } catch (error: any) { trace("error"); return NextResponse.json({ error: error.message || "Failed to update requisition." }, { status: 500 }); }
 }
 
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const auth = await requireProcurementPermission(request, REQUISITION_MODULE, "delete");
+    const auth = await requirePurchaseOrderPermission(request, REQUISITION_MODULE, "delete");
     if ("response" in auth) return auth.response;
     const { id } = await context.params;
     const admin = adminClient();

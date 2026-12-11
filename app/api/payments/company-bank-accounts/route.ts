@@ -6,6 +6,7 @@ import {
   isGlobalScope,
   loadActorOrganizationScope,
 } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 function adminClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -69,6 +70,8 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const companyId = searchParams.get("company_id")?.trim() || "";
     const admin = adminClient();
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
     const organizationScope = await loadActorOrganizationScope(admin, auth);
     const assignments = isGlobalScope(organizationScope)
       ? { companyIds: [], siteIds: [] }

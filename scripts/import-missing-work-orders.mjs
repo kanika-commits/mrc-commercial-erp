@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
+import { assertRestrictedMultiTenantScriptDisabled } from "./lib/restricted-multitenant-script.mjs";
 
 const DEFAULT_SOURCE =
   "reports/work-order-vendor-links/missing_work_orders_sql_ready.csv";
@@ -162,6 +163,7 @@ async function fetchWorkOrderCount(supabase) {
 }
 
 async function main() {
+  assertRestrictedMultiTenantScriptDisabled("import-missing-work-orders");
   const args = parseArgs(process.argv.slice(2));
   loadEnv();
 

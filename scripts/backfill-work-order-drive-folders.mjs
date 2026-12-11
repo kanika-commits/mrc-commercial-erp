@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
+import { assertRestrictedMultiTenantScriptDisabled } from "./lib/restricted-multitenant-script.mjs";
 
 const SOURCE = "reports/drive-folder-backfill/backfill_sql_ready.csv";
 
@@ -107,6 +108,7 @@ function validateRow(row) {
 }
 
 async function main() {
+  assertRestrictedMultiTenantScriptDisabled("backfill-work-order-drive-folders");
   loadEnv();
 
   if (!fs.existsSync(SOURCE)) {

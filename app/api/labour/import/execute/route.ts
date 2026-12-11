@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createHash } from "crypto";
 import { POST as registerWorker } from "@/app/api/labour/workers/register/route";
-import { actorFields, audit, jsonError, LABOUR_DOCUMENT_BUCKET, loadScopedLabourImportBatch, requireLabourPermission, validateLabourCompanySiteIndependent, validateLabourWorkOrderForContractor } from "@/app/api/labour/_shared";
+import { actorFields, audit, jsonError, LABOUR_DOCUMENT_BUCKET, loadScopedLabourImportBatch, requireLabourTenantPermission, validateLabourCompanySiteIndependent, validateLabourWorkOrderForContractor } from "@/app/api/labour/_shared";
 import { normalizeText } from "@/lib/labour/constants";
 import { LABOUR_IMPORT_DOCUMENT_FIELDS, maskAadhaarForImport, validateLabourImportDailyRate } from "@/lib/labour/import";
 import { validateAadhaar } from "@/lib/utils/aadhaar";
@@ -53,6 +53,7 @@ async function attachDocument(access: any, request: Request, row: any, workerId:
   if (activeError) throw activeError;
   const nextVersion = Math.max(0, ...(activeRows || []).map((item: any) => Number(item.version) || 0)) + 1;
   const driveFile = await downloadDriveFile({
+    organizationId: row.organization_id,
     fileId: entry.drive_file_id || entry.storage_key,
     maxSizeBytes: 10 * 1024 * 1024,
   });
@@ -135,9 +136,20 @@ async function attachImportDocuments(access: any, request: Request, row: any, wo
   return { documentIds, warnings };
 }
 
+function hasUnverifiedDocumentSource(batch: any, row: any) {
+  const normalized = row?.normalized_data || {};
+  const manifest = normalized.document_manifest || {};
+  return LABOUR_IMPORT_DOCUMENT_FIELDS.some(({ field }) => {
+    const sourceLink = normalizeText(normalized[field]);
+    const entry = manifest[field] || manifest[sourceLink];
+    if (!sourceLink && !entry) return false;
+    return !entry?.organization_id || entry.organization_id !== batch.organization_id;
+  });
+}
+
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_workers", "import");
+    const access = await requireLabourTenantPermission(request, "labour_workers", "import");
     if ("response" in access) return access.response;
     const { batch_id } = await request.json().catch(() => ({}));
     if (!batch_id) return jsonError("Batch ID is required.");
@@ -152,6 +164,9 @@ export async function POST(request: Request) {
       .eq("execution_status", "pending")
       .order("source_row_number");
     if (rowsError) throw rowsError;
+    if ((rows || []).some((row: any) => hasUnverifiedDocumentSource(batch, row))) {
+      return jsonError("Import documents require an explicitly verified organization-owned source before execution.", 403);
+    }
 
     let executed = 0;
     let skipped = 0;

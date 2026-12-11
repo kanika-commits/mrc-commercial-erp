@@ -3,7 +3,7 @@ import {
   applyCompanySiteScope,
   audit,
   jsonError,
-  requireLabourPermission,
+  requireLabourTenantPermission,
 } from "@/app/api/labour/_shared";
 import { normalizeText } from "@/lib/labour/constants";
 import { isGlobalOrSuperAdmin } from "@/app/api/labour/_shared";
@@ -28,8 +28,9 @@ async function loadTeam(access: any, id: string) {
     .from("labour_work_groups")
     .select("*")
     .eq("id", id)
-    .eq("group_type", "engineer_group")
-    .maybeSingle();
+    .eq("group_type", "engineer_group");
+  if (Array.isArray(access.organizationScope)) query = query.in("organization_id", access.organizationScope);
+  query = query.maybeSingle();
   query = applyCompanySiteScope(query, access.assignments);
   if (!query) return null;
   const { data, error } = await query;
@@ -86,7 +87,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const payload = await request.json().catch(() => ({}));
     const action = text(payload.action) || "rename";
     const permissionAction = action === "cancel" ? "delete" : "edit";
-    const access = await requireLabourPermission(request, "labour_engineer_groups", permissionAction);
+    const access = await requireLabourTenantPermission(request, "labour_engineer_groups", permissionAction);
     if ("response" in access) return access.response;
     const team = await loadTeam(access, id);
     if (!team || team.status === "cancelled") return jsonError("Temporary team was not found.", 404);
@@ -105,7 +106,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         updated_by_email: access.auth.user.email || null,
         updated_at: now,
       };
-      const { error } = await access.admin.from("labour_work_groups").update(patch).eq("id", team.id);
+      const { error } = await access.admin.from("labour_work_groups").update(patch).eq("id", team.id).eq("organization_id", team.organization_id);
       if (error) throw error;
       await audit(access, request, {
         moduleCode: "labour_engineer_groups",
@@ -185,6 +186,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         .from("labour_work_group_members")
         .update(patch)
         .eq("work_group_id", team.id)
+        .eq("organization_id", team.organization_id)
         .eq("status", "active")
         .in("labour_worker_id", workerIds);
       if (error) throw error;
@@ -210,12 +212,13 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         updated_by_email: access.auth.user.email || null,
         updated_at: now,
       };
-      const { error } = await access.admin.from("labour_work_groups").update(patch).eq("id", team.id);
+      const { error } = await access.admin.from("labour_work_groups").update(patch).eq("id", team.id).eq("organization_id", team.organization_id);
       if (error) throw error;
       const { error: memberError } = await access.admin
         .from("labour_work_group_members")
         .update(patch)
         .eq("work_group_id", team.id)
+        .eq("organization_id", team.organization_id)
         .eq("status", "active");
       if (memberError) throw memberError;
       await audit(access, request, {

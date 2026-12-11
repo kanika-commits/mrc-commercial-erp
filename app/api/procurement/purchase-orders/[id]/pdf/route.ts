@@ -3,7 +3,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { PDFDocument, degrees, rgb } from "pdf-lib";
 import { NextResponse } from "next/server";
-import { applyCompanySiteAccess, applyOrganizationAccess, adminClient, jsonError, requireProcurementAny } from "@/lib/serverProcurementAccess";
+import { applyCompanySiteAccess, applyOrganizationAccess, adminClient, jsonError } from "@/lib/serverProcurementAccess";
+import { requirePurchaseOrderAny } from "@/lib/serverPurchaseOrderAccess";
 import { getEmployeeSignatureBlock } from "@/lib/hr/employeeSignature";
 import { buildPurchaseOrderRevisionComparison } from "@/lib/procurement/poRevisionComparison";
 import { buildPurchaseOrderRevisionPdfRenderModel } from "@/lib/procurement/poRevisionPdfRenderer";
@@ -210,7 +211,14 @@ async function makeLetterhead(row: any, admin: any) {
       admin.storage.from(frozen.header_storage_bucket).download(frozen.header_storage_key),
       admin.storage.from(frozen.footer_storage_bucket).download(frozen.footer_storage_key),
     ]);
-    if (headerResult.error || !headerResult.data || footerResult.error || !footerResult.data) throw new Error("Frozen Purchase Order letterhead assets could not be downloaded.");
+    if (headerResult.error || !headerResult.data || footerResult.error || !footerResult.data) {
+      console.warn("Purchase Order letterhead assets unavailable; rendering without frozen letterhead", {
+        purchaseOrderId: row.id,
+        headerAvailable: Boolean(headerResult.data),
+        footerAvailable: Boolean(footerResult.data),
+      });
+      return { header: null, footer: null, fullPage: false };
+    }
     const header = await storageImageAsset("frozenHeader", Buffer.from(await headerResult.data.arrayBuffer()), Number(frozen.header_height_points || 150));
     const footer = await storageImageAsset("frozenFooter", Buffer.from(await footerResult.data.arrayBuffer()), Number(frozen.footer_height_points || 66));
     return { header, footer, fullPage: false };
@@ -233,13 +241,13 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   try {
     const { id } = await context.params;
     const comparisonRequested = new URL(request.url).searchParams.get("comparison") === "1";
-    const auth = await requireProcurementAny(request, [{ moduleCode: "procurement_purchase_orders", actionCode: "view" }, { moduleCode: "procurement_purchase_orders", actionCode: "edit" }, { moduleCode: "procurement_purchase_orders", actionCode: "approve" }]);
+    const auth = await requirePurchaseOrderAny(request, [{ moduleCode: "procurement_purchase_orders", actionCode: "view" }, { moduleCode: "procurement_purchase_orders", actionCode: "edit" }, { moduleCode: "procurement_purchase_orders", actionCode: "approve" }]);
     if ("response" in auth) return auth.response;
     const admin = adminClient();
-    let query: any = applyOrganizationAccess(admin.from("procurement_purchase_orders").select("*, site:sites(site_name,site_code), items:procurement_purchase_order_items(*), events:procurement_purchase_order_events(event_type,actor_id,actor_name,actor_email,created_at)").eq("id", id).maybeSingle(), auth);
+    let query: any = applyOrganizationAccess(admin.from("procurement_purchase_orders").select("*, site:sites(site_name,site_code), items:procurement_purchase_order_items!procurement_po_items_purchase_order_org_fk(*), events:procurement_purchase_order_events!procurement_po_events_purchase_order_org_fk(event_type,actor_id,actor_name,actor_email,created_at)").eq("id", id), auth);
     query = query && applyCompanySiteAccess(query, auth);
     if (!query) return jsonError("Purchase Order was not found.", 404);
-    const { data, error } = await query;
+    const { data, error } = await query.maybeSingle();
     if (error) throw error;
     if (!data) return jsonError("Purchase Order was not found.", 404);
     const companyResult = await admin.from("companies").select("id,company_name,company_code,organization_id").eq("id", data.company_id).eq("organization_id", data.organization_id).maybeSingle();
@@ -250,18 +258,28 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     const revisionPdfRequested = Number(data.revision_no || 0) > 0 && Boolean(data.previous_revision_id);
     if ((comparisonRequested || revisionPdfRequested) && revisionPdfRequested) {
       let previousQuery: any = applyOrganizationAccess(
-        admin.from("procurement_purchase_orders").select("*, items:procurement_purchase_order_items(*)").eq("id", data.previous_revision_id).eq("organization_id", data.organization_id).maybeSingle(),
+        admin.from("procurement_purchase_orders").select("*, items:procurement_purchase_order_items!procurement_po_items_purchase_order_org_fk(*)").eq("id", data.previous_revision_id).eq("organization_id", data.organization_id),
         auth,
       );
       previousQuery = previousQuery && applyCompanySiteAccess(previousQuery, auth);
-      const previousResult = previousQuery ? await previousQuery : { data: null, error: null };
+      const previousResult = previousQuery ? await previousQuery.maybeSingle() : { data: null, error: null };
       if (previousResult.error) throw previousResult.error;
       if (!previousResult.data) throw new Error("Previous Purchase Order revision was not found.");
       previousRevisionData = previousResult.data;
       data.revisionComparison = buildPurchaseOrderRevisionComparison(previousResult.data, data);
     }
-    const creatorResult = data.created_by ? await admin.from("hr_employees").select("employee_name,email,phone,personal_phone,company:companies(company_name),designation:hr_designations(designation_name)").eq("user_id", data.created_by).eq("organization_id", data.organization_id).eq("status", "active").maybeSingle() : { data: null, error: null };
-    if (creatorResult.error) throw creatorResult.error;
+    let creatorResult: { data: any; error: any } = { data: null, error: null };
+    if (data.created_by) {
+      try {
+        creatorResult = await admin.from("hr_employees").select("employee_name,email,phone,personal_phone,company:companies(company_name),designation:hr_designations(designation_name)").eq("user_id", data.created_by).eq("organization_id", data.organization_id).eq("status", "active").maybeSingle();
+      } catch (error: any) {
+        console.warn("Purchase Order creator metadata unavailable; rendering without it", { purchaseOrderId: data.id, reason: error?.message || "creator lookup failed" });
+      }
+      if (creatorResult.error) {
+        console.warn("Purchase Order creator metadata unavailable; rendering without it", { purchaseOrderId: data.id, reason: creatorResult.error.message || "creator lookup failed" });
+        creatorResult = { data: null, error: null };
+      }
+    }
     const revisionCreatedEvent = Number(data.revision_no || 0) > 0 && Array.isArray(data.events)
       ? data.events.filter((event: any) => event.event_type === "revision_created").sort((a: any, b: any) => String(a.created_at).localeCompare(String(b.created_at)))[0]
       : null;
@@ -272,9 +290,28 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     };
     const approvalEvent = Array.isArray(data.events) ? data.events.filter((event: any) => ["approve", "approved"].includes(event.event_type)).sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at)))[0] : null;
     const approverId = approvalEvent?.actor_id || data.approved_by;
-    const approverResult = approverId ? await admin.from("hr_employees").select("employee_name,email,phone,personal_phone,company:companies(company_name),designation:hr_designations(designation_name)").eq("user_id", approverId).eq("organization_id", data.organization_id).eq("status", "active").maybeSingle() : { data: null, error: null };
-    if (approverResult.error) throw approverResult.error;
-    const approverSignature = await employeeSignatureImageAsset(admin, approverId, data.id, data.approved_signature_profile_id);
+    let approverResult: { data: any; error: any } = { data: null, error: null };
+    if (approverId) {
+      try {
+        approverResult = await admin.from("hr_employees").select("employee_name,email,phone,personal_phone,company:companies(company_name),designation:hr_designations(designation_name)").eq("user_id", approverId).eq("organization_id", data.organization_id).eq("status", "active").maybeSingle();
+      } catch (error: any) {
+        console.warn("Purchase Order approver metadata unavailable; rendering without it", { purchaseOrderId: data.id, reason: error?.message || "approver lookup failed" });
+      }
+      if (approverResult.error) {
+        console.warn("Purchase Order approver metadata unavailable; rendering without it", { purchaseOrderId: data.id, reason: approverResult.error.message || "approver lookup failed" });
+        approverResult = { data: null, error: null };
+      }
+    }
+    let approverSignature = { block: null as any, asset: null as ImageAsset | null };
+    try {
+      approverSignature = await employeeSignatureImageAsset(admin, approverId, data.id, data.approved_signature_profile_id);
+    } catch (error: any) {
+      console.warn("Approver signature unavailable; rendering Purchase Order without signature", {
+        purchaseOrderId: data.id,
+        approverUserId: approverId,
+        reason: error?.message || "signature lookup failed",
+      });
+    }
     const revisionComparison = data.revisionComparison || null;
     const revisionPresentation = revisionComparison ? buildPurchaseOrderRevisionPdfRenderModel(data, revisionComparison) : null;
     const letterhead = await makeLetterhead(data, admin);

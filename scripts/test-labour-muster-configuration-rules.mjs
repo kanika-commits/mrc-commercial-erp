@@ -40,7 +40,7 @@ assert.match(orgConfigMigration, /unique \(organization_id\)/, "HO HR configurat
 assert.match(permissions, /labour_muster_configuration: \["view", "edit_site_responsibility", "edit_attendance_policy", "assign_override_authority", "export"\]/, "Permission matrix must expose Muster Configuration actions");
 assert.match(permissions, /labour_attendance_policy: \["view", "edit", "override"\]/, "Attendance policy override permission must be available");
 
-assert.match(configApi, /requireLabourPermission\(request, "labour_muster_configuration", "view"\)/, "Configuration API must require view permission");
+assert.match(configApi, /requireLabourTenantPermission\(request, "labour_muster_configuration", "view"\)/, "Configuration API must require tenant-scoped view permission");
 assert.match(configApi, /hasLabourPermission\(access, "labour_muster_configuration", "edit_site_responsibility"\)/, "Site responsibility edits must require dedicated authority");
 assert.match(configApi, /hasLabourPermission\(access, "labour_muster_configuration", "edit_attendance_policy"\)/, "Lock policy edits must require dedicated authority");
 assert.match(configApi, /hasLabourPermission\(access, "labour_muster_configuration", "assign_override_authority"\)/, "Override assignments must require dedicated authority");
@@ -52,7 +52,8 @@ assert.match(configApi, /isInScope\(profile\.id, scope\.organizationId, scope\.c
 assert.match(configApi, /from\("profiles"\)/, "Assignable candidates must include active ERP profiles as the primary source");
 assert.match(configApi, /activeProfiles/, "Active ERP profiles must be primary assignable candidates");
 assert.match(configApi, /activeEmployees/, "Active Employee Registration records must remain visible for enrichment or disabled employee-only display");
-assert.match(configApi, /hr_employees"[\s\S]+employee_code[\s\S]+employee_name[\s\S]+email[\s\S]+user_id/, "Employee candidates must include identity and ERP-link fields");
+assert.match(configApi, /hr_employees"[\s\S]+employee_code[\s\S]+employee_name[\s\S]+email[\s\S]+hr_departments!hr_employees_department_organization_fkey/, "Employee candidates must use the established HR schema and explicit department relation");
+assert.doesNotMatch(configApi, /select\([^\n]+\buser_id\b[^\n]*hr_departments!hr_employees_department_organization_fkey/, "Muster candidate lookup must not select the removed hr_employees.user_id column");
 assert.match(configApi, /safeEmailCounts/, "Candidate mapping must support safe unique profile-email resolution");
 assert.match(configApi, /employeeEmailCounts/, "Candidate mapping must reject ambiguous duplicate employee email matches");
 assert.match(configApi, /safe_unique_email/, "Safe email linkage must be reported without auto-writing employee links");

@@ -46,6 +46,7 @@ async function executeRow(admin: ReturnType<typeof adminClient>, auth: any, batc
   if (!employee) throw new Error("Matched employee is no longer available for this site.");
 
   const driveFile = await downloadDriveFile({
+    organizationId: batch.organization_id,
     fileId: row.drive_file_id,
     maxSizeBytes: MAX_DOCUMENT_IMPORT_FILE_SIZE,
   });

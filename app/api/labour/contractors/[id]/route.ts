@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { actorFields, audit, jsonError, loadScopedContractor, requireLabourPermission } from "@/app/api/labour/_shared";
+import { actorFields, audit, jsonError, loadScopedContractor, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { CONTRACTOR_STATUSES, isValidActionValue, normalizeIdentifier, normalizeText } from "@/lib/labour/constants";
 
 const MODULE = "labour_contractors";
@@ -33,7 +33,7 @@ function complianceWarnings(row: any) {
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, MODULE, "view");
+    const access = await requireLabourTenantPermission(request, MODULE, "view");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const contractor = await loadScopedContractor(access, id);
@@ -55,17 +55,20 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         .from("labour_workers")
         .select("id, labour_code, worker_name, current_company_id, current_site_id, trade, skill_level, status, companies:current_company_id(company_name), sites:current_site_id(site_name)")
         .eq("current_contractor_profile_id", id)
+        .eq("organization_id", contractor.organization_id)
         .neq("status", "deleted")
         .order("worker_name"),
       access.admin
         .from("labour_deployments")
         .select("id, company_id, site_id, commercial_model, status")
         .eq("contractor_profile_id", id)
+        .eq("organization_id", contractor.organization_id)
         .eq("status", "active"),
       access.admin
         .from("labour_contractor_documents")
         .select("id, document_type, document_name, document_number, issue_date, expiry_date, version, is_active, original_file_name, mime_type, size_bytes, uploaded_at, uploaded_by_name")
         .eq("contractor_profile_id", id)
+        .eq("organization_id", contractor.organization_id)
         .order("uploaded_at", { ascending: false }),
       access.admin
         .from("erp_audit_logs")
@@ -73,6 +76,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         .eq("module_code", MODULE)
         .eq("entity_type", "labour_contractor_profile")
         .eq("record_id", id)
+        .eq("organization_id", contractor.organization_id)
         .order("created_at", { ascending: false }),
     ]);
     if (contactsError) throw contactsError;
@@ -105,7 +109,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
 
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, MODULE, "edit");
+    const access = await requireLabourTenantPermission(request, MODULE, "edit");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const current = await loadScopedContractor(access, id);
@@ -134,11 +138,13 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
           .from("labour_workers")
           .select("id", { count: "exact", head: true })
           .eq("current_contractor_profile_id", id)
+          .eq("organization_id", current.organization_id)
           .eq("status", "active"),
         access.admin
           .from("labour_deployments")
           .select("id", { count: "exact", head: true })
           .eq("contractor_profile_id", id)
+          .eq("organization_id", current.organization_id)
           .eq("status", "active"),
       ]);
       if (workerCountError) throw workerCountError;
@@ -168,7 +174,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
       ...actorFields(access.auth, "updated"),
     };
 
-    const { error } = await access.admin.from("labour_contractor_profiles").update(updatePayload).eq("id", id);
+    const { error } = await access.admin.from("labour_contractor_profiles").update(updatePayload).eq("id", id).eq("organization_id", current.organization_id);
     if (error) throw error;
 
     await audit(access, request, {
@@ -198,7 +204,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
 
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, MODULE, "delete");
+    const access = await requireLabourTenantPermission(request, MODULE, "delete");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const contractor = await loadScopedContractor(access, id);
@@ -206,7 +212,8 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     const { error } = await access.admin
       .from("labour_contractor_profiles")
       .update({ contractor_status: "inactive", updated_at: new Date().toISOString(), ...actorFields(access.auth, "updated") })
-      .eq("id", id);
+      .eq("id", id)
+      .eq("organization_id", contractor.organization_id);
     if (error) throw error;
     await audit(access, request, {
       moduleCode: MODULE,

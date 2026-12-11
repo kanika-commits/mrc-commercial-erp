@@ -9,6 +9,7 @@ import { useAccessContext } from "@/components/AccessContext";
 import RequisitionActivityPanel from "@/components/procurement/RequisitionActivityPanel";
 import { can } from "@/lib/accessControl";
 import { apiFetch, formatDate, labelize } from "@/components/hr/hrClient";
+import VendorQuotationButton from "@/components/procurement/VendorQuotationButton";
 
 export default function RequisitionDetailPage() {
   const params = useParams<{ id: string }>();

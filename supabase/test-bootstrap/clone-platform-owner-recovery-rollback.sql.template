@@ -1,0 +1,14 @@
+-- REVIEW-ONLY ROLLBACK TEMPLATE — DO NOT APPLY.
+-- Use only after independent approval, with the exact target UUID and the
+-- recovery audit record identified from the approved run.
+begin;
+delete from public.user_roles
+where user_id = '__TARGET_AUTH_USER_UUID__'::uuid
+  and role_id = (
+    select id from public.roles
+    where role_code = 'platform_owner' and organization_id is null
+    order by id limit 1
+  )
+  and organization_id is null;
+-- Retain the audit record; it is the immutable evidence of the recovery.
+-- COMMIT;

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { supabase } from "@/lib/supabase";
+import { apiFetchWithToken, getAccessToken } from "@/components/hr/hrClient";
 import {
   availableActionsForModule,
   permissionActionLabel,
@@ -17,6 +17,7 @@ import {
 
 export default function PermissionsPage() {
   const searchParams = useSearchParams();
+  const queryString = searchParams.toString();
   const [roles, setRoles] = useState<any[]>([]);
   const [modules, setModules] = useState<any[]>([]);
   const [selectedRoleId, setSelectedRoleId] = useState("");
@@ -26,41 +27,29 @@ export default function PermissionsPage() {
   const [search, setSearch] = useState("");
 
   async function loadBaseData() {
-    const { data: roleData, error: roleError } = await supabase
-      .from("roles")
-      .select("id, role_name, role_code, is_system_role")
-      .eq("status", "active")
-      .order("role_name");
+    try {
+      const token = await getAccessToken();
+      const data = await apiFetchWithToken("/api/admin/permissions", token);
+      const roleData = Array.isArray(data.roles) ? data.roles : [];
+      const moduleData = Array.isArray(data.modules) ? data.modules : [];
+      setRoles(roleData);
+      setModules(prepareVisiblePermissionModules(moduleData));
 
-    if (roleError) {
-      setMessage(roleError.message);
-      return;
-    }
+      const roleId = new URLSearchParams(queryString).get("role_id");
 
-    const { data: moduleData, error: moduleError } = await supabase
-      .from("erp_modules")
-      .select("id, module_group, module_code, module_name, sort_order, status")
-      .eq("status", "active");
-
-    if (moduleError) {
-      setMessage(moduleError.message);
-      return;
-    }
-
-    setRoles(roleData || []);
-
-    setModules(prepareVisiblePermissionModules(moduleData || []));
-
-    const roleId = searchParams.get("role_id");
-
-    if (roleId && (roleData || []).some((role) => role.id === roleId)) {
-      await loadPermissions(roleId);
+      if (roleId && roleData.some((role: any) => role.id === roleId)) {
+        await loadPermissions(roleId);
+      }
+    } catch (error: any) {
+      setRoles([]);
+      setModules([]);
+      setMessage(error?.message || "Failed to load roles and permissions.");
     }
   }
 
   useEffect(() => {
     loadBaseData();
-  }, [searchParams]);
+  }, [queryString]);
 
   async function loadPermissions(roleId: string) {
     setSelectedRoleId(roleId);
@@ -71,17 +60,9 @@ export default function PermissionsPage() {
       return;
     }
 
-    const { data, error } = await supabase
-      .from("role_permissions")
-      .select("id, role_id, module_code, action_code, allowed")
-      .eq("role_id", roleId);
-
-    if (error) {
-      setMessage(error.message);
-      return;
-    }
-
-    setPermissions(data || []);
+    const token = await getAccessToken();
+    const data = await apiFetchWithToken(`/api/admin/permissions?role_id=${encodeURIComponent(roleId)}`, token);
+    setPermissions((data.permissions || []).filter((item: any) => item.role_id === roleId));
   }
 
   const filteredModules = useMemo(() => {
@@ -275,19 +256,13 @@ export default function PermissionsPage() {
       setSaving(true);
       setMessage("");
 
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      if (!session?.access_token) {
-        throw new Error("Your session expired. Please log in again.");
-      }
+      const token = await getAccessToken();
 
       const response = await fetch("/api/admin/permissions", {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${session.access_token}`,
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           role_id: selectedRoleId,

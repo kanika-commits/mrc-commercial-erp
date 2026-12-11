@@ -3,6 +3,30 @@ import { Agent } from "undici";
 export type AttendanceDiagnosticRoute = "attendance/daily" | "attendance/monthly" | "attendance/approval-groups";
 export const supabaseServerDispatcher = new Agent({ maxHeaderSize: 128 * 1024 });
 
+function correlationId() {
+  return typeof crypto?.randomUUID === "function" ? crypto.randomUUID() : "diag-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10);
+}
+
+function queryName(request: Request) {
+  const url = new URL(request.url);
+  const keys = [...new Set([...url.searchParams.keys()])].sort();
+  return url.pathname + (keys.length ? "?" + keys.join("&") : "");
+}
+
+async function resultCount(response: Response) {
+  try {
+    const payload = await response.clone().json();
+    if (Array.isArray(payload)) return payload.length;
+    if (payload && typeof payload === "object") {
+      const arrays = Object.values(payload).filter(Array.isArray) as unknown[][];
+      if (arrays.length === 1) return arrays[0].length;
+    }
+  } catch {
+    // Diagnostics must never affect the authenticated read path.
+  }
+  return undefined;
+}
+
 function details(error: any) {
   return {
     name: error?.name || "Error",
@@ -39,27 +63,30 @@ export function diagnosticFetch(route: AttendanceDiagnosticRoute, client: "auth"
   return async (input: RequestInfo | URL, init?: RequestInit) => {
     const started = Date.now();
     const request = new Request(input, init);
+    const id = correlationId();
     try {
       const response = await fetch(request, { dispatcher: supabaseServerDispatcher } as RequestInit);
-      console.info("attendance_supabase_call", {
+      const event = {
+        correlation_id: id,
         route,
+        query: queryName(request),
         operation: `${client}.supabase.fetch`,
-        method: request.method,
-        request_headers: headerReport(request.headers),
         response_status: response.status,
-        response_headers: headerReport(response.headers),
         elapsed_ms: Date.now() - started,
-      });
+        result_count: await resultCount(response),
+      };
+      console.info("attendance_supabase_call " + JSON.stringify(event));
       return response;
     } catch (error) {
-      console.error("attendance_supabase_failure", {
+      const event = {
+        correlation_id: id,
         route,
+        query: queryName(request),
         operation: `${client}.supabase.fetch`,
-        method: request.method,
-        request_headers: headerReport(request.headers),
         elapsed_ms: Date.now() - started,
         ...details(error),
-      });
+      };
+      console.error("attendance_supabase_failure " + JSON.stringify(event));
       throw error;
     }
   };

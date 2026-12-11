@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
-import { adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError, requireProcurementAny, requireProcurementPermission, text } from "@/lib/serverProcurementAccess";
+import { adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError, text } from "@/lib/serverProcurementAccess";
+import { requirePurchaseOrderAny, requirePurchaseOrderPermission } from "@/lib/serverPurchaseOrderAccess";
 import { safeObjectKey } from "@/lib/storage/privateStorage";
 import { recordAuditEvent } from "@/lib/auditEvent";
+import { trackDisposableProcurementStorageObject } from "@/lib/disposableProcurementCleanup.server";
+import { trackHrLabourRecordIfActive } from "@/lib/disposableHrLabourCleanup.server";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 const MODULE = "procurement_purchase_orders";
 const GST_BILLING_MODULE = "procurement_gst_billing_delivery_master";
@@ -25,6 +29,36 @@ async function auditMasterMutation(admin: any, auth: any, request: Request, inpu
     oldValues: input.oldValues,
     newValues: input.newValues,
   }, request);
+}
+
+async function trackWorkOrderMasterGraph(admin: any, organizationId: string, kind: string, id: string | null | undefined) {
+  if (!id) return;
+  const track = async (table: string, recordId: string | null | undefined) => {
+    if (recordId) await trackHrLabourRecordIfActive(admin, organizationId, table, recordId);
+  };
+  if (kind === "billing_address") {
+    const billing = await admin.from("company_billing_addresses").select("id,gst_registration_id").eq("id", id).eq("organization_id", organizationId).maybeSingle();
+    if (billing.error) throw billing.error;
+    await track("company_billing_addresses", billing.data?.id);
+    await track("company_gst_registrations", billing.data?.gst_registration_id);
+    const contacts = await admin.from("procurement_address_contacts").select("id").eq("organization_id", organizationId).eq("billing_address_id", id);
+    if (contacts.error) throw contacts.error;
+    for (const row of contacts.data || []) await track("procurement_address_contacts", row.id);
+  } else if (kind === "delivery_location") {
+    const delivery = await admin.from("site_delivery_locations").select("id,billing_address_id").eq("id", id).eq("organization_id", organizationId).maybeSingle();
+    if (delivery.error) throw delivery.error;
+    await track("site_delivery_locations", delivery.data?.id);
+    const contacts = await admin.from("procurement_address_contacts").select("id").eq("organization_id", organizationId).eq("delivery_location_id", id);
+    if (contacts.error) throw contacts.error;
+    for (const row of contacts.data || []) await track("procurement_address_contacts", row.id);
+  } else if (kind === "terms_template") {
+    const template = await admin.from("company_po_terms_templates").select("id,sections:company_po_terms_sections(id)").eq("id", id).eq("organization_id", organizationId).maybeSingle();
+    if (template.error) throw template.error;
+    await track("company_po_terms_templates", template.data?.id);
+    for (const row of template.data?.sections || []) await track("company_po_terms_sections", row.id);
+  } else if (kind === "terms_section") {
+    await track("company_po_terms_sections", id);
+  }
 }
 
 function sourceInput(body: any) {
@@ -68,8 +102,11 @@ function masterModule(kind: string) {
 }
 
 async function authorize(request: Request, action: "view" | "add" | "edit", moduleCode = MODULE) {
-  const moduleChecks = ["view", "add", "edit"].map((actionCode) => ({ moduleCode, actionCode }));
-  return action === "view" ? requireProcurementAny(request, moduleChecks) : requireProcurementPermission(request, moduleCode, action);
+  // These masters are prerequisites of the Work Orders workflow. Keep the
+  // procurement assignments disabled while allowing an organization that has
+  // Work Orders to manage only the masters required by that workflow.
+  const moduleChecks = [moduleCode, "work_orders"].flatMap((candidate) => ["view", "add", "edit"].map((actionCode) => ({ moduleCode: candidate, actionCode })));
+  return requirePurchaseOrderAny(request, action === "view" ? moduleChecks : moduleChecks.filter((check) => check.actionCode === action));
 }
 
 function hasOrg(auth: any, organizationId: string) {
@@ -128,25 +165,59 @@ async function ownedOrganization(admin: any, auth: any, kind: string, id: string
 
 export async function GET(request: Request) {
   try {
-    const auth = await requireProcurementAny(request, [
+    const auth = await requirePurchaseOrderAny(request, [
       { moduleCode: GST_BILLING_MODULE, actionCode: "view" },
+      { moduleCode: GST_BILLING_MODULE, actionCode: "add" },
+      { moduleCode: GST_BILLING_MODULE, actionCode: "edit" },
       { moduleCode: TERMS_MODULE, actionCode: "view" },
+      { moduleCode: TERMS_MODULE, actionCode: "add" },
+      { moduleCode: TERMS_MODULE, actionCode: "edit" },
       { moduleCode: MODULE, actionCode: "view" },
+      { moduleCode: "work_orders", actionCode: "view" },
+      { moduleCode: "work_orders", actionCode: "add" },
+      { moduleCode: "work_orders", actionCode: "edit" },
     ]);
     if ("response" in auth) return auth.response;
     const admin = adminClient();
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant?.organizationId) return jsonError("Tenant context could not be verified.", 403);
+    const tenantScoped = (query: any) => query.eq("organization_id", tenant.organizationId);
     const [companies, sites, billing, templates, locations, addressContacts, poTemplates] = await Promise.all([
-      applyOrganizationAccess(admin.from("companies").select("id,organization_id,company_name,company_code,status").eq("status", "active").order("company_name"), auth),
-      applyOrganizationAccess(admin.from("sites").select("id,organization_id,company_id,site_name,site_code,status").eq("status", "active").order("site_name"), auth),
-      applyOrganizationAccess(admin.from("company_billing_addresses").select("*").order("company_id"), auth),
-      applyOrganizationAccess(admin.from("company_po_terms_templates").select("*,sections:company_po_terms_sections(*)").order("company_id"), auth),
-      applySiteAccess(admin.from("site_delivery_locations").select("*").order("site_id"), auth),
-      applyOrganizationAccess(admin.from("procurement_address_contacts").select("*").order("sort_order"), auth),
-      applyOrganizationAccess(admin.from("procurement_purchase_order_templates").select("id,organization_id,company_id,template_name,template_code,status,is_default,updated_at,versions:procurement_purchase_order_template_versions(id,version_number,status,layout_definition,header_asset_reference,footer_asset_reference,source_storage_bucket,source_storage_path,source_original_filename,source_mime_type,source_size_bytes,source_uploaded_at,readiness_status,created_at)").order("company_id").order("template_name"), auth),
+      tenantScoped(admin.from("companies").select("id,organization_id,company_name,company_code,status").eq("status", "active").order("company_name")),
+      tenantScoped(admin.from("sites").select("id,organization_id,company_id,site_name,site_code,status").eq("status", "active").order("site_name")),
+      tenantScoped(admin.from("company_billing_addresses").select("*").order("company_id")),
+      // Keep the list request flat. Optional PostgREST relationship expansion
+      // can stall the selector when the clone schema cache is behind.
+      tenantScoped(admin.from("company_po_terms_templates").select("*").order("company_id")),
+      tenantScoped(admin.from("site_delivery_locations").select("*").order("site_id")),
+      tenantScoped(admin.from("procurement_address_contacts").select("*").order("sort_order")),
+      tenantScoped(admin.from("procurement_purchase_order_templates").select("id,organization_id,company_id,template_name,template_code,status,is_default,updated_at").order("company_id").order("template_name")),
     ]);
-    const results = [companies, sites, billing, templates, locations, addressContacts, poTemplates].filter(Boolean) as any[];
+    const templateIds = (templates?.data || []).map((template: any) => template.id);
+    const termSections = templateIds.length
+      ? await admin.from("company_po_terms_sections").select("*").in("template_id", templateIds).order("sort_order")
+      : { data: [], error: null };
+    const poTemplateIds = (poTemplates?.data || []).map((template: any) => template.id);
+    const poTemplateVersions = poTemplateIds.length
+      ? await admin.from("procurement_purchase_order_template_versions").select("*").in("template_id", poTemplateIds).order("version_number", { ascending: false })
+      : { data: [], error: null };
+    const results = [companies, sites, billing, templates, termSections, locations, addressContacts, poTemplates, poTemplateVersions].filter(Boolean) as any[];
     for (const result of results) if (result.error) throw result.error;
-    return NextResponse.json({ companies: companies?.data || [], sites: sites?.data || [], billing_addresses: billing?.data || [], terms_templates: templates?.data || [], delivery_locations: locations?.data || [], address_contacts: addressContacts?.data || [], po_templates: poTemplates?.data || [] });
+    const sectionsByTemplate = new Map<string, any[]>();
+    for (const section of termSections?.data || []) {
+      const list = sectionsByTemplate.get(section.template_id) || [];
+      list.push(section);
+      sectionsByTemplate.set(section.template_id, list);
+    }
+    const terms = (templates?.data || []).map((template: any) => ({ ...template, sections: sectionsByTemplate.get(template.id) || [] }));
+    const versionsByTemplate = new Map<string, any[]>();
+    for (const version of poTemplateVersions?.data || []) {
+      const list = versionsByTemplate.get(version.template_id) || [];
+      list.push(version);
+      versionsByTemplate.set(version.template_id, list);
+    }
+    const purchaseOrderTemplates = (poTemplates?.data || []).map((template: any) => ({ ...template, versions: versionsByTemplate.get(template.id) || [] }));
+    return NextResponse.json({ companies: companies?.data || [], sites: sites?.data || [], billing_addresses: billing?.data || [], terms_templates: terms, delivery_locations: locations?.data || [], address_contacts: addressContacts?.data || [], po_templates: purchaseOrderTemplates }, { headers: { "Cache-Control": "no-store" } });
   } catch (error: any) { return jsonError(error.message || "Failed to load Purchase Order master data.", 500); }
 }
 
@@ -226,7 +297,9 @@ export async function DELETE(request: Request) {
         const versionsDeleted = await admin.from("procurement_purchase_order_template_versions").delete().eq("template_id", id);
         if (versionsDeleted.error) throw versionsDeleted.error;
       }
-      const deleted = await admin.from(table).delete().eq("id", id);
+      let deleteQuery: any = admin.from(table).delete().eq("id", id);
+      if (["billing_address", "site_contact", "terms_template", "po_template", "delivery_location"].includes(kind)) deleteQuery = deleteQuery.eq("organization_id", owned.organizationId);
+      const deleted = await deleteQuery;
       if (deleted.error) {
         if (deleted.error.code === "23503") return jsonError("This master record is already used and cannot be deleted. Inactivate it instead.", 409);
         throw deleted.error;
@@ -239,7 +312,9 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ ok: true, deleted: true });
     }
     const values = kind === "terms_section" ? { status: "inactive" } : { status: "inactive", is_default: false };
-    const result = await admin.from(table).update(values).eq("id", id);
+    let updateQuery: any = admin.from(table).update(values).eq("id", id);
+    if (["billing_address", "site_contact", "terms_template", "po_template", "delivery_location"].includes(kind)) updateQuery = updateQuery.eq("organization_id", owned.organizationId);
+    const result = await updateQuery;
     if (result.error) throw result.error;
     await auditMasterMutation(admin, auth, request, { organizationId: owned.organizationId, moduleCode: masterModule(kind), entityType: kind, recordId: id, action: "update", description: `Deactivated ${kind.replaceAll("_", " ")} ${id}.`, oldValues: "row" in owned ? owned.row : null, newValues: values });
     return NextResponse.json({ ok: true });
@@ -291,6 +366,7 @@ async function mutate(request: Request, action: "add" | "edit") {
       if (!text(body.label) || !text(body.gstin) || !text(body.address_line1) || !text(body.city) || !text(body.state) || !text(body.pincode)) return jsonError("Company, GSTIN, Label, Address Line 1, City, State and Pincode are required.", 400);
       const atomic = await admin.rpc("save_procurement_combined_gst_billing_atomic", { p_organization_id: scope.organizationId, p_parent_id: id || null, p_parent: body, p_contacts: Array.isArray(body.contacts) ? body.contacts : [] });
       if (atomic.error) throw atomic.error;
+      await trackWorkOrderMasterGraph(admin, scope.organizationId, "billing_address", atomic.data?.id || id);
       await auditMasterMutation(admin, auth, request, { organizationId: scope.organizationId, moduleCode: masterModule(kind), entityType: kind, recordId: atomic.data?.id || id, action: id ? "update" : "create", description: `${id ? "Updated" : "Created"} ${kind.replaceAll("_", " ")}.`, newValues: body });
       return NextResponse.json(atomic.data);
     }
@@ -303,6 +379,7 @@ async function mutate(request: Request, action: "add" | "edit") {
       if (source) {
         const checked = await verifySource(admin, scope.organizationId, source);
         if ("error" in checked) return jsonError(checked.error, checked.status || 400);
+        await trackDisposableProcurementStorageObject(admin, scope.organizationId, PO_TEMPLATE_BUCKET, source.path || "");
       }
       const values = { organization_id: scope.organizationId, company_id: text(body.company_id), template_name: text(body.template_name), template_code: text(body.template_code).toUpperCase(), is_default: body.is_default === true, status: text(body.status) || "active", updated_by: auth.user.id };
       if (!id) {
@@ -310,8 +387,8 @@ async function mutate(request: Request, action: "add" | "edit") {
         if (existing.error) throw existing.error;
         if (existing.data) return jsonError("A PO template with this code already exists for the selected company.", 409);
       }
-      if (values.is_default) { const cleared = await admin.from("procurement_purchase_order_templates").update({ is_default: false }).eq("company_id", values.company_id).eq("status", "active").neq("id", id || emptyId); if (cleared.error) throw cleared.error; }
-      const result = id ? await admin.from("procurement_purchase_order_templates").update(values).eq("id", id).select("id").single() : await admin.from("procurement_purchase_order_templates").insert({ ...values, created_by: auth.user.id }).select("id").single();
+      if (values.is_default) { const cleared = await admin.from("procurement_purchase_order_templates").update({ is_default: false }).eq("organization_id", scope.organizationId).eq("company_id", values.company_id).eq("status", "active").neq("id", id || emptyId); if (cleared.error) throw cleared.error; }
+      const result = id ? await admin.from("procurement_purchase_order_templates").update(values).eq("id", id).eq("organization_id", scope.organizationId).select("id").single() : await admin.from("procurement_purchase_order_templates").insert({ ...values, created_by: auth.user.id }).select("id").single();
       if (result.error) { if (result.error.code === "23505") return jsonError("A PO template with this code already exists for the selected company.", 409); throw result.error; }
       if (!id) {
         const version = await admin.from("procurement_purchase_order_template_versions").insert({ template_id: result.data.id, version_number: 1, layout_definition: {}, readiness_status: "setup_required", ...(source ? { source_storage_bucket: PO_TEMPLATE_BUCKET, source_storage_path: source.path, source_original_filename: source.filename, source_mime_type: source.mimeType, source_size_bytes: source.sizeBytes, source_uploaded_at: new Date().toISOString(), source_uploaded_by: auth.user.id } : {}), created_by: auth.user.id });
@@ -358,8 +435,16 @@ async function mutate(request: Request, action: "add" | "edit") {
       }
       const atomic = await admin.rpc("save_procurement_address_with_contacts_atomic", { p_kind: kind, p_organization_id: scope.organizationId, p_parent_id: id || null, p_parent: { ...body, company_id: companyId, gstin: shippingGstin, address: legacyDeliveryAddress(body), billing_address_id: billingAddressId }, p_contacts: Array.isArray(body.contacts) ? body.contacts : [] });
       if (atomic.error) throw atomic.error;
-      await auditMasterMutation(admin, auth, request, { organizationId: scope.organizationId, moduleCode: masterModule(kind), entityType: kind, recordId: atomic.data?.id || id, action: id ? "update" : "create", description: `${id ? "Updated" : "Created"} delivery location.`, newValues: body });
-      const persisted = await admin.from("site_delivery_locations").select("id,organization_id,company_id,site_id,billing_address_id,status,is_default").eq("id", atomic.data?.id || id).eq("organization_id", scope.organizationId).maybeSingle();
+      const savedId = atomic.data?.id || id;
+      // The legacy RPC update branch does not persist billing_address_id. Repair
+      // that relationship through this tenant-scoped route for existing rows.
+      if (savedId) {
+        const linked = await admin.from("site_delivery_locations").update({ billing_address_id: billingAddressId }).eq("id", savedId).eq("organization_id", scope.organizationId).select("id").maybeSingle();
+        if (linked.error) throw linked.error;
+      }
+      await trackWorkOrderMasterGraph(admin, scope.organizationId, "delivery_location", savedId);
+      await auditMasterMutation(admin, auth, request, { organizationId: scope.organizationId, moduleCode: masterModule(kind), entityType: kind, recordId: savedId, action: id ? "update" : "create", description: `${id ? "Updated" : "Created"} delivery location.`, newValues: body });
+      const persisted = await admin.from("site_delivery_locations").select("id,organization_id,company_id,site_id,billing_address_id,status,is_default").eq("id", savedId).eq("organization_id", scope.organizationId).maybeSingle();
       if (persisted.error) throw persisted.error;
       if (!persisted.data) return jsonError("Delivery address was saved but could not be reloaded for confirmation.", 502);
       return NextResponse.json({ ...atomic.data, persisted: persisted.data, status: persisted.data.status, is_default: persisted.data.is_default });
@@ -378,9 +463,34 @@ async function mutate(request: Request, action: "add" | "edit") {
         p_status: text(body.status) || "active",
         p_sections: Array.isArray(body.sections) ? body.sections.map((section: any, index: number) => ({ ...section, sort_order: index, status: "active" })) : [],
       });
-      if (atomic.error) throw atomic.error;
-      await auditMasterMutation(admin, auth, request, { organizationId: scope.organizationId, moduleCode: masterModule(kind), entityType: kind, recordId: atomic.data?.id || id, action: id ? "update" : "create", description: `${id ? "Updated" : "Created"} terms template ${templateName}.`, newValues: { ...body, sections: Array.isArray(body.sections) ? body.sections : [] } });
-      return NextResponse.json(atomic.data);
+      let savedTerms = atomic.data;
+      if (atomic.error) {
+        // The clone does not contain the source RPC. Keep the supported route
+        // usable with the same tenant checks and manifest tracking, while
+        // preserving the RPC path when it is available.
+        if (atomic.error.code !== "PGRST202") throw atomic.error;
+        if (id) {
+          const updated = await admin.from("company_po_terms_templates").update({ template_name: templateName, is_default: body.is_default === true, status: text(body.status) || "active", updated_at: new Date().toISOString() }).eq("id", id).eq("organization_id", scope.organizationId).select("id").single();
+          if (updated.error) throw updated.error;
+          savedTerms = { id: updated.data.id };
+        } else {
+          const duplicate = await admin.from("company_po_terms_templates").select("id").eq("organization_id", scope.organizationId).eq("company_id", text(body.company_id)).eq("template_name", templateName).maybeSingle();
+          if (duplicate.error) throw duplicate.error;
+          if (duplicate.data) return jsonError("A terms template with this name already exists for the selected company.", 409);
+          const inserted = await admin.from("company_po_terms_templates").insert({ organization_id: scope.organizationId, company_id: text(body.company_id), template_name: templateName, is_default: body.is_default === true, status: text(body.status) || "active" }).select("id").single();
+          if (inserted.error) throw inserted.error;
+          savedTerms = { id: inserted.data.id };
+        }
+        const sections = Array.isArray(body.sections) ? body.sections.map((section: any, index: number) => ({ template_id: savedTerms.id, heading: text(section.heading), clause_body: text(section.clause_body), sort_order: index, status: "active" })) : [];
+        if (sections.length) {
+          const insertedSections = await admin.from("company_po_terms_sections").insert(sections).select("id");
+          if (insertedSections.error) throw insertedSections.error;
+          for (const section of insertedSections.data || []) await trackHrLabourRecordIfActive(admin, scope.organizationId, "company_po_terms_sections", section.id);
+        }
+      }
+      await trackWorkOrderMasterGraph(admin, scope.organizationId, "terms_template", savedTerms?.id || id);
+      await auditMasterMutation(admin, auth, request, { organizationId: scope.organizationId, moduleCode: masterModule(kind), entityType: kind, recordId: savedTerms?.id || id, action: id ? "update" : "create", description: `${id ? "Updated" : "Created"} terms template ${templateName}.`, newValues: { ...body, sections: Array.isArray(body.sections) ? body.sections : [] } });
+      return NextResponse.json(savedTerms);
     }
     if (kind === "terms_section") {
       if (!text(body.template_id) || !text(body.heading) || !text(body.clause_body)) return jsonError("Template, Heading and Clause Body are required.", 400);
@@ -390,6 +500,7 @@ async function mutate(request: Request, action: "add" | "edit") {
       const values = { template_id: text(body.template_id), heading: text(body.heading), clause_body: text(body.clause_body), sort_order: Number(body.sort_order || 0), status: text(body.status) || "active" };
       const result = id ? await admin.from("company_po_terms_sections").update(values).eq("id", id).select("id").single() : await admin.from("company_po_terms_sections").insert(values).select("id").single();
       if (result.error) throw result.error;
+      await trackWorkOrderMasterGraph(admin, parent.data.organization_id, "terms_section", result.data.id);
       const parentForAudit = await admin.from("company_po_terms_templates").select("organization_id").eq("id", text(body.template_id)).single();
       if (parentForAudit.error) throw parentForAudit.error;
       await auditMasterMutation(admin, auth, request, { organizationId: parentForAudit.data.organization_id, moduleCode: masterModule(kind), entityType: kind, recordId: result.data.id, action: id ? "update" : "create", description: `${id ? "Updated" : "Created"} terms section.`, newValues: values });

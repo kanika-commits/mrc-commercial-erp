@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { supabase } from "@/lib/supabase";
 import { getAllowedOrganizationIds } from "@/lib/clientOrganizationScope";
 import { useAccessContext } from "@/components/AccessContext";
 import type { HrDepartment, HrDesignation, HrEmployee, LookupOption } from "@/types/hr";
@@ -21,6 +20,26 @@ type LookupState = {
 
 const LOOKUP_CACHE_TTL_MS = 60 * 1000;
 const lookupCache = new Map<string, { expiresAt: number; value: LookupState }>();
+
+async function loadLookup<T>(label: string, request: Promise<T>): Promise<T> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const startedAt = Date.now();
+  try {
+    const timeout = new Promise<never>((_, reject) => {
+      timeoutId = setTimeout(() => reject(new Error("Request timed out after 10 seconds.")), 10_000);
+    });
+    const result: any = await Promise.race([request, timeout]);
+    const rows = Object.values(result || {}).find((value: any) => Array.isArray(value));
+    console.info("[hr_ui_lookup_result]", JSON.stringify({ label, outcome: "success", duration_ms: Date.now() - startedAt, result_count: Array.isArray(rows) ? rows.length : null }));
+    return result;
+  } catch (error: any) {
+    const message = error?.message || "Request failed.";
+    console.info("[hr_ui_lookup_result]", JSON.stringify({ label, outcome: "error", duration_ms: Date.now() - startedAt, error_type: error?.name || "Error" }));
+    throw new Error(`${label} lookup failed: ${message}`);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+}
 
 export function useHrLookups(options: HrLookupOptions = {}) {
   const includeEmployees = options.includeEmployees ?? true;
@@ -58,45 +77,36 @@ export function useHrLookups(options: HrLookupOptions = {}) {
       }
 
       const token = await getAccessToken();
-      const allowedOrganizationIds = getAllowedOrganizationIds(access);
-      let companyQuery = supabase
-        .from("companies")
-        .select("id, company_name, company_code, organization_id")
-        .eq("status", "active")
-        .order("company_name");
-      let siteQuery = supabase
-        .from("sites")
-        .select("id, site_name, site_code, company_id, organization_id")
-        .eq("status", "active")
-        .order("site_name");
-
-      if (allowedOrganizationIds) {
-        companyQuery = companyQuery.in("organization_id", allowedOrganizationIds);
-        siteQuery = siteQuery.in("organization_id", allowedOrganizationIds);
-      }
-      if (access.sites.length > 0) {
-        siteQuery = siteQuery.in("id", access.sites);
-      }
-
+      const allowedOrganizationIds = getAllowedOrganizationIds(access) || [];
+      const selectedOrganizationId = access.tenantContext?.scope === "organization"
+        ? access.tenantContext.organizationId
+        : allowedOrganizationIds.length === 1
+          ? allowedOrganizationIds[0]
+          : null;
+      const organizationQuery = selectedOrganizationId
+        ? `?organization_id=${encodeURIComponent(selectedOrganizationId)}`
+        : "";
       const [companyResult, siteResult, departmentResult, designationResult, employeeResult] =
         await Promise.all([
-          companyQuery,
-          siteQuery,
-          apiFetchWithToken("/api/hr/departments?purpose=employee_lookup", token),
-          apiFetchWithToken("/api/hr/designations?purpose=employee_lookup", token),
+          loadLookup("Companies", apiFetchWithToken(`/api/companies${organizationQuery}`, token)),
+          loadLookup("Sites", apiFetchWithToken(`/api/sites${organizationQuery}`, token)),
+          loadLookup("Departments", apiFetchWithToken(`/api/hr/departments?purpose=employee_lookup${organizationQuery ? `&organization_id=${encodeURIComponent(selectedOrganizationId!)}` : ""}`, token)),
+          loadLookup("Designations", apiFetchWithToken(`/api/hr/designations?purpose=employee_lookup${organizationQuery ? `&organization_id=${encodeURIComponent(selectedOrganizationId!)}` : ""}`, token)),
           includeEmployees
-            ? apiFetchWithToken("/api/hr/employees?lookup=1&status=active", token)
+            ? loadLookup("Employees", apiFetchWithToken(`/api/hr/employees?lookup=1&status=active${organizationQuery ? `&organization_id=${encodeURIComponent(selectedOrganizationId!)}` : ""}`, token))
             : Promise.resolve({ employees: [] }),
         ]);
 
-      if (companyResult.error) throw companyResult.error;
-      if (siteResult.error) throw siteResult.error;
+      const companyRows = companyResult.companies || [];
+      const siteRows = access.sites.length > 0
+        ? (siteResult.sites || []).filter((site: any) => access.sites.includes(site.id))
+        : (siteResult.sites || []);
 
-      const nextCompanies = (companyResult.data || []).map((company: any) => ({
+      const nextCompanies = companyRows.map((company: any) => ({
           id: company.id,
           label: `${company.company_name}${company.company_code ? ` (${company.company_code})` : ""}`,
         }));
-      const nextSites = (siteResult.data || []).map((site: any) => ({
+      const nextSites = siteRows.map((site: any) => ({
           id: site.id,
           label: `${site.site_name}${site.site_code ? ` (${site.site_code})` : ""}`,
           meta: site.company_id,

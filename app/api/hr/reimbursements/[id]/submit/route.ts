@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { requirePermission } from "@/lib/serverPermissions";
 import {
   adminClient,
   insertStatusHistory,
@@ -7,6 +6,7 @@ import {
   jsonError,
   loadClaimForAccess,
   MODULE_CODE,
+  requireReimbursementPermission,
   userName,
   withComputedAmounts,
 } from "../../_shared";
@@ -16,7 +16,7 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await requirePermission(request, MODULE_CODE, "submit");
+    const auth = await requireReimbursementPermission(request, "submit");
     if ("response" in auth) return auth.response;
 
     const { id } = await context.params;

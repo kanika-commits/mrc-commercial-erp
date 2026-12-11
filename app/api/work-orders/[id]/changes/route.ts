@@ -8,6 +8,7 @@ import {
   uploadDriveFile,
 } from "@/src/lib/googleDrive";
 import { isInOrganizationScope, loadOrganizationScopeForUser } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 const MODULE_CODE = "work_orders";
 
@@ -37,7 +38,7 @@ function adminClient() {
   return createClient(supabaseUrl, serviceRoleKey);
 }
 
-async function loadScopedWorkOrder(admin: ReturnType<typeof adminClient>, user: any, id: string) {
+async function loadScopedWorkOrder(admin: ReturnType<typeof adminClient>, user: any, id: string, tenant: { organizationId: string | null }) {
   const { data: workOrder, error } = await admin
     .from("work_orders")
     .select("id, organization_id, company_id, site_id, wo_number, status, approval_status, wo_value, gst_percent")
@@ -46,7 +47,7 @@ async function loadScopedWorkOrder(admin: ReturnType<typeof adminClient>, user: 
   if (error) throw error;
   if (!workOrder) return null;
   const organizationScope = await loadOrganizationScopeForUser(admin, user.id);
-  if (!isInOrganizationScope(organizationScope, workOrder.organization_id)) return "forbidden" as const;
+  if (tenant.organizationId !== workOrder.organization_id || !isInOrganizationScope(organizationScope, workOrder.organization_id)) return "forbidden" as const;
   const { data: assignments, error: assignmentError } = await admin
     .from("user_access_assignments")
     .select("company_id, site_id")
@@ -155,7 +156,9 @@ export async function GET(
     if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
     const { id } = await params;
     const admin = adminClient();
-    const workOrder = await loadScopedWorkOrder(admin, access.user, id);
+    const tenant = await resolveTenantContextForRequest(admin, request, access.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    const workOrder = await loadScopedWorkOrder(admin, access.user, id, tenant);
     if (workOrder === "forbidden") return NextResponse.json({ error: "You do not have access to this Work Order." }, { status: 403 });
     if (!workOrder) return NextResponse.json({ error: "Work Order was not found." }, { status: 404 });
     const { data, error } = await admin
@@ -204,33 +207,12 @@ async function getOrCreateDriveFolder(
     .from("work_order_drive_folders")
     .select("*")
     .eq("work_order_id", workOrder.id)
+    .eq("organization_id", workOrder.organization_id)
     .maybeSingle();
 
   if (existingError) throw existingError;
-  if (existing?.drive_folder_id) return existing;
-
-  const driveFolder = await createWorkOrderDriveFolder(workOrder.wo_number);
-
-  const { data: saved, error: saveError } = await admin
-    .from("work_order_drive_folders")
-    .upsert(
-      {
-        organization_id: workOrder.organization_id,
-        work_order_id: workOrder.id,
-        drive_folder_id: driveFolder.folder_id,
-        drive_folder_name: driveFolder.folder_name,
-        ra_bills_folder_id: driveFolder.ra_bills_folder_id,
-        invoices_folder_id: driveFolder.invoices_folder_id,
-        debit_notes_folder_id: driveFolder.debit_notes_folder_id,
-        contractor_docs_folder_id: driveFolder.contractor_docs_folder_id,
-      },
-      { onConflict: "work_order_id" }
-    )
-    .select("*")
-    .single();
-
-  if (saveError) throw saveError;
-  return saved;
+  if (existing?.drive_folder_id && existing.organization_id === workOrder.organization_id) return existing;
+  throw new Error("An organization-specific Work Order Drive destination is not configured.");
 }
 
 export async function POST(
@@ -316,7 +298,9 @@ export async function POST(
     }
 
     const admin = adminClient();
-    const workOrder = await loadScopedWorkOrder(admin, access.user, id);
+    const tenant = await resolveTenantContextForRequest(admin, request, access.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    const workOrder = await loadScopedWorkOrder(admin, access.user, id, tenant);
     if (workOrder === "forbidden") return NextResponse.json({ error: "You do not have access to this Work Order." }, { status: 403 });
 
     if (!workOrder) {
@@ -424,11 +408,13 @@ export async function POST(
         : null;
     const driveFolder = await getOrCreateDriveFolder(admin, workOrder);
     const subfolder = await createDriveSubfolder({
+      organizationId: workOrder.organization_id,
       parentFolderId: driveFolder.drive_folder_id,
       folderName: CHANGE_CONFIG[changeType].folderName,
     });
     const optimizedFile = await fileToOptimizedDrivePayload(file);
     const uploadedFile = await uploadDriveFile({
+      organizationId: workOrder.organization_id,
       targetFolderId: subfolder.folder_id,
       fileName: optimizedFile.fileName,
       mimeType: optimizedFile.mimeType,

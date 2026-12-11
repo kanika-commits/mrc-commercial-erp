@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { requirePermission } from "@/lib/serverPermissions";
 import { applyOrganizationScope } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 import { applyWorkOrderScope, loadAllowedWorkOrderIds, loadApprovalScope } from "@/app/api/approvals/_shared";
 
 export async function GET(request: Request) {
@@ -9,10 +10,12 @@ export async function GET(request: Request) {
     const auth = await requirePermission(request, "work_orders", "approve");
     if ("response" in auth) return auth.response;
     const admin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user); if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
     const { organizationScope, assignments } = await loadApprovalScope(admin, auth);
-    const allowedWorkOrderIds = await loadAllowedWorkOrderIds(admin, organizationScope, assignments);
+    const effectiveOrganizationScope = tenant.organizationId ? [tenant.organizationId] : organizationScope;
+    const allowedWorkOrderIds = await loadAllowedWorkOrderIds(admin, effectiveOrganizationScope, assignments);
     let query = admin.from("work_order_pilot_ra_bills").select("id,organization_id,work_order_id,bill_number,bill_date,status,created_by,created_at,submitted_at,calculation_snapshot,work_order_snapshot,work_order:work_orders!inner(organization_id,creation_request_id,approval_status,wo_number,site_id,company_id,companies(company_name),sites(site_name),work_order_vendors(vendor_id,is_primary,vendors(vendor_name)))").eq("status", "submitted").eq("work_order.approval_status", "approved").not("work_order.creation_request_id", "is", null).order("submitted_at", { ascending: false });
-    query = applyOrganizationScope(query, organizationScope);
+    query = applyOrganizationScope(query, effectiveOrganizationScope);
     query = applyWorkOrderScope(query, allowedWorkOrderIds);
     if (!query) return NextResponse.json({ bills: [] });
     const { data, error } = await query;

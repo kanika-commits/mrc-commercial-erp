@@ -20,6 +20,8 @@ export type HrEmployee = {
   organization_id: string;
   company_id: string;
   site_id?: string | null;
+  expense_company_id?: string | null;
+  expense_site_id?: string | null;
   employee_code: string;
   employee_name: string;
   email?: string | null;
@@ -267,6 +269,8 @@ export type ReimbursementClaim = {
   organization_id: string;
   company_id: string;
   site_id?: string | null;
+  expense_company_id?: string | null;
+  expense_site_id?: string | null;
   employee_id: string;
   claim_number: string;
   claim_date: string;

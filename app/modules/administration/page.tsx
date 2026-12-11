@@ -4,7 +4,8 @@ import Link from "next/link";
 import { Activity, ArrowRight, Landmark, Settings, ShieldCheck, Users } from "lucide-react";
 import { useMemo } from "react";
 import { useAccessContext } from "@/components/AccessContext";
-import { can } from "@/lib/accessControl";
+import { can, hasEnabledModule } from "@/lib/accessControl";
+import { PLATFORM_OWNER_DESTINATIONS } from "@/lib/navigationRegistry";
 
 type ModuleRow = {
   id: string;
@@ -93,7 +94,8 @@ export default function AdministrationPage() {
   const { access, moduleNavigation, loading } = useAccessContext();
   const permissions = access?.permissions || [];
   const isPlatformOwner = access?.roleCodes?.includes("platform_owner") === true;
-  const canViewSystemActivity = Boolean(access?.roleCodes?.includes("platform_owner") || access?.roleCodes?.includes("super_admin"));
+  const isGlobalPlatformOwner = isPlatformOwner;
+  const canViewSystemActivity = isGlobalPlatformOwner;
   const modules = useMemo(
     () =>
       ((moduleNavigation.modules || []) as ModuleRow[]).filter(
@@ -113,8 +115,8 @@ export default function AdministrationPage() {
           if (module.module_code === "system_activity") {
             return canViewSystemActivity ? buildCard(item, module) : null;
           }
-          if (module.module_code === "tenant_branding") {
-            return isPlatformOwner ? buildCard(item, module) : null;
+          if (!isGlobalPlatformOwner && !hasEnabledModule(access, module.module_code)) {
+            return null;
           }
           if (!can(permissions, module.module_code, "view")) {
             return null;
@@ -123,7 +125,7 @@ export default function AdministrationPage() {
           return buildCard(item, module);
         })
         .filter(isVisibleCard),
-    [modules, permissions, canViewSystemActivity, isPlatformOwner],
+    [access, modules, permissions, canViewSystemActivity, isGlobalPlatformOwner],
   );
 
   if (loading) {
@@ -151,17 +153,17 @@ export default function AdministrationPage() {
             Administration Directory
           </h2>
 
-          {visibleCards.length === 0 ? (
+          {visibleCards.length === 0 && !isPlatformOwner ? (
             <div className="rounded-lg border border-slate-200 bg-white p-6 text-sm text-slate-500 shadow-sm">
-              No accessible pages found in this module.
+              No administration pages are available in this workspace yet.
             </div>
           ) : (
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-              {visibleCards.map((module) => {
+              {(isGlobalPlatformOwner ? PLATFORM_OWNER_DESTINATIONS : visibleCards).map((module) => {
                 const Icon = module.icon;
 
                 return (
-                  <Link key={module.moduleCode} href={module.href}>
+                  <Link key={"key" in module ? module.key : module.moduleCode} href={"route" in module ? module.route : module.href}>
                     <div
                       className={`group rounded-xl border bg-gradient-to-br p-4 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md ${module.className}`}
                     >
@@ -172,7 +174,7 @@ export default function AdministrationPage() {
                         <div className="min-w-0 flex-1">
                           <div className="flex items-start justify-between gap-2">
                             <h2 className="text-sm font-bold leading-5 text-slate-950">
-                              {module.title}
+                              {"title" in module ? module.title : module.label}
                             </h2>
                             <ArrowRight className="mt-0.5 h-4 w-4 shrink-0 opacity-40 transition group-hover:translate-x-1 group-hover:opacity-100" />
                           </div>

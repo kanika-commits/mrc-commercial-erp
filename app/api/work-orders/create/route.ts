@@ -3,7 +3,9 @@ import { requirePermission } from "@/lib/serverPermissions";
 import { adminClient, hasGlobalProcurementAccess } from "@/lib/serverProcurementAccess";
 import { isInOrganizationScope, loadActorOrganizationScope, resolveWriteOrganizationId } from "@/lib/serverOrganizationScope";
 import { validateWorkOrderSupportingFiles } from "@/lib/workOrderSupportingDocuments.server";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 import { PDFDocument } from "pdf-lib";
+import { trackHrLabourRecordIfActive, trackHrLabourStorageObjectIfActive } from "@/lib/disposableHrLabourCleanup.server";
 
 const n = (value: unknown) => { const result = Number(value); return Number.isFinite(result) ? result : NaN; };
 const text = (value: unknown) => String(value ?? "").trim();
@@ -42,12 +44,14 @@ export async function POST(request: Request) {
     if (!companyId || !siteId || !vendorId || !woNumber || !text(body.wo_date) || !WORK_ORDER_TYPES.has(woType) || lines.length === 0) return NextResponse.json({ error: "Company, site, vendor, Work Order number, date, valid type, and at least one item are required." }, { status: 400 });
     if (!/^[^/\s]+\/[^/\s]+\/\d+$/.test(woNumber)) return NextResponse.json({ error: "Work Order number must use SITE_CODE/COMPANY_CODE/SEQUENCE format." }, { status: 400 });
     const admin = adminClient();
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
     const creationRequestId = text(body.creation_request_id);
     if (creationRequestId) {
-      const { data: existing, error: existingError } = await admin.from("work_orders").select("id,wo_number,approval_status,total_basic_amount,total_gst_amount,total_amount").eq("creation_request_id", creationRequestId).maybeSingle();
+      const { data: existing, error: existingError } = await admin.from("work_orders").select("id,wo_number,approval_status,total_basic_amount,total_gst_amount,total_amount").eq("creation_request_id", creationRequestId).eq("organization_id", tenant.organizationId).maybeSingle();
       if (existingError) throw existingError;
       if (existing) {
-        const { data: reviewedDocument, error: reviewedDocumentError } = await admin.from("work_order_documents").select("id").eq("work_order_id", existing.id).eq("drive_sync_key", REVIEWED_PDF_KEY).maybeSingle();
+        const { data: reviewedDocument, error: reviewedDocumentError } = await admin.from("work_order_documents").select("id").eq("work_order_id", existing.id).eq("organization_id", tenant.organizationId).eq("drive_sync_key", REVIEWED_PDF_KEY).maybeSingle();
         if (reviewedDocumentError) throw reviewedDocumentError;
         if (!draftOnly && !reviewedDocument) return NextResponse.json({ error: "This submission already exists but has no stored reviewed PDF artifact. It cannot be safely retried." }, { status: 409 });
         return NextResponse.json({ workOrder: existing, idempotent: true });
@@ -64,9 +68,9 @@ export async function POST(request: Request) {
     }
     const scope = await loadActorOrganizationScope(admin, auth);
     const [companyResult, siteResult, vendorResult] = await Promise.all([
-      admin.from("companies").select("id,organization_id,company_code,status").eq("id", companyId).maybeSingle(),
-      admin.from("sites").select("id,organization_id,company_id,site_code,status").eq("id", siteId).maybeSingle(),
-      admin.from("vendors").select("id,organization_id,vendor_name,address,gstin,pan,status").eq("id", vendorId).maybeSingle(),
+      admin.from("companies").select("id,organization_id,company_code,status").eq("id", companyId).eq("organization_id", tenant.organizationId).maybeSingle(),
+      admin.from("sites").select("id,organization_id,company_id,site_code,status").eq("id", siteId).eq("organization_id", tenant.organizationId).maybeSingle(),
+      admin.from("vendors").select("id,organization_id,vendor_name,address,gstin,pan,status").eq("id", vendorId).eq("organization_id", tenant.organizationId).maybeSingle(),
     ]);
     if (companyResult.error) throw companyResult.error; if (siteResult.error) throw siteResult.error; if (vendorResult.error) throw vendorResult.error;
     const company = companyResult.data, site = siteResult.data, vendor = vendorResult.data;
@@ -76,7 +80,7 @@ export async function POST(request: Request) {
     const globalAccess = hasGlobalProcurementAccess(auth);
     const companyAllowed = globalAccess || (access.companies || []).length === 0 || access.companies.includes(company.id);
     const siteAllowed = globalAccess || (access.sites || []).length === 0 || access.sites.includes(site.id);
-    if (!activeOrganizationId || !isInOrganizationScope(scope, company.organization_id) || company.organization_id !== activeOrganizationId || company.organization_id !== site.organization_id || company.organization_id !== vendor.organization_id || !companyAllowed || !siteAllowed) return NextResponse.json({ error: "Selected records are outside the active authorized organization scope." }, { status: 403 });
+    if (!activeOrganizationId || tenant.organizationId !== activeOrganizationId || !isInOrganizationScope(scope, company.organization_id) || company.organization_id !== activeOrganizationId || company.organization_id !== site.organization_id || company.organization_id !== vendor.organization_id || !companyAllowed || !siteAllowed) return NextResponse.json({ error: "Selected records are outside the active authorized organization scope." }, { status: 403 });
     if (woType === "Daily Wage") {
       const { data: duplicate, error: duplicateError } = await admin.rpc("validate_work_order_pilot_creation", { p_organization_id: company.organization_id, p_vendor_id: vendor.id, p_work_order_type: woType });
       if (duplicateError) throw duplicateError;
@@ -144,7 +148,7 @@ export async function POST(request: Request) {
       clause_body: String(section.clause_body || "").replace(/Purchase Order/g, "Work Order").replace(/\bPO\b/g, "WO"),
     }));
     const proposedWorkOrderId = crypto.randomUUID();
-    const reviewedArtifactPath = reviewedPdfBytes ? `structured-pilot/${proposedWorkOrderId}/reviewed-package.pdf` : "";
+    const reviewedArtifactPath = reviewedPdfBytes ? `${company.organization_id}/structured-pilot/${proposedWorkOrderId}/reviewed-package.pdf` : "";
     if (reviewedPdfBytes) {
       const { error: reviewedUploadError } = await admin.storage.from(SUPPORTING_DOCUMENT_BUCKET).upload(reviewedArtifactPath, reviewedPdfBytes, { contentType: "application/pdf", upsert: false });
       if (reviewedUploadError) throw new Error(`Could not store the reviewed Work Order PDF artifact: ${reviewedUploadError.message}`);
@@ -157,7 +161,7 @@ export async function POST(request: Request) {
     }
     createdWorkOrderId = workOrder.id;
     if (reviewedPdfBytes) {
-      const { error: reviewedDocumentError } = await admin.from("work_order_documents").insert({ organization_id: workOrder.organization_id, work_order_id: workOrder.id, file_name: `${workOrder.wo_number}-reviewed-package.pdf`, file_url: reviewedArtifactPath, file_path: reviewedArtifactPath, uploaded_at: new Date().toISOString(), drive_sync_key: REVIEWED_PDF_KEY, drive_sync_status: "succeeded" });
+      const { error: reviewedDocumentError } = await admin.from("work_order_documents").insert({ organization_id: workOrder.organization_id, work_order_id: workOrder.id, file_name: `${workOrder.wo_number}-reviewed-package.pdf`, file_url: reviewedArtifactPath, file_path: reviewedArtifactPath, uploaded_at: new Date().toISOString(), drive_sync_key: REVIEWED_PDF_KEY, drive_sync_status: "pending" });
       if (reviewedDocumentError) throw new Error(`Could not confirm the reviewed Work Order PDF artifact metadata: ${reviewedDocumentError.message}`);
     }
     const { error: vendorError } = await admin.from("work_order_vendors").insert({ organization_id: company.organization_id, work_order_id: workOrder.id, vendor_id: vendor.id, vendor_role: text(body.vendor_role) || "Main Contractor", is_primary: true });
@@ -165,15 +169,25 @@ export async function POST(request: Request) {
     const { error: lineError } = await admin.from("work_order_items").insert(normalizedLines.map((line: any) => ({ ...line, work_order_id: workOrder.id })));
     if (lineError) throw lineError;
     for (const [index, file] of supportingFiles.entries()) {
-      const filePath = supportingDocumentPath(workOrder.id, index, file.name);
+      const filePath = `${workOrder.organization_id}/${supportingDocumentPath(workOrder.id, index, file.name)}`;
       const bytes = Buffer.from(await file.arrayBuffer());
       const { error: uploadError } = await admin.storage.from(SUPPORTING_DOCUMENT_BUCKET).upload(filePath, bytes, { contentType: file.type || "application/octet-stream", upsert: false });
       if (uploadError) throw uploadError;
       uploadedSupportingPaths.push(filePath);
-      const fileUrl = admin.storage.from(SUPPORTING_DOCUMENT_BUCKET).getPublicUrl(filePath).data.publicUrl;
-      const { error: documentError } = await admin.from("work_order_documents").insert({ organization_id: workOrder.organization_id, work_order_id: workOrder.id, file_name: file.name, file_url: fileUrl, file_path: filePath, uploaded_at: new Date(Date.now() + index).toISOString() });
+      const { error: documentError } = await admin.from("work_order_documents").insert({ organization_id: workOrder.organization_id, work_order_id: workOrder.id, file_name: file.name, file_url: filePath, file_path: filePath, uploaded_at: new Date(Date.now() + index).toISOString() });
       if (documentError) throw documentError;
     }
+    await trackHrLabourRecordIfActive(admin, workOrder.organization_id, "work_orders", workOrder.id);
+    const vendorLinks = await admin.from("work_order_vendors").select("id").eq("organization_id", workOrder.organization_id).eq("work_order_id", workOrder.id);
+    if (vendorLinks.error) throw vendorLinks.error;
+    for (const row of vendorLinks.data || []) await trackHrLabourRecordIfActive(admin, workOrder.organization_id, "work_order_vendors", row.id);
+    const itemRows = await admin.from("work_order_items").select("id").eq("organization_id", workOrder.organization_id).eq("work_order_id", workOrder.id);
+    if (itemRows.error) throw itemRows.error;
+    for (const row of itemRows.data || []) await trackHrLabourRecordIfActive(admin, workOrder.organization_id, "work_order_items", row.id);
+    const documents = await admin.from("work_order_documents").select("id").eq("organization_id", workOrder.organization_id).eq("work_order_id", workOrder.id);
+    if (documents.error) throw documents.error;
+    for (const row of documents.data || []) await trackHrLabourRecordIfActive(admin, workOrder.organization_id, "work_order_documents", row.id);
+    for (const key of uploadedSupportingPaths) await trackHrLabourStorageObjectIfActive(admin, workOrder.organization_id, SUPPORTING_DOCUMENT_BUCKET, key);
     return NextResponse.json({ workOrder }, { status: 201 });
   } catch (error: any) {
     if (uploadedSupportingPaths.length) {

@@ -12,9 +12,9 @@ import { can } from "@/lib/accessControl";
 export default function LetterheadsPage() {
   const { access } = useAccessContext();
   const permissions = access?.permissions || [];
-  const readable = access?.roleCodes?.includes("platform_owner") || can(permissions, "procurement_letterhead_master", "view");
-  const writable = access?.roleCodes?.includes("platform_owner") || can(permissions, "procurement_letterhead_master", "add") || can(permissions, "procurement_letterhead_master", "edit");
-  const deletable = access?.roleCodes?.includes("platform_owner") || can(permissions, "procurement_letterhead_master", "delete");
+  const readable = access?.roleCodes?.includes("platform_owner") || can(permissions, "procurement_letterhead_master", "view") || can(permissions, "work_orders", "view");
+  const writable = access?.roleCodes?.includes("platform_owner") || can(permissions, "procurement_letterhead_master", "add") || can(permissions, "procurement_letterhead_master", "edit") || can(permissions, "work_orders", "add") || can(permissions, "work_orders", "edit");
+  const deletable = access?.roleCodes?.includes("platform_owner") || can(permissions, "procurement_letterhead_master", "delete") || can(permissions, "work_orders", "edit");
   const [rows, setRows] = useState<any[]>([]); const [companies, setCompanies] = useState<any[]>([]); const [form, setForm] = useState<any>(null); const [preview, setPreview] = useState<any>(null); const [message, setMessage] = useState(""); const [error, setError] = useState("");
   async function load() { const [letterheads, masters] = await Promise.all([apiFetch("/api/procurement/purchase-orders/letterheads"), apiFetch("/api/procurement/purchase-orders/master-data")]); setRows(letterheads.letterheads || []); setCompanies(masters.companies || []); }
   useEffect(() => { void load().catch((e) => setError(e.message || "Could not load Letterheads.")); }, []);

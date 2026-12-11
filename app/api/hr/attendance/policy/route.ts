@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { insertErpAuditLog } from "@/lib/serverAudit";
+import { trackHrLabourRecordIfActive } from "@/lib/disposableHrLabourCleanup.server";
 import { actorName } from "@/lib/hr/attendance";
 import { EMPLOYEE_STANDARD_WORKING_HOURS } from "@/lib/hr/attendance";
 import {
@@ -73,15 +74,15 @@ async function loadPolicyChildren(admin: ReturnType<typeof adminClient>, policie
 async function loadPolicyUsers(admin: ReturnType<typeof adminClient>) {
   const [profiles, employees] = await Promise.all([
     admin.from("profiles").select("id, email, full_name, status").eq("status", "active").order("full_name"),
-    admin.from("hr_employees").select("id, employee_name, user_id, department_id, status").neq("status", "deleted"),
+    admin.from("hr_employees").select("id, employee_name, email, department_id, status").neq("status", "deleted"),
   ]);
   for (const result of [profiles, employees]) {
     if (result.error) throw result.error;
   }
-  const employeesByUser = new Map((employees.data || []).filter((employee: any) => employee.user_id).map((employee: any) => [employee.user_id, employee]));
+  const employeesByEmail = new Map((employees.data || []).filter((employee: any) => employee.email).map((employee: any) => [String(employee.email).trim().toLowerCase(), employee]));
   return {
     users: (profiles.data || []).map((profile: any) => {
-      const employee: any = employeesByUser.get(profile.id);
+      const employee: any = employeesByEmail.get(String(profile.email || "").trim().toLowerCase());
       return {
         id: profile.id,
         label: employee?.employee_name || profile.full_name || profile.email,
@@ -99,7 +100,18 @@ export async function GET(request: Request) {
     if ("response" in auth) return auth.response;
     const admin = adminClient();
     const lookups = await loadEmployeeAttendancePolicyLookups(admin, auth);
-    const pairs = lookups.pairs || [];
+    let pairs = lookups.pairs || [];
+    if (!pairs.length && (auth as any).__trustedOrganizationId) {
+      const organizationId = String((auth as any).__trustedOrganizationId);
+      const [{ data: companies, error: companiesError }, { data: sites, error: sitesError }] = await Promise.all([
+        admin.from("companies").select("id, organization_id, company_name, company_code").eq("organization_id", organizationId).neq("status", "deleted"),
+        admin.from("sites").select("id, organization_id, site_name, site_code").eq("organization_id", organizationId).neq("status", "deleted"),
+      ]);
+      if (companiesError) throw companiesError;
+      if (sitesError) throw sitesError;
+      const company = (companies || [])[0];
+      pairs = company ? (sites || []).map((site: any) => ({ organization_id: organizationId, company_id: company.id, site_id: site.id, company_name: company.company_name || company.company_code || "Company", site_name: site.site_name || site.site_code || "Site" })) : [];
+    }
     const siteMap = new Map<string, any>();
     for (const pair of pairs) {
       const key = `${pair.organization_id}:${pair.site_id}`;
@@ -124,6 +136,7 @@ export async function GET(request: Request) {
     for (const layer of children.layers) layersByPolicy.set(layer.policy_id, [...(layersByPolicy.get(layer.policy_id) || []), layer]);
     for (const editor of children.editors) editorsByPolicy.set(editor.policy_id, [...(editorsByPolicy.get(editor.policy_id) || []), editor]);
     const userLookups = await loadPolicyUsers(admin);
+    console.info("policy_lookup_shape", { route: "hr/attendance/policy", status: 200, companies: 0, sites: sites.length, policies: policies.length, users: userLookups.users?.length || 0, trustedOrganization: Boolean((auth as any).__trustedOrganizationId) });
     return NextResponse.json({
       companies: [],
       sites,
@@ -241,11 +254,17 @@ export async function PUT(request: Request) {
     }
     if (workflowChanged && incomingLayers.length) {
       const userIds = incomingLayers.map((layer) => layer.approver_user_id).filter(Boolean) as string[];
-      const { data: employeeRows, error: employeeError } = userIds.length
-        ? await admin.from("hr_employees").select("id, user_id").in("user_id", userIds).neq("status", "deleted")
+      const { data: approverProfiles, error: profileError } = userIds.length
+        ? await admin.from("profiles").select("id, email").in("id", userIds).eq("status", "active")
+        : { data: [], error: null };
+      if (profileError) throw profileError;
+      const emails = (approverProfiles || []).map((profile: any) => String(profile.email || "").trim().toLowerCase()).filter(Boolean);
+      const { data: employeeRows, error: employeeError } = emails.length
+        ? await admin.from("hr_employees").select("id, email").eq("organization_id", scope.organizationId).in("email", emails).neq("status", "deleted")
         : { data: [], error: null };
       if (employeeError) throw employeeError;
-      const employeeByUser = new Map((employeeRows || []).map((employee: any) => [employee.user_id, employee.id]));
+      const employeeByEmail = new Map((employeeRows || []).map((employee: any) => [String(employee.email || "").trim().toLowerCase(), employee.id]));
+      const profileEmailByUser = new Map((approverProfiles || []).map((profile: any) => [profile.id, String(profile.email || "").trim().toLowerCase()]));
       const insertResult = await admin.from("employee_attendance_policy_layers").insert(incomingLayers.map((layer) => ({
         policy_id: policyId,
         organization_id: scope.organizationId,
@@ -255,7 +274,7 @@ export async function PUT(request: Request) {
         level_sequence: layer.level_sequence,
         stage_name: layer.stage_name,
         approver_user_id: layer.approver_user_id,
-        approver_employee_id: employeeByUser.get(layer.approver_user_id) || null,
+        approver_employee_id: employeeByEmail.get(profileEmailByUser.get(layer.approver_user_id) || "") || null,
         status: "active",
         created_by: auth.user.id,
         created_by_name: actorName(auth.user),
@@ -300,6 +319,10 @@ export async function PUT(request: Request) {
       const editorInsert = await admin.from("employee_attendance_post_lock_editors").insert(editorRows);
       if (editorInsert.error) throw editorInsert.error;
     }
+
+    // Disposable HR/Labour runs may delete only rows recorded in their exact
+    // manifest. Track the policy immediately after the supported write.
+    await trackHrLabourRecordIfActive(admin, scope.organizationId, "employee_attendance_policies", policyId);
 
     await insertErpAuditLog(admin, auth.user, {
       organizationId: scope.organizationId,

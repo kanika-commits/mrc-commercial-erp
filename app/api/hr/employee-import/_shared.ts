@@ -6,6 +6,7 @@ import {
   applyOrganizationScope,
   loadActorOrganizationScope,
 } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 export function adminClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -20,7 +21,12 @@ export function jsonError(message: string, status = 400) {
 }
 
 export async function requireImportPermission(request: Request, action: string) {
-  return requirePermission(request, HR_EMPLOYEE_IMPORT_MODULE, action);
+  const auth = await requirePermission(request, HR_EMPLOYEE_IMPORT_MODULE, action);
+  if ("response" in auth) return auth;
+  const admin = adminClient();
+  const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+  if (!tenant) return { response: NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 }) } as const;
+  return Object.assign(auth, { __trustedOrganizationId: tenant.organizationId });
 }
 
 export function actorName(auth: ServerPermissionContext) {
@@ -42,6 +48,9 @@ export async function loadBatchForActor(
     .from("employee_import_batches")
     .select("*")
     .eq("id", batchId);
+
+  const trustedOrganizationId = (auth as ServerPermissionContext & { __trustedOrganizationId?: string }).__trustedOrganizationId;
+  if (trustedOrganizationId) query = query.eq("organization_id", trustedOrganizationId);
 
   const scopedQuery = applyOrganizationScope(query, organizationScope);
   if (!scopedQuery) {

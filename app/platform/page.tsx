@@ -1,0 +1,13 @@
+"use client";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { supabase } from "@/lib/supabase";
+import PlatformShell from "./PlatformShell";
+
+export default function PlatformPage() {
+  const [data, setData] = useState<any>(null); const [error, setError] = useState("");
+  useEffect(() => { void (async () => { const { data: { session } } = await supabase.auth.getSession(); const response = await fetch("/api/platform/overview", { headers: { Authorization: `Bearer ${session?.access_token || ""}` } }); const value = await response.json(); if (!response.ok) setError(value.error || "Platform Owner access required."); else setData(value); })(); }, []);
+  return <PlatformShell><header className="mb-8"><p className="text-sm font-semibold text-slate-500">SITEQUBE PLATFORM</p><h1 className="mt-2 text-3xl font-semibold tracking-tight">Platform overview</h1><p className="mt-2 text-slate-500">Organizations, domains, and tenant module configuration.</p></header>{error ? <ErrorBox message={error} /> : !data ? <Loading /> : <><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{[["Organizations", data.metrics.organizations], ["Managed organizations", data.organizations.filter((o: any) => o.entitlementMode === "Managed").length], ["Configured domains", data.metrics.configuredDomains], ["Legacy organizations", data.organizations.filter((o: any) => o.entitlementMode !== "Managed").length]].map(([label, value]) => <div key={label} className="rounded-xl border bg-white p-5 shadow-sm"><p className="text-sm text-slate-500">{label}</p><p className="mt-3 text-3xl font-semibold">{value}</p></div>)}</div><section className="mt-8 rounded-xl border bg-white p-5 shadow-sm"><div className="flex items-center justify-between"><h2 className="text-lg font-semibold">Organizations</h2><Link href="/platform/organizations" className="text-sm font-semibold hover:underline">View all</Link></div><div className="mt-5 space-y-3">{data.organizations.slice(0, 5).map((org: any) => <Link key={org.id} href={`/platform/organizations/${org.id}`} className="flex flex-col gap-2 rounded-lg border p-4 hover:border-slate-400 sm:flex-row sm:items-center sm:justify-between"><span className="font-semibold">{org.name}</span><span className="text-sm text-slate-500">{org.code || "No organization code"} · {org.domainStatus}</span></Link>)}</div></section></>}</PlatformShell>;
+}
+function Loading() { return <div className="rounded-xl border bg-white p-8 text-sm text-slate-500">Loading platform metadata...</div>; }
+function ErrorBox({ message }: { message: string }) { return <div className="rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-700">{message}</div>; }

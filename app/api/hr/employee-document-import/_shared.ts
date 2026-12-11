@@ -15,6 +15,7 @@ import {
   normalizeText,
   summarizeDocumentImportRows,
 } from "@/lib/hr/employeeDocumentImport";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 export function adminClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -28,7 +29,12 @@ export function jsonError(message: string, status = 400) {
 }
 
 export async function requireDocumentImportPermission(request: Request, action: string) {
-  return requirePermission(request, HR_EMPLOYEE_DOCUMENT_IMPORT_MODULE, action);
+  const auth = await requirePermission(request, HR_EMPLOYEE_DOCUMENT_IMPORT_MODULE, action);
+  if ("response" in auth) return auth;
+  const admin = adminClient();
+  const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+  if (!tenant) return { response: NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 }) } as const;
+  return Object.assign(auth, { __trustedOrganizationId: tenant.organizationId });
 }
 
 export function actorName(auth: ServerPermissionContext) {
@@ -54,6 +60,9 @@ export async function loadScopedBatch(
     .select("*")
     .eq("id", batchId);
 
+  const trustedOrganizationId = (auth as ServerPermissionContext & { __trustedOrganizationId?: string }).__trustedOrganizationId;
+  if (trustedOrganizationId) query = query.eq("organization_id", trustedOrganizationId);
+
   const scopedQuery = applyOrganizationScope(query, organizationScope);
   if (!scopedQuery) return { response: jsonError("Document import batch was not found.", 404) } as const;
   query = scopedQuery;
@@ -71,6 +80,7 @@ export async function validateSelectedSite(
   siteId: string,
 ) {
   const organizationScope = await loadActorOrganizationScope(admin, auth);
+  const trustedOrganizationId = (auth as ServerPermissionContext & { __trustedOrganizationId?: string }).__trustedOrganizationId;
   if (!companyId) return { error: "Company is required.", status: 400 } as const;
   if (!siteId) return { error: "Site is required.", status: 400 } as const;
 
@@ -85,6 +95,9 @@ export async function validateSelectedSite(
   if (!site) return { error: "Selected site was not found.", status: 404 } as const;
   if (!isInOrganizationScope(organizationScope, company.organization_id)) {
     return { error: "Selected company is not available for this organization.", status: 403 } as const;
+  }
+  if (trustedOrganizationId && company.organization_id !== trustedOrganizationId) {
+    return { error: "Selected company is not available for this tenant.", status: 403 } as const;
   }
   if (site.organization_id !== company.organization_id) {
     return { error: "Selected site is not available for this company.", status: 403 } as const;
@@ -237,6 +250,19 @@ export async function validateRowsForBatch(
 
     return {
       id: row.id,
+      batch_id: batch.id,
+      organization_id: batch.organization_id,
+      source_sheet_name: row.source_sheet_name,
+      source_row_number: row.source_row_number,
+      source_column: row.source_column,
+      source_cell_value: row.source_cell_value,
+      source_drive_url: row.source_drive_url,
+      document_type: row.document_type,
+      employee_code: row.employee_code,
+      employee_name: row.employee_name,
+      source_site: row.source_site,
+      document_metadata: row.document_metadata,
+      execution_status: row.execution_status,
       matched_employee_id: employee?.id || null,
       drive_file_id: driveFileId || null,
       validation_status: errors.length > 0 ? "invalid" : "ready",

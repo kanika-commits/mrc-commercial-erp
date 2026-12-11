@@ -1,10 +1,8 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { requireAnyPermission } from "@/lib/serverPermissions";
-import {
-  isInOrganizationScope,
-  loadActorOrganizationScope,
-} from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
+import { verifyWorkOrderDriveDocument } from "@/lib/workOrderDocumentLifecycle.server";
 import { resolveWorkOrderStorage, assertOrganizationDocumentScope } from "@/lib/platformOrganizationStorage";
 
 const DOCUMENT_BUCKET = "work-order-documents";
@@ -22,30 +20,6 @@ function adminClient() {
   }
 
   return createClient(supabaseUrl, serviceRoleKey);
-}
-
-async function requireUser(request: Request) {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
-  const token = request.headers.get("authorization")?.replace("Bearer ", "");
-
-  if (!token) {
-    return { error: "Missing auth token.", status: 401 };
-  }
-
-  const authClient = createClient(supabaseUrl, anonKey);
-  const {
-    data: { user },
-    error,
-  } = await authClient.auth.getUser(token);
-
-  if (error) throw error;
-
-  if (!user) {
-    return { error: "User not found.", status: 401 };
-  }
-
-  return { user };
 }
 
 function normalizeStoragePath(document: any) {
@@ -102,10 +76,13 @@ export async function GET(request: Request) {
     }
 
     const admin = adminClient();
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
     const { data: workOrders, error: workOrdersError } = await admin
       .from("work_orders")
       .select("id, organization_id")
-      .in("id", workOrderIds);
+      .in("id", workOrderIds)
+      .eq("organization_id", tenant.organizationId);
 
     if (workOrdersError) throw workOrdersError;
 
@@ -116,19 +93,6 @@ export async function GET(request: Request) {
       );
     }
 
-    const organizationScope = await loadActorOrganizationScope(admin, auth);
-    const outOfScope = (workOrders || []).some(
-      (workOrder) =>
-        !isInOrganizationScope(organizationScope, workOrder.organization_id)
-    );
-
-    if (outOfScope) {
-      return NextResponse.json(
-        { error: "You do not have access to this organization." },
-        { status: 403 }
-      );
-    }
-
     const storageByOrganization = new Map<string, Awaited<ReturnType<typeof resolveWorkOrderStorage>>>();
     for (const workOrder of workOrders || []) storageByOrganization.set(workOrder.organization_id, await resolveWorkOrderStorage(admin, workOrder.organization_id));
 
@@ -136,6 +100,7 @@ export async function GET(request: Request) {
       .from("work_order_documents")
       .select("id, organization_id, work_order_id, file_name, file_url, file_path, uploaded_at, drive_sync_key")
       .in("work_order_id", workOrderIds)
+      .eq("organization_id", tenant.organizationId)
       .order("uploaded_at", { ascending: false });
 
     if (error) throw error;
@@ -146,6 +111,11 @@ export async function GET(request: Request) {
         if (!storageMode) throw new Error("Work Order storage configuration could not be resolved.");
         if (storageMode.mode === "configured") assertOrganizationDocumentScope(document.organization_id, document.organization_id, storageMode.config.organization_id);
         if (isGoogleDriveUrl(document.file_url)) {
+          await verifyWorkOrderDriveDocument(
+            document.organization_id,
+            document.file_url,
+            document.file_path,
+          );
           if (storageMode.mode === "configured") throw new Error("Configured Supabase Storage Work Orders cannot use a Drive document.");
           return {
             ...document,
@@ -160,7 +130,7 @@ export async function GET(request: Request) {
 
         if (path) {
           const { data, error: signedError } = await admin.storage
-            .from(storageMode.mode === "configured" ? "organization-work-order-documents" : DOCUMENT_BUCKET)
+            .from(DOCUMENT_BUCKET)
             .createSignedUrl(path, 60 * 10);
 
           signed_url = data?.signedUrl || null;

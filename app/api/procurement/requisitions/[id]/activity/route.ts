@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError, REQUISITION_MODULE, requireProcurementPermission, text } from "@/lib/serverProcurementAccess";
+import { adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError, REQUISITION_MODULE, text } from "@/lib/serverProcurementAccess";
+import { requirePurchaseOrderPermission } from "@/lib/serverPurchaseOrderAccess";
 
 function actor(row: any) {
   return { name: text(row.actor_name || row.acted_by_name || row.approver_name_snapshot) || null, email: text(row.actor_email || row.acted_by_email || row.approver_email_snapshot) || null };
@@ -146,15 +147,15 @@ function dedupe(entries: any[]) {
 
 export async function GET(request: Request, context: { params: Promise<any> }) {
   try {
-    const auth = await requireProcurementPermission(request, REQUISITION_MODULE, "view");
+    const auth = await requirePurchaseOrderPermission(request, REQUISITION_MODULE, "view");
     if ("response" in auth) return auth.response;
     const { id } = await context.params;
     const admin = adminClient();
-    let query = applyOrganizationAccess(admin.from("purchase_requisitions").select("id, organization_id, company_id, site_id, requisition_number").eq("id", id).neq("status", "deleted").maybeSingle(), auth);
+    let query = applyOrganizationAccess(admin.from("purchase_requisitions").select("id, organization_id, company_id, site_id, requisition_number").eq("id", id).neq("status", "deleted"), auth);
     if (!query) return jsonError("Requisition was not found.", 404);
     query = applyCompanySiteAccess(query, auth);
     if (!query) return jsonError("Requisition was not found.", 404);
-    const { data: row, error: rowError } = await query;
+    const { data: row, error: rowError } = await query.maybeSingle();
     if (rowError) throw rowError;
     if (!row) return jsonError("Requisition was not found.", 404);
 
@@ -164,7 +165,7 @@ export async function GET(request: Request, context: { params: Promise<any> }) {
       admin.from("purchase_requisition_approval_steps").select("*").eq("requisition_id", id).neq("status", "pending"),
       admin.from("purchase_requisition_events").select("*").eq("requisition_id", id),
       admin.from("purchase_requisition_items").select("line_key, item_name_snapshot, item_code_snapshot").eq("requisition_id", id),
-      admin.from("purchase_requisition_documents").select("id, requisition_item_line_key, original_file_name, status").eq("requisition_id", id),
+      admin.from("purchase_requisition_documents").select("id, organization_id, requisition_item_line_key, original_file_name, status").eq("organization_id", row.organization_id).eq("requisition_id", id),
     ]);
     for (const result of [activityResult, lineStepsResult, parentStepsResult, eventResult, itemResult, documentResult]) if (result.error) throw result.error;
 

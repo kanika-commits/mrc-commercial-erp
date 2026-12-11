@@ -4,7 +4,7 @@ import {
   jsonError,
   loadScopedWorker,
   loadLabourTransferAttendanceBlocker,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   type LabourAccess,
   validateTrade,
 } from "@/app/api/labour/_shared";
@@ -97,7 +97,7 @@ async function validateCommercialWorkOrderForContractor(access: LabourAccess, in
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, "labour_workers", "change_deployment");
+    const access = await requireLabourTenantPermission(request, "labour_workers", "change_deployment");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const worker = await loadScopedWorker(access, id);
@@ -114,6 +114,12 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const labourTradeId = text(payload.labour_trade_id) || text(payload.trade_id);
     const contractorProfileId = text(payload.contractor_profile_id) || worker.current_contractor_profile_id;
     const isReactivation = worker.status === "inactive";
+
+    // Reactivation uses the same narrowly scoped Labour Manage permission as
+    // MRC; tenant/company/site/work-order validation below remains mandatory.
+    if (isReactivation && !access.auth.permissions?.some((permission: any) => permission.allowed === true && ((permission.module_code === "*" && permission.action_code === "*") || (permission.module_code === "labour_workers" && permission.action_code === "change_deployment")))) {
+      return jsonError("Labour Manage permission is required to reactivate an inactive labourer.", 403);
+    }
 
     if (!companyId || !siteId || !effectiveFrom) return jsonError("Company, site and effective date are required.");
     if (isReactivation && !contractorProfileId) return jsonError("Contractor is required to reactivate a labourer.");
@@ -249,6 +255,17 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       deployment_reason: deploymentReason,
     };
 
+    const rateChange = payload.rate_change && typeof payload.rate_change === "object" ? payload.rate_change : null;
+    const rateBase = rateChange ? Number(rateChange.base_rate) : null;
+    const rateEffectiveFrom = rateChange ? text(rateChange.effective_from) : null;
+    const rateReason = rateChange ? text(rateChange.reason) : null;
+    if (rateChange) {
+      if (commercialModel !== "daily_wage") return jsonError("Combined assignment and rate changes require a Daily Wage deployment.");
+      if (rateBase === null || !Number.isSafeInteger(rateBase) || rateBase <= 0) return jsonError("New Daily Rate must be a positive whole rupee amount.");
+      if (!rateEffectiveFrom || rateEffectiveFrom !== effectiveFrom) return jsonError("The wage-rate effective date must match the assignment effective date.");
+      if (!rateReason || rateReason.length < 10) return jsonError("Rate change reason must be at least 10 characters.");
+    }
+
     const rpcName = isReactivation ? "reactivate_labour_deployment" : "transfer_labour_deployment";
     const rpcArgs = {
       p_worker_id: id,
@@ -269,22 +286,33 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       p_actor_id: access.auth.user.id,
       p_actor_name: access.auth.user.user_metadata?.full_name || access.auth.user.user_metadata?.name || access.auth.user.email || "Unknown User",
       p_actor_email: access.auth.user.email || null,
-      ...(isReactivation ? { p_labour_trade_id: insertPayload.labour_trade_id } : {}),
+      // The atomic assignment + rate function requires the trade even for an
+      // already-active worker. Reactivation uses the same argument as well.
+      ...(isReactivation || rateChange ? { p_labour_trade_id: insertPayload.labour_trade_id } : {}),
     };
-    const { data, error } = await access.admin.rpc(rpcName, rpcArgs);
+    const combinedRpcArgs = {
+      ...rpcArgs,
+      p_rate_base: rateChange ? (rateBase as number) : null,
+      p_rate_effective_from: rateEffectiveFrom,
+      p_rate_reason: rateReason,
+    };
+    const { data, error } = await access.admin.rpc(rateChange ? "save_labour_manage_work_atomic" : rpcName, rateChange ? combinedRpcArgs : rpcArgs);
     if (error) throw error;
     const deploymentId = Array.isArray(data) ? data[0] : data;
 
-    if (insertPayload.labour_trade_id && !isReactivation) {
+    if (insertPayload.labour_trade_id && !isReactivation && !rateChange) {
       const { error: categoryUpdateError } = await access.admin
         .from("labour_deployments")
         .update({ labour_trade_id: insertPayload.labour_trade_id })
-        .eq("id", deploymentId);
+        .eq("id", deploymentId)
+        .eq("organization_id", worker.organization_id)
+        .eq("labour_worker_id", id);
       if (categoryUpdateError) throw categoryUpdateError;
       const { error: workerCategoryError } = await access.admin
         .from("labour_workers")
         .update({ labour_trade_id: insertPayload.labour_trade_id })
-        .eq("id", id);
+        .eq("id", id)
+        .eq("organization_id", worker.organization_id);
       if (workerCategoryError) throw workerCategoryError;
     }
 
@@ -301,7 +329,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       description: isReactivation
         ? `Reactivated labourer ${worker.labour_code}.`
         : openDeployment ? "Transferred labourer to a new deployment." : "Created labour deployment.",
-      newValues: insertPayload,
+      newValues: rateChange ? { deployment: insertPayload, wage_rate: rateChange } : insertPayload,
     } as any);
 
     return NextResponse.json({ deployment_id: deploymentId });

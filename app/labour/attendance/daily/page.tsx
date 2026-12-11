@@ -240,6 +240,11 @@ export default function LabourDailyAttendancePage() {
     rowRequestRef.current = requestId;
     const controller = new AbortController();
     rowAbortRef.current = controller;
+    let timedOut = false;
+    const timeoutId = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 15_000);
     setSubmitSuccessMessage("");
     setMessage("");
     setSubmitError("");
@@ -293,9 +298,15 @@ export default function LabourDailyAttendancePage() {
       setPolicy(payload.policy || null);
       setDirtyWorkerIds(new Set());
     } catch (loadError: any) {
-      if (loadError?.name === "AbortError") return;
+      if (loadError?.name === "AbortError") {
+        if (timedOut && requestId === rowRequestRef.current) {
+          setMessage("Attendance load timed out. Check the authenticated server response before retrying.");
+        }
+        return;
+      }
       setMessage(loadError.message || "Could not load attendance.");
     } finally {
+      window.clearTimeout(timeoutId);
       if (requestId === rowRequestRef.current) setRowLoading(false);
     }
   }

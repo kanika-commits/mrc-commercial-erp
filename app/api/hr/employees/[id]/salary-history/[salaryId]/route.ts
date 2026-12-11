@@ -13,6 +13,7 @@ import {
   type SalaryRevisionType,
 } from "@/lib/hr/salaryHistory";
 import { insertErpAuditLog } from "@/lib/serverAudit";
+import { requireHrTenantPermission } from "../../../_shared";
 
 const SALARY_MODULE_CODE = "hr_salary";
 const validRevisionTypes = new Set(SALARY_REVISION_TYPES.map((type) => type.code));
@@ -64,7 +65,8 @@ async function loadActorAssignments(admin: ReturnType<typeof adminClient>, userI
   };
 }
 
-async function canAccessEmployee(admin: ReturnType<typeof adminClient>, auth: ServerPermissionContext, employee: any) {
+async function canAccessEmployee(admin: ReturnType<typeof adminClient>, auth: ServerPermissionContext, employee: any, trustedOrganizationId?: string | null) {
+  if (trustedOrganizationId && employee.organization_id !== trustedOrganizationId) return false;
   const organizationScope = await loadActorOrganizationScope(admin, auth);
 
   if (!isInOrganizationScope(organizationScope, employee.organization_id)) return false;
@@ -77,17 +79,18 @@ async function canAccessEmployee(admin: ReturnType<typeof adminClient>, auth: Se
   return true;
 }
 
-async function loadAccessibleEmployee(admin: ReturnType<typeof adminClient>, auth: ServerPermissionContext, id: string) {
+async function loadAccessibleEmployee(admin: ReturnType<typeof adminClient>, auth: ServerPermissionContext, id: string, trustedOrganizationId?: string | null) {
   const { data: employee, error } = await admin
     .from("hr_employees")
     .select("id, organization_id, company_id, site_id")
     .eq("id", id)
+    .eq("organization_id", trustedOrganizationId)
     .neq("status", "deleted")
     .maybeSingle();
 
   if (error) throw error;
   if (!employee) return { response: jsonError("Employee was not found.", 404) } as const;
-  if (!(await canAccessEmployee(admin, auth, employee))) {
+  if (!(await canAccessEmployee(admin, auth, employee, trustedOrganizationId))) {
     return { response: jsonError("You do not have access to this employee.", 403) } as const;
   }
 
@@ -117,12 +120,13 @@ function salarySnapshot(row: Record<string, unknown> | null | undefined) {
   return snapshot;
 }
 
-async function loadSalaryRow(admin: ReturnType<typeof adminClient>, employeeId: string, salaryId: string) {
+async function loadSalaryRow(admin: ReturnType<typeof adminClient>, employeeId: string, salaryId: string, trustedOrganizationId?: string | null) {
   const { data, error } = await admin
     .from("employee_salary_history")
     .select("*")
     .eq("id", salaryId)
     .eq("employee_id", employeeId)
+    .eq("organization_id", trustedOrganizationId)
     .maybeSingle();
 
   if (error) throw error;
@@ -135,17 +139,16 @@ export async function PUT(
   context: { params: Promise<{ id: string; salaryId: string }> },
 ) {
   try {
-    const auth = await requirePermission(request, SALARY_MODULE_CODE, "edit");
-    if ("response" in auth) return auth.response;
+    const access = await requireHrTenantPermission(request, SALARY_MODULE_CODE, "edit");
+    if ("response" in access) return access.response;
+    const { auth, admin, tenant } = access;
 
     const { id, salaryId } = await context.params;
     const payload = await request.json().catch(() => ({}));
-    const admin = adminClient();
-
-    const employeeResult = await loadAccessibleEmployee(admin, auth, id);
+    const employeeResult = await loadAccessibleEmployee(admin, auth, id, tenant.organizationId);
     if ("response" in employeeResult) return employeeResult.response;
 
-    const salaryResult = await loadSalaryRow(admin, id, salaryId);
+    const salaryResult = await loadSalaryRow(admin, id, salaryId, tenant.organizationId);
     if ("response" in salaryResult) return salaryResult.response;
 
     const revisionType = textValue(payload.revision_type) as SalaryRevisionType | null;
@@ -185,6 +188,7 @@ export async function PUT(
       .from("employee_salary_history")
       .update(updateValues)
       .eq("id", salaryId)
+      .eq("organization_id", tenant.organizationId)
       .select("*")
       .single();
 
@@ -217,16 +221,15 @@ export async function DELETE(
   context: { params: Promise<{ id: string; salaryId: string }> },
 ) {
   try {
-    const auth = await requirePermission(request, SALARY_MODULE_CODE, "delete");
-    if ("response" in auth) return auth.response;
+    const access = await requireHrTenantPermission(request, SALARY_MODULE_CODE, "delete");
+    if ("response" in access) return access.response;
+    const { auth, admin, tenant } = access;
 
     const { id, salaryId } = await context.params;
-    const admin = adminClient();
-
-    const employeeResult = await loadAccessibleEmployee(admin, auth, id);
+    const employeeResult = await loadAccessibleEmployee(admin, auth, id, tenant.organizationId);
     if ("response" in employeeResult) return employeeResult.response;
 
-    const salaryResult = await loadSalaryRow(admin, id, salaryId);
+    const salaryResult = await loadSalaryRow(admin, id, salaryId, tenant.organizationId);
     if ("response" in salaryResult) return salaryResult.response;
 
     if (salaryResult.salary.status === "current") {
@@ -236,7 +239,8 @@ export async function DELETE(
     const { error } = await admin
       .from("employee_salary_history")
       .delete()
-      .eq("id", salaryId);
+      .eq("id", salaryId)
+      .eq("organization_id", tenant.organizationId);
 
     if (error) throw error;
 

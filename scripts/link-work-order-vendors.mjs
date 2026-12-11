@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
+import { assertRestrictedMultiTenantScriptDisabled } from "./lib/restricted-multitenant-script.mjs";
 
 const DEFAULT_ROLE = "Main Contractor";
 
@@ -534,6 +535,7 @@ async function applyReadyRows(supabase, results) {
 }
 
 async function main() {
+  assertRestrictedMultiTenantScriptDisabled("link-work-order-vendors");
   const args = parseArgs(process.argv.slice(2));
   loadEnv();
   const supabase = adminClient();

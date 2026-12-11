@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { requirePermission } from "@/lib/serverPermissions";
 import {
   adminClient,
   jsonError,
   loadClaimForAccess,
   MODULE_CODE,
+  requireReimbursementPermission,
 } from "../../_shared";
 
 export async function GET(
@@ -12,7 +12,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await requirePermission(request, MODULE_CODE, "view");
+    const auth = await requireReimbursementPermission(request, "view");
     if ("response" in auth) return auth.response;
 
     const { id } = await context.params;
@@ -27,6 +27,7 @@ export async function GET(
       .from("reimbursement_status_history")
       .select("id, reimbursement_claim_id, from_status, to_status, action, remarks, changed_by, changed_by_name, changed_by_email, changed_at")
       .eq("reimbursement_claim_id", id)
+      .eq("organization_id", claimResult.claim.organization_id)
       .order("changed_at", { ascending: true });
 
     if (error) throw error;

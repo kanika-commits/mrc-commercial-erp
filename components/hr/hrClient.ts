@@ -39,7 +39,9 @@ export async function apiFetchWithToken(
   }
   let response: Response;
   try {
-    response = await fetch(path, { ...init, headers, signal: controller.signal });
+    // Control-plane catalog and assignment responses must never be served from
+    // a stale browser/Next cache after a Platform Owner change.
+    response = await fetch(path, { ...init, cache: "no-store", headers, signal: controller.signal });
   } catch (error: any) {
     if (error?.name === "AbortError") throw new Error("Request timed out. Please try again.");
     throw error;
@@ -49,9 +51,14 @@ export async function apiFetchWithToken(
   const raw = await response.text();
   let result: any = {};
   try { result = raw ? JSON.parse(raw) : {}; } catch { result = { error: response.status === 413 ? "Attachment is too large to upload." : raw || "Request failed." }; }
+  if (path.includes("/api/hr/attendance/approval-groups") && path.includes("metadata_only=true")) {
+    console.info("[hr_api_fetch]", JSON.stringify({ status: response.status, content_type: response.headers.get("content-type"), raw_length: raw.length, result_keys: Object.keys(result || {}), sites_type: typeof result?.sites, sites_is_array: Array.isArray(result?.sites), sites_keys: result?.sites && typeof result.sites === "object" ? Object.keys(result.sites) : [] }));
+  }
 
   if (!response.ok) {
-    throw new Error(result.error || (response.status === 413 ? "Attachment is too large to upload." : "Request failed."));
+    const error = new Error(result.error || (response.status === 413 ? "Attachment is too large to upload." : "Request failed."));
+    Object.assign(error, result);
+    throw error;
   }
 
   return result;
@@ -70,11 +77,11 @@ export function formatDate(value: string | null | undefined) {
   if (!value) return "-";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleDateString("en-IN", {
+  return new Intl.DateTimeFormat("en-IN", {
     day: "2-digit",
     month: "short",
     year: "numeric",
-  });
+  }).format(date).replaceAll(" ", "-");
 }
 
 export function labelize(value: string | null | undefined) {

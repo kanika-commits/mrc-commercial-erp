@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { requirePermission } from "@/lib/serverPermissions";
 import { syncApprovedReimbursementToDrive } from "../../_driveSync";
 import {
   adminClient,
@@ -8,6 +7,7 @@ import {
   jsonError,
   loadClaimForAccess,
   MODULE_CODE,
+  requireReimbursementPermission,
   normalizeStatus,
   userName,
   withComputedAmounts,
@@ -18,7 +18,7 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await requirePermission(request, MODULE_CODE, "approve");
+    const auth = await requireReimbursementPermission(request, "approve");
     if ("response" in auth) return auth.response;
 
     const { id } = await context.params;
@@ -83,6 +83,8 @@ export async function POST(
       remarks: null,
     });
 
+    // Approval is independent of document archiving. Drive sync is best-effort
+    // and records its own failed state for a later retry.
     await syncApprovedReimbursementToDrive(admin, data);
 
     return NextResponse.json({ reimbursement: withComputedAmounts(data) });

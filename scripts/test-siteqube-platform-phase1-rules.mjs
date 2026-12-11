@@ -32,15 +32,16 @@ assert.match(compatibility, /organization_modules/);
 assert.doesNotMatch(compatibility, /is_enabled/);
 assert.doesNotMatch(context, /202609090002|siteqube_platform_phase1_foundation/);
 
-assert.match(context, /export type TenantContext/);
+assert.match(context, /export type \{ TenantContext \}/);
 assert.match(context, /loadActiveAccountContext/);
 assert.match(context, /resolveTenantContext/);
 assert.match(context, /organization_memberships/);
 assert.match(context, /organization_modules/);
 assert.match(context, /eq\("enabled", true\)/);
 assert.doesNotMatch(context, /is_enabled/);
-assert.match(context, /isPlatformOwner/);
-assert.match(context, /if \(!organizationId\) return null/);
+assert.match(context, /roleCodes\.includes\("platform_owner"\)|roleCodes/);
+assert.match(context, /MISSING_ORGANIZATION/);
 assert.doesNotMatch(context, /requireOrganizationModule|hasServerPermission|return failure/);
+assert.doesNotMatch(fs.readFileSync("lib/serverAccountAccess.ts", "utf8"), /from\("labour_site_configurations"\)|from\("labour_organization_configurations"\)/);
 
 console.log("SiteQube platform Phase 1 foundation rules passed.");

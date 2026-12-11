@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { loadActiveAccountContext } from "@/lib/serverAccountAccess";
+import { resolveTenantContext } from "@/lib/serverTenantContext";
+import { TenantContextError } from "@/lib/tenantContextContract";
+import { trustedRequestHost } from "@/lib/tenantHostname";
 
 export async function GET(request: Request) {
   try {
@@ -31,13 +34,66 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: "User not found." }, { status: 401 });
     }
 
-    const accountContext = await loadActiveAccountContext(adminClient, user);
+    const initialAccountContext = await loadActiveAccountContext(adminClient, user);
+    if ("response" in initialAccountContext) return initialAccountContext.response;
+
+    let organizationId: string | undefined;
+    let tenantContext = null;
+    const hostname = trustedRequestHost(request);
+    const domainResult = await adminClient
+      .from("organization_domains")
+      .select("organization_id, status")
+      .eq("hostname", hostname)
+      .eq("status", "active")
+      .maybeSingle();
+    if (domainResult.error) throw domainResult.error;
+    organizationId = domainResult.data?.organization_id || undefined;
+    if (!organizationId && !initialAccountContext.isGlobalAccess) return NextResponse.json({ error: "Workspace unavailable." }, { status: 404 });
+
+    if (organizationId) {
+      try {
+        tenantContext = await resolveTenantContext(adminClient, user, { organizationId, contextSource: "hostname" });
+      } catch (error) {
+        if (error instanceof TenantContextError) {
+          return NextResponse.json({ error: "This account is not a member of the workspace for this hostname. Ask a Platform Owner to add the account to this organization." }, { status: 403 });
+        }
+        throw error;
+      }
+    }
+    if (organizationId && !tenantContext) {
+      return NextResponse.json({ error: "This account is not a member of the workspace for this hostname. Ask a Platform Owner to add the account to this organization." }, { status: 403 });
+    }
+
+    const accountContext = organizationId
+      ? await loadActiveAccountContext(adminClient, user, { organizationId })
+      : initialAccountContext;
 
     if ("response" in accountContext) {
       return accountContext.response;
     }
 
-    return NextResponse.json(accountContext);
+    return NextResponse.json({
+      ...accountContext,
+      organizations: tenantContext?.organizationId ? [tenantContext.organizationId] : accountContext.organizations,
+      companies: tenantContext ? tenantContext.companyAccess : accountContext.companies,
+      sites: tenantContext ? tenantContext.siteAccess : accountContext.sites,
+      enabledModules: tenantContext ? tenantContext.enabledModules : accountContext.enabledModules,
+      tenantContext: tenantContext || {
+        organizationId: null,
+        organizationSlug: null,
+        userId: user.id,
+        roleCodes: accountContext.roleCodes,
+        permissions: accountContext.permissions,
+        membershipStatus: null,
+        membershipType: null,
+        isPlatformOwner: true,
+        scope: "platform",
+        contextSource: "control-plane",
+        enabledModules: [],
+        siteAccess: [],
+        companyAccess: [],
+      },
+    });
   } catch (error: any) {
     return NextResponse.json(
       { error: error.message || "Failed to load user access." },

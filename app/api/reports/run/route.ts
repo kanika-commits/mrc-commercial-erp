@@ -6,9 +6,11 @@ import {
 } from "@/lib/serverPermissions";
 import {
   applyOrganizationScope,
+  isInOrganizationScope,
   isGlobalScope,
   loadActorOrganizationScope,
 } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 import {
   WORK_ORDER_CHART_GROUP_LIMIT,
   WORK_ORDER_DATASET_CODE,
@@ -94,11 +96,12 @@ function title(value: unknown) {
     .join(" ");
 }
 
-async function loadActorAssignments(admin: ReturnType<typeof adminClient>, userId: string) {
+async function loadActorAssignments(admin: ReturnType<typeof adminClient>, userId: string, organizationId: string) {
   const { data, error } = await admin
     .from("user_access_assignments")
     .select("company_id, site_id")
-    .eq("user_id", userId);
+    .eq("user_id", userId)
+    .eq("organization_id", organizationId);
 
   if (error) throw error;
 
@@ -304,11 +307,11 @@ function fieldMeta(fields: WorkOrderFieldCode[]) {
   return fields.map((field) => WORK_ORDER_FIELDS.find((item) => item.code === field)!);
 }
 
-async function baseQuery(admin: ReturnType<typeof adminClient>, auth: any, filters: Partial<Record<WorkOrderFilterCode, string | string[]>>) {
-  const organizationScope = await loadActorOrganizationScope(admin, auth);
-  const assignments = isGlobalScope(organizationScope)
-    ? { companyIds: [], siteIds: [] }
-    : await loadActorAssignments(admin, auth.user.id);
+function baseQuery(admin: ReturnType<typeof adminClient>, auth: any, filters: Partial<Record<WorkOrderFilterCode, string | string[]>>) {
+  const organizationScope = auth.__trustedOrganizationId
+    ? [auth.__trustedOrganizationId]
+    : auth.__reportOrganizationScope || null;
+  const assignments = auth.__reportAssignments || { companyIds: [], siteIds: [] };
   let query = applyAccessScope(
     admin.from("work_orders").select(WORK_ORDER_COLUMNS, { count: "exact" }),
     organizationScope,
@@ -322,21 +325,21 @@ async function baseQuery(admin: ReturnType<typeof adminClient>, auth: any, filte
 }
 
 async function applyVendorFilter(admin: ReturnType<typeof adminClient>, query: any, vendorIds: string[] | undefined) {
-  if (!vendorIds?.length) return query;
+  if (!vendorIds?.length) return { query };
   const { data, error } = await admin
     .from("work_order_vendors")
     .select("work_order_id")
     .in("vendor_id", vendorIds);
   if (error) throw error;
   const workOrderIds = Array.from(new Set((data || []).map((row: any) => row.work_order_id).filter(Boolean)));
-  if (!workOrderIds.length) return null;
-  return query.in("id", workOrderIds);
+  if (!workOrderIds.length) return { query: null };
+  return { query: query.in("id", workOrderIds) };
 }
 
 async function runTableReport(admin: ReturnType<typeof adminClient>, auth: any, definition: any) {
-  let query = await baseQuery(admin, auth, definition.filters);
+  let query = baseQuery(admin, auth, definition.filters);
   if (!query) return { columns: fieldMeta(definition.selectedFields), rows: [], total: 0, page: definition.page, page_size: definition.pageSize };
-  query = await applyVendorFilter(admin, query, definition.filters.vendor_id);
+  query = (await applyVendorFilter(admin, query, definition.filters.vendor_id)).query;
   if (!query) return { columns: fieldMeta(definition.selectedFields), rows: [], total: 0, page: definition.page, page_size: definition.pageSize };
 
   const from = (definition.page - 1) * definition.pageSize;
@@ -357,9 +360,9 @@ async function runTableReport(admin: ReturnType<typeof adminClient>, auth: any, 
 }
 
 async function runAggregateReport(admin: ReturnType<typeof adminClient>, auth: any, definition: any) {
-  let query = await baseQuery(admin, auth, definition.filters);
+  let query = baseQuery(admin, auth, definition.filters);
   if (!query) return { rows: [], total: 0 };
-  query = await applyVendorFilter(admin, query, definition.filters.vendor_id);
+  query = (await applyVendorFilter(admin, query, definition.filters.vendor_id)).query;
   if (!query) return { rows: [], total: 0 };
 
   const { data, error, count } = await query.limit(5000);
@@ -409,7 +412,22 @@ async function requireReportAccess(request: Request) {
   if (!hasServerPermission(auth, "work_orders", "view")) {
     return { response: jsonError("You do not have permission to view Work Orders.", 403) } as const;
   }
-  return auth;
+  const admin = adminClient();
+  const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+  if (!tenant?.organizationId) return { response: jsonError("Tenant context could not be verified.", 403) } as const;
+  const actorScope = await loadActorOrganizationScope(admin, auth);
+  if (!isInOrganizationScope(actorScope, tenant.organizationId)) {
+    return { response: jsonError("Tenant is outside your organization access.", 403) } as const;
+  }
+  const assignments = isGlobalScope(actorScope)
+    ? { companyIds: [], siteIds: [] }
+    : await loadActorAssignments(admin, auth.user.id, tenant.organizationId);
+  return {
+    ...auth,
+    __trustedOrganizationId: tenant.organizationId,
+    __reportOrganizationScope: actorScope,
+    __reportAssignments: assignments,
+  };
 }
 
 function uniqueOption(rows: Array<{ value: string; label: string }>) {
@@ -423,7 +441,7 @@ function uniqueOption(rows: Array<{ value: string; label: string }>) {
 }
 
 async function loadMetadata(admin: ReturnType<typeof adminClient>, auth: any) {
-  const query = await baseQuery(admin, auth, {});
+  const query = baseQuery(admin, auth, {});
   if (!query) {
     return {
       fields: WORK_ORDER_FIELDS,

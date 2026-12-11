@@ -13,7 +13,7 @@ import {
   UserPlus,
   UsersRound,
 } from "lucide-react";
-import { can, hasGlobalAccess } from "@/lib/accessControl";
+import { can, hasEnabledModule, hasGlobalAccess, isPlatformOwnerControlPlaneModule } from "@/lib/accessControl";
 import { DEFAULT_MODULE_NAVIGATION } from "@/lib/defaultModuleNavigation";
 import { getModuleGroupDisplayName } from "@/lib/moduleDisplayNames";
 import { useAccessContext } from "@/components/AccessContext";
@@ -151,9 +151,10 @@ const toneClasses = {
 export default function ModulesPage() {
   const { access, moduleNavigation, loading } = useAccessContext();
   const permissions = access?.permissions || [];
-  const globalAccess = hasGlobalAccess(access);
+  const tenantScoped = access?.tenantContext?.scope === "organization";
+  const globalAccess = hasGlobalAccess(access) && !tenantScoped;
   const effectiveNavigation =
-    globalAccess && (moduleNavigation.groups || []).length === 0
+    (moduleNavigation.modules || []).length === 0
       ? DEFAULT_MODULE_NAVIGATION
       : moduleNavigation;
   const groups = effectiveNavigation.groups || [];
@@ -169,10 +170,11 @@ export default function ModulesPage() {
 
   const visibleCards = groups
     .filter((group) =>
-      globalAccess ||
+      (globalAccess && modules.some((module) => module.module_group === group.module_code && isPlatformOwnerControlPlaneModule(module.module_code))) ||
       modules.some(
         (module) =>
           module.module_group === group.module_code &&
+          hasEnabledModule(access, module.module_code) &&
           can(permissions, module.module_code, "view")
       )
     )
@@ -191,13 +193,13 @@ export default function ModulesPage() {
       label: "New User",
       href: "/admin/users/new",
       icon: UserPlus,
-      show: globalAccess || can(permissions, "users", "add"),
+      show: globalAccess || (hasEnabledModule(access, "users") && can(permissions, "users", "add")),
     },
     {
       label: "Create Work Order",
       href: "/work-orders/new",
       icon: FilePlus2,
-      show: globalAccess || can(permissions, "work_orders", "add"),
+      show: globalAccess || (hasEnabledModule(access, "work_orders") && can(permissions, "work_orders", "add")),
     },
   ].filter((action) => action.show);
 
@@ -309,7 +311,11 @@ export default function ModulesPage() {
 
               {visibleCards.length === 0 && (
                 <div className="rounded-lg border border-slate-200 bg-white p-6 text-sm text-slate-500">
-                  No modules assigned to your user.
+                  {globalAccess
+                    ? "No modules are available."
+                      : (access?.enabledModules?.length || 0) === 0
+                      ? "No modules are enabled for this organization."
+                      : "No enabled modules are permitted for your user."}
                 </div>
               )}
             </div>

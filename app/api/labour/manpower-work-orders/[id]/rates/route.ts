@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { actorFields, audit, jsonError, requireLabourPermission } from "@/app/api/labour/_shared";
+import { actorFields, audit, jsonError, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { dateText, numberOrNull, rangesOverlap } from "@/lib/labour/v2";
 import { normalizeText } from "@/lib/labour/constants";
 
@@ -9,7 +9,9 @@ function text(value: unknown) {
 }
 
 async function loadMwo(access: any, id: string) {
-  const { data, error } = await access.admin.from("manpower_work_orders").select("*").eq("id", id).maybeSingle();
+  let query = access.admin.from("manpower_work_orders").select("*").eq("id", id);
+  if (Array.isArray(access.organizationScope)) query = query.in("organization_id", access.organizationScope);
+  const { data, error } = await query.maybeSingle();
   if (error) throw error;
   if (!data) return null;
   if (access.organizationScope !== null && !access.organizationScope.includes(data.organization_id)) return null;
@@ -20,7 +22,7 @@ async function loadMwo(access: any, id: string) {
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, "labour_manpower_work_orders", "edit");
+    const access = await requireLabourTenantPermission(request, "labour_manpower_work_orders", "edit");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const mwo = await loadMwo(access, id);
@@ -39,6 +41,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       .from("manpower_work_order_rates")
       .select("effective_from, effective_to, status")
       .eq("manpower_work_order_id", id)
+      .eq("organization_id", mwo.organization_id)
       .eq("labour_trade_id", labourTradeId)
       .neq("status", "cancelled");
     if (existingError) throw existingError;

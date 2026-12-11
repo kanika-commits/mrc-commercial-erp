@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { loadPermissionContext } from "@/lib/serverPermissions";
 import { adminClient } from "@/app/api/approvals/_shared";
 import { insertDeleteAudit } from "@/lib/serverDeleteAudit";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 const text = (value: unknown) => String(value ?? "").trim();
 
@@ -52,10 +53,15 @@ export async function DELETE(
     if (!id) return NextResponse.json({ error: "Work Order id is required." }, { status: 400 });
 
     const admin = adminClient();
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant?.organizationId) {
+      return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    }
     const { data: workOrder, error: workOrderError } = await admin
       .from("work_orders")
       .select("*")
       .eq("id", id)
+      .eq("organization_id", tenant.organizationId)
       .maybeSingle();
     if (workOrderError) throw workOrderError;
     if (!workOrder) return NextResponse.json({ error: "Work Order was not found." }, { status: 404 });

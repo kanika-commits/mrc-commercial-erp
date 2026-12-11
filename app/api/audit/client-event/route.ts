@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { recordAuditEvent } from "@/lib/auditEvent";
 import { hasServerPermission, loadPermissionContext } from "@/lib/serverPermissions";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 const EVENT_TYPES = new Set(["view_page", "view_record", "view_document", "download_document", "export", "print"]);
 
@@ -82,6 +83,11 @@ export async function POST(request: Request) {
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.SUPABASE_SERVICE_ROLE_KEY!,
     );
+    const tenant = await resolveTenantContextForRequest(admin, request, context.user);
+    const authorizedOrganizations = ((context as any).organizations || []) as string[];
+    if (!tenant?.organizationId || !authorizedOrganizations.includes(tenant.organizationId)) {
+      return jsonError("Tenant context could not be verified.", 403);
+    }
     const body = await request.json().catch(() => ({}));
     const eventType = String(body.event_type || "");
     const entityType = String(body.entity_type || "");
@@ -94,7 +100,7 @@ export async function POST(request: Request) {
         return jsonError("You do not have permission to record this activity.", 403);
       }
       await recordAuditEvent(admin, context.user, {
-        organizationId: context.organizations?.length === 1 ? context.organizations[0] : null,
+        organizationId: tenant.organizationId,
         moduleCode: "navigation",
         entityType: "page",
         action: "view_page",

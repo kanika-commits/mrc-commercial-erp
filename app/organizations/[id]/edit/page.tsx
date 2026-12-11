@@ -30,17 +30,12 @@ export default function EditOrganizationPage() {
     setLoading(true);
     setMessage("");
 
-    const { data: org, error } = await supabase
-      .from("organizations")
-      .select("id, name, code, status")
-      .eq("id", id)
-      .single();
-
-    if (error) {
-      setMessage(error.message);
-      setLoading(false);
-      return;
-    }
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) throw new Error("Your session expired. Please log in again.");
+    const response = await fetch(`/api/organizations/${encodeURIComponent(id)}/detail`, { headers: { Authorization: `Bearer ${session.access_token}` } });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Organization was not found.");
+    const org = result.organization;
 
     setForm({
       name: org.name || "",
@@ -48,13 +43,7 @@ export default function EditOrganizationPage() {
       status: org.status || "active",
     });
 
-    const { data: companyData } = await supabase
-      .from("companies")
-      .select("id, company_name, company_code, status")
-      .eq("organization_id", id)
-      .order("company_name");
-
-    setCompanies(sortCompanies(companyData || []));
+    setCompanies(sortCompanies(result.companies || []));
     setLoading(false);
   }
 

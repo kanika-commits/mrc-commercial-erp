@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { audit, jsonError, loadScopedLabourImportBatch, requireLabourPermission } from "@/app/api/labour/_shared";
+import { audit, jsonError, loadScopedLabourImportBatch, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { normalizeLabourImportFilename } from "@/lib/labour/import";
 import { extractGoogleDriveFolderId, googleDriveFolderUrl, listDriveFolderFiles } from "@/src/lib/googleDrive";
 
@@ -18,7 +18,7 @@ function friendlyAccessError(message: string) {
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_workers", "import");
+    const access = await requireLabourTenantPermission(request, "labour_workers", "import");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     if (!payload.batch_id) return jsonError("Batch ID is required.");
@@ -51,7 +51,7 @@ export async function POST(request: Request) {
       .eq("id", payload.batch_id);
     if (sourceError) throw sourceError;
 
-    const folder = await listDriveFolderFiles({ folderId });
+    const folder = await listDriveFolderFiles({ organizationId: batch.organization_id, folderId });
     const filenameCounts = new Map<string, number>();
     for (const file of folder.files || []) {
       const key = normalizeLabourImportFilename(file.file_name);

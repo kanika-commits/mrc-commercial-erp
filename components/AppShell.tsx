@@ -12,6 +12,7 @@ import {
   Home,
   LifeBuoy,
   Menu,
+  MessageCircle,
   Package,
   PanelLeftClose,
   PanelLeftOpen,
@@ -29,7 +30,8 @@ import {
   NotificationCountsProvider,
   type NotificationCounts,
 } from "@/components/NotificationCountsContext";
-import { can, hasGlobalAccess } from "@/lib/accessControl";
+import { can, hasEnabledModule, hasGlobalAccess, isPlatformOwnerControlPlaneModule } from "@/lib/accessControl";
+import { CUSTOMER_HR_NAVIGATION, PLATFORM_OWNER_DESTINATIONS } from "@/lib/navigationRegistry";
 import { recordClientAuditEvent } from "@/lib/clientAudit";
 import { DEFAULT_MODULE_NAVIGATION } from "@/lib/defaultModuleNavigation";
 import {
@@ -143,8 +145,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       })
       .catch(() => {
         if (!cancelled) {
-          setBranding(defaultTenantBranding);
-          setBrandingStatus("fallback");
+          setBrandingStatus("unavailable");
         }
       });
     return () => { cancelled = true; };
@@ -165,19 +166,16 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const brandingContextValue = { branding, status: brandingStatus };
 
   const permissions = access?.permissions || [];
-  const globalAccess = hasGlobalAccess(access);
+  const tenantScoped = access?.tenantContext?.scope === "organization";
+  const globalAccess = hasGlobalAccess(access) && !tenantScoped;
   const effectiveNavigation =
-    globalAccess && (moduleNavigation.groups || []).length === 0
+    (moduleNavigation.modules || []).length === 0
       ? DEFAULT_MODULE_NAVIGATION
       : moduleNavigation;
   const dashboardHref = globalAccess || can(permissions, "dashboard", "view") ? "/" : "/modules";
   const compactSidebar = sidebarCollapsed && !mobileSidebarOpen;
   const labourWorkflow = labourWorkflowForNavigation(labourContext, labourWorkspace);
-  const showStandardLabourWorkflow = isLabourRouteAllowedForAttendanceSystem("labour_attendance", labourWorkflow);
-  const showEngineerLabourWorkflow = isLabourRouteAllowedForAttendanceSystem("labour_site_in", labourWorkflow);
-  const showLabourWorkspace = shouldShowLabourWorkspace(labourWorkspace, globalAccess);
-  const canViewLabourApprovalPage = globalAccess || can(permissions, "labour_daily_submission", "view");
-  const canViewSystemActivity = Boolean(access?.roleCodes?.includes("platform_owner") || access?.roleCodes?.includes("super_admin"));
+  const showLabourWorkspace = shouldShowLabourWorkspace(labourWorkspace, false);
   const moduleRouteByCode = useMemo(() => {
     const routeByCode = new Map<string, string>();
     (effectiveNavigation.modules || []).forEach((module: any) => {
@@ -189,8 +187,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }, [effectiveNavigation.modules]);
 
   const canViewModule = useCallback(
-    (moduleCode: string) => globalAccess || can(permissions, moduleCode, "view"),
-    [globalAccess, permissions],
+    (moduleCode: string) =>
+      (moduleCode === "settings_password" || hasEnabledModule(access, moduleCode)) &&
+      (moduleCode === "settings_password" || (globalAccess && isPlatformOwnerControlPlaneModule(moduleCode)) || can(permissions, moduleCode, "view")),
+    [access, globalAccess, permissions],
   );
 
   const navLeaf = useCallback(
@@ -209,23 +209,22 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   );
   const navActionLeaf = useCallback(
     (label: string, moduleCode: string, actionCode: string, href: string): SidebarLeaf | null => {
-      if (!(globalAccess || can(permissions, moduleCode, actionCode))) return null;
+      if (moduleCode !== "settings_password" && !hasEnabledModule(access, moduleCode)) return null;
+      if (moduleCode !== "settings_password" && !can(permissions, moduleCode, actionCode)) return null;
       if (!isLabourRouteAllowedForAttendanceSystem(moduleCode, labourWorkflow)) return null;
       return { type: "leaf", label, moduleCode, href };
     },
-    [globalAccess, labourWorkflow, permissions],
+    [access, globalAccess, labourWorkflow, permissions],
   );
 
   const canViewAnyMusterModule = useCallback(
     () =>
       globalAccess ||
-      can(permissions, "labour_workers", "view") ||
-      can(permissions, "labour_attendance", "view") ||
-      can(permissions, "labour_site_in", "view") ||
-      can(permissions, "labour_engineer_daily", "view") ||
-      can(permissions, "labour_daily_submission", "view") ||
-      can(permissions, "labour_muster_configuration", "view"),
-    [globalAccess, permissions],
+      (hasEnabledModule(access, "labour_workers") && can(permissions, "labour_workers", "view")) ||
+      (hasEnabledModule(access, "labour_attendance") && can(permissions, "labour_attendance", "view")) ||
+      (hasEnabledModule(access, "labour_daily_submission") && can(permissions, "labour_daily_submission", "view")) ||
+      (hasEnabledModule(access, "labour_muster_configuration") && can(permissions, "labour_muster_configuration", "view")),
+    [access, globalAccess, permissions],
   );
 
   const placeholder = useCallback(
@@ -287,19 +286,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         "module-hr",
         "Human Resources",
         [
-          navLeaf("Employee Registration", "hr_employees", "/hr/employees"),
-          navLeaf("Attendance", "hr_attendance", "/hr/attendance/daily"),
-          navLeaf("Attendance Register", "hr_attendance_register", "/hr/attendance/monthly"),
-          navLeaf("Attendance Approval", "hr_attendance_approval", "/hr/attendance-approval"),
-          placeholder("Salary"),
-          navLeaf("Reimbursement", "reimbursements", "/hr/reimbursements"),
+          ...CUSTOMER_HR_NAVIGATION
+            .filter((card) => ["hr_employees", "reimbursements", "hr_attendance", "hr_attendance_register", "hr_attendance_approval", "hr_salary"].includes(card.moduleCode))
+            .map((card) => navLeaf(card.title, card.moduleCode, card.href)),
           nested("hr-muster", "Muster", [
             canViewAnyMusterModule() && showLabourWorkspace ? { type: "leaf", label: "Attendance Workspace", moduleCode: "labour_workspace", href: "/labour" } : null,
-            navLeaf("Labour Registration", "labour_workers", "/labour/workers"),
-            showStandardLabourWorkflow ? navLeaf("Labour Attendance", "labour_attendance", "/labour/attendance/daily") : null,
-            showEngineerLabourWorkflow ? navLeaf("Site-In", "labour_site_in", "/labour/site-in") : null,
-            showEngineerLabourWorkflow ? navLeaf("Engineer Daily Labour", "labour_engineer_daily", "/labour/engineer-daily") : null,
-            canViewLabourApprovalPage ? { type: "leaf", label: "Labour Approval", moduleCode: "labour_daily_submission", href: "/labour/approvals" } : null,
+            ...CUSTOMER_HR_NAVIGATION
+              .filter((card) => ["labour_workers", "labour_attendance", "labour_daily_submission"].includes(card.moduleCode))
+              .map((card) => navLeaf(card.title, card.moduleCode, card.href)),
           ]),
         ],
         "/modules/hr",
@@ -332,24 +326,27 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       ),
     ]);
 
-    const administrationChildren = compact<SidebarNode>([
-      navLeaf("Organizations", "organizations", "/organizations"),
-      navLeaf("Users", "users", "/admin/users"),
-      navLeaf("Roles", "roles", "/admin/roles"),
-      navLeaf("Permissions", "permissions", "/admin/permissions"),
+    const administrationChildren = compact<SidebarNode>(
       access?.roleCodes?.includes("platform_owner")
-        ? { type: "leaf", label: "Tenant Branding", moduleCode: "tenant_branding", href: "/admin/branding" }
-        : null,
-      canViewSystemActivity ? { type: "leaf", label: "System Activity", moduleCode: "system_activity", href: "/admin/activity" } : null,
-    ]);
+        ? PLATFORM_OWNER_DESTINATIONS.map((destination) => ({
+            type: "leaf" as const,
+            label: destination.label,
+            moduleCode: destination.moduleCode,
+            href: destination.route,
+          }))
+        : [
+            navLeaf("Organizations", "organizations", "/organizations"),
+            navLeaf("Users", "users", "/admin/users"),
+            navLeaf("Roles", "roles", "/admin/roles"),
+            navLeaf("Permissions", "permissions", "/admin/permissions"),
+          ],
+    );
 
     const settingsChildren = compact<SidebarNode>([
       nested("settings-masters", "Masters", [
         navLeaf("Companies", "companies", "/companies"),
         navLeaf("Vendors", "vendors", "/vendors"),
         navLeaf("Sites", "sites", "/sites"),
-        navLeaf("Departments", "hr_departments", "/hr/departments"),
-        navLeaf("Designations", "hr_designations", "/hr/designations"),
         navLeaf("Labour Categories", "labour_trades", "/labour/trades"),
         navLeaf("Item / Material Master", "procurement_items", "/settings/items"),
         navLeaf("Work Order Item Master", "procurement_items", "/work-orders/item-masters"),
@@ -361,7 +358,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         navLeaf("Letterhead Master", "procurement_letterhead_master", "/settings/purchase-order-masters/letterheads"),
       ]),
       nested("settings-policies", "Policies", [
-        navLeaf("Employee Attendance Policy", "hr_employee_attendance_policy", "/settings/policies/employee-attendance"),
         navLeaf("Labour Attendance Policy", "labour_muster_configuration", "/labour/configuration"),
         navLeaf("Indent Approval Policy", "purchase_requisition_approval_configuration", "/purchase/requisitions/configuration"),
       ]),
@@ -390,6 +386,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       globalAccess || canViewModule("dashboard")
         ? { id: "dashboard", label: "Dashboard", href: dashboardHref, icon: Home }
         : null,
+      canViewModule("chat") ? { id: "chat", label: "Chat", href: "/chat", icon: MessageCircle } : null,
       ...mainModuleGroups,
     ]);
 
@@ -397,7 +394,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       mainItems.length > 0 ? { id: "main", label: "MAIN", items: mainItems } : null,
       systemItems.length > 0 ? { id: "system", label: "SYSTEM", items: systemItems } : null,
     ]);
-  }, [canViewAnyMusterModule, canViewLabourApprovalPage, canViewModule, dashboardHref, globalAccess, navLeaf, placeholder, showEngineerLabourWorkflow, showLabourWorkspace, showStandardLabourWorkflow, canViewSystemActivity]);
+  }, [canViewAnyMusterModule, canViewModule, dashboardHref, globalAccess, navLeaf, placeholder, showLabourWorkspace]);
 
   const sidebarTree = useMemo(
     () => sidebarSections.flatMap((section) => section.items),
@@ -699,6 +696,19 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           <aside className="hidden w-[240px] shrink-0 bg-[#07111f] p-6 lg:block"><div className="h-[76px] rounded-xl bg-white/10" /><div className="mt-10 space-y-3">{Array.from({ length: 7 }).map((_, index) => <div key={index} className="h-11 animate-pulse rounded-lg bg-white/10" />)}</div></aside>
           <main className="min-w-0 flex-1"><div className="h-[73px] border-b border-slate-200 bg-white" /><div className="space-y-6 p-8"><div className="h-10 w-72 animate-pulse rounded bg-slate-200" /><div className="h-5 w-96 animate-pulse rounded bg-slate-200" /><div className="grid gap-5 md:grid-cols-3"><div className="h-40 animate-pulse rounded-xl bg-white" /><div className="h-40 animate-pulse rounded-xl bg-white" /><div className="h-40 animate-pulse rounded-xl bg-white" /></div></div></main>
         </div>
+      </TenantBrandingContext.Provider>
+    );
+  }
+
+  if (brandingStatus === "unavailable") {
+    return (
+      <TenantBrandingContext.Provider value={brandingContextValue}>
+        <main className="flex min-h-screen items-center justify-center bg-slate-100 p-6">
+          <section className="max-w-lg rounded-xl border border-slate-200 bg-white p-8 shadow-sm">
+            <h1 className="text-xl font-semibold text-slate-950">Workspace unavailable</h1>
+            <p className="mt-2 text-sm text-slate-600">This hostname is not configured for an active SiteQube workspace. Use a registered organization hostname and try again.</p>
+          </section>
+        </main>
       </TenantBrandingContext.Provider>
     );
   }

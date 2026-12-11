@@ -7,6 +7,7 @@ import {
   isInOrganizationScope,
   loadActorOrganizationScope,
 } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 function adminClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -61,6 +62,7 @@ async function loadAccessibleWorkOrders(
   admin: ReturnType<typeof adminClient>,
   auth: any,
   workOrderIds: string[],
+  tenant: { organizationId: string | null },
 ) {
   const uniqueIds = Array.from(new Set(workOrderIds.filter(Boolean)));
 
@@ -85,7 +87,7 @@ async function loadAccessibleWorkOrders(
   ]);
 
   const inaccessible = (workOrders || []).find(
-    (workOrder) => !isWorkOrderInActorScope(workOrder, organizationScope, assignments),
+    (workOrder) => workOrder.organization_id !== tenant.organizationId || !isWorkOrderInActorScope(workOrder, organizationScope, assignments),
   );
 
   if (inaccessible) {
@@ -119,7 +121,9 @@ export async function GET(request: Request) {
     }
 
     const admin = adminClient();
-    const scopedWorkOrders = await loadAccessibleWorkOrders(admin, auth, workOrderIds);
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    const scopedWorkOrders = await loadAccessibleWorkOrders(admin, auth, workOrderIds, tenant);
 
     if ("error" in scopedWorkOrders) {
       return NextResponse.json(
@@ -132,6 +136,7 @@ export async function GET(request: Request) {
       .from("work_order_vendors")
       .select("id, work_order_id, vendor_id, vendor_role, is_primary")
       .in("work_order_id", workOrderIds)
+      .eq("organization_id", tenant.organizationId)
       .order("is_primary", { ascending: false });
 
     if (linksError) throw linksError;
@@ -162,6 +167,7 @@ export async function GET(request: Request) {
           .from("vendors")
           .select("id, vendor_name, contractor_type, pan, gstin")
           .in("id", vendorIds)
+          .eq("organization_id", tenant.organizationId)
       : { data: [], error: null };
 
     if (vendorsError) throw vendorsError;
@@ -171,6 +177,7 @@ export async function GET(request: Request) {
           .from("vendor_contacts")
           .select("vendor_id, contact_name, contact_number, email, designation, is_primary")
           .in("vendor_id", vendorIds)
+          .eq("organization_id", tenant.organizationId)
           .order("is_primary", { ascending: false })
       : { data: [], error: null };
 
@@ -258,6 +265,8 @@ export async function POST(request: Request) {
     }
 
     const admin = adminClient();
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
     const [{ data: workOrder, error: workOrderError }, { data: vendor, error: vendorError }] =
       await Promise.all([
         admin
@@ -279,7 +288,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Vendor was not found." }, { status: 404 });
     }
 
-    const scopedWorkOrders = await loadAccessibleWorkOrders(admin, auth, [workOrderId]);
+    const scopedWorkOrders = await loadAccessibleWorkOrders(admin, auth, [workOrderId], tenant);
 
     if ("error" in scopedWorkOrders) {
       return NextResponse.json(
@@ -385,6 +394,8 @@ export async function DELETE(request: Request) {
     }
 
     const admin = adminClient();
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
     const permission = await requireDeletePermission(
       admin,
       auth.user,
@@ -422,7 +433,7 @@ export async function DELETE(request: Request) {
       );
     }
 
-    const scopedWorkOrders = await loadAccessibleWorkOrders(admin, auth, [link.work_order_id]);
+    const scopedWorkOrders = await loadAccessibleWorkOrders(admin, auth, [link.work_order_id], tenant);
 
     if ("error" in scopedWorkOrders) {
       return NextResponse.json(

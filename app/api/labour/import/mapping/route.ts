@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { jsonError, loadScopedLabourImportBatch, requireLabourPermission } from "@/app/api/labour/_shared";
+import { jsonError, loadScopedLabourImportBatch, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 
 function mappingObject(value: unknown): Record<string, any> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, any> : {};
@@ -7,7 +7,7 @@ function mappingObject(value: unknown): Record<string, any> {
 
 export async function PATCH(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_workers", "import");
+    const access = await requireLabourTenantPermission(request, "labour_workers", "import");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     if (!payload.batch_id) return jsonError("Batch ID is required.");

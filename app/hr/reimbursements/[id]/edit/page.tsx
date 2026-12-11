@@ -81,6 +81,8 @@ export default function EditReimbursementPage() {
         method: "PUT",
         body: JSON.stringify({
           employee_id: values.employee_id,
+          expense_company_id: values.expense_company_id,
+          expense_site_id: values.expense_site_id,
           claim_number: values.claim_number,
           claim_date: values.claim_date,
           claim_type: values.claim_type,
@@ -158,7 +160,7 @@ export default function EditReimbursementPage() {
         <div className="rounded-2xl border bg-white p-8 text-sm text-slate-500 shadow-sm">Loading form...</div>
       ) : claim && isEditable(claim.status) ? (
         <>
-          <ReimbursementForm initialClaim={claim} employees={lookups.employees} saving={saving || lookups.loading} onSubmit={save} />
+          <ReimbursementForm initialClaim={claim} employees={lookups.employees} companies={lookups.companies} sites={lookups.sites} saving={saving || lookups.loading} onSubmit={save} />
           {canUpload && <DocumentUploader uploading={uploading} onUpload={upload} />}
           {documentsLoading && (
             <div className="rounded-2xl border bg-white p-4 text-sm text-slate-500 shadow-sm">

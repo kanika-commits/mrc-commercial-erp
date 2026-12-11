@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { applyCompanySiteScope, audit, jsonError, originatingAttendanceSystem, requireLabourPermission } from "@/app/api/labour/_shared";
+import { applyCompanySiteScope, audit, jsonError, originatingAttendanceSystem, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { isMonthEnded } from "@/lib/labour/operations";
 import { applyOrganizationScope } from "@/lib/serverOrganizationScope";
 
@@ -16,7 +16,7 @@ async function loadPeriod(access: any, id: string) {
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, "labour_daily_submission", "pm_approve");
+    const access = await requireLabourTenantPermission(request, "labour_daily_submission", "pm_approve");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const period = await loadPeriod(access, id);
@@ -30,6 +30,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (wageError) throw wageError;
     if (wagePeriod && wagePeriod.status === "finalized") return jsonError("Reopen the finalized wage period before changing attendance.");
     const { data: result, error } = await access.admin.rpc("finalize_labour_attendance_period_atomic", {
+      p_organization_id: period.organization_id,
       p_period_id: id,
       p_actor: { user_id: access.auth.user.id, name: access.auth.user.user_metadata?.full_name || access.auth.user.email, email: access.auth.user.email || null },
     });

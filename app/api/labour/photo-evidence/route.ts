@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import crypto from "node:crypto";
 import sharp from "sharp";
 import { createPrivateStorageAdapter, safeObjectKey } from "@/lib/storage/privateStorage";
-import { actorFields, audit, jsonError, LABOUR_DOCUMENT_BUCKET, loadLabourEditLockBlocker, requireLabourPermission } from "@/app/api/labour/_shared";
+import { actorFields, audit, jsonError, LABOUR_DOCUMENT_BUCKET, loadLabourEditLockBlocker, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { normalizeText } from "@/lib/labour/constants";
 import { applyOrganizationScope } from "@/lib/serverOrganizationScope";
 
@@ -76,6 +76,7 @@ async function loadReferencedEntity(access: any, referenceType: string, referenc
     const { data, error } = await access.admin
       .from("labour_daily_work_logs")
       .select("*, companies(company_name), sites(site_name), labour_contractor_profiles(id, contractor_code, vendors(vendor_name))")
+      .in("organization_id", access.organizationScope || [])
       .eq("id", referenceId)
       .maybeSingle();
     if (error) throw error;
@@ -117,6 +118,7 @@ async function loadReferencedEntity(access: any, referenceType: string, referenc
     const { data, error } = await access.admin
       .from("labour_overtime_requests")
       .select("*, labour_attendance(attendance_date), sites(site_name)")
+      .in("organization_id", access.organizationScope || [])
       .eq("id", referenceId)
       .maybeSingle();
     if (error) throw error;
@@ -139,6 +141,7 @@ async function loadReferencedEntity(access: any, referenceType: string, referenc
     const { data, error } = await access.admin
       .from("labour_attendance")
       .select("*, sites(site_name)")
+      .in("organization_id", access.organizationScope || [])
       .eq("id", referenceId)
       .maybeSingle();
     if (error) throw error;
@@ -161,6 +164,7 @@ async function loadReferencedEntity(access: any, referenceType: string, referenc
     const { data, error } = await access.admin
       .from("labour_work_groups")
       .select("*, sites(site_name)")
+      .in("organization_id", access.organizationScope || [])
       .eq("id", referenceId)
       .maybeSingle();
     if (error) throw error;
@@ -193,7 +197,7 @@ function isScoped(access: any, entity: any) {
 
 export async function GET(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_photo_evidence", "view");
+    const access = await requireLabourTenantPermission(request, "labour_photo_evidence", "view");
     if ("response" in access) return access.response;
     const { searchParams } = new URL(request.url);
     const referenceType = text(searchParams.get("reference_type"));
@@ -222,7 +226,7 @@ export async function POST(request: Request) {
   try {
     const formData = await request.formData();
     const replacePhotoId = text(formData.get("replace_photo_id"));
-    const access = await requireLabourPermission(request, "labour_photo_evidence", replacePhotoId ? "edit" : "upload");
+    const access = await requireLabourTenantPermission(request, "labour_photo_evidence", replacePhotoId ? "edit" : "upload");
     if ("response" in access) return access.response;
     const file = formData.get("file");
     const referenceType = text(formData.get("reference_type"));
@@ -253,7 +257,7 @@ export async function POST(request: Request) {
 
     let replacedPhoto: any = null;
     if (replacePhotoId) {
-      const { data, error } = await access.admin.from("labour_photo_evidence").select("*").eq("id", replacePhotoId).eq("reference_type", referenceType).eq("reference_id", referenceId).maybeSingle();
+      const { data, error } = await access.admin.from("labour_photo_evidence").select("*").in("organization_id", access.organizationScope || []).eq("id", replacePhotoId).eq("reference_type", referenceType).eq("reference_id", referenceId).maybeSingle();
       if (error) throw error;
       if (!data || !isScoped(access, data)) return jsonError("Photo evidence not found.", 404);
       if (!data.is_active) return jsonError("Only the active photo version can be replaced.");
@@ -264,6 +268,7 @@ export async function POST(request: Request) {
     const { data: duplicates, error: duplicateError } = await access.admin
       .from("labour_photo_evidence")
       .select("id, work_date, site_id, reference_type, reference_id")
+      .in("organization_id", access.organizationScope || [])
       .eq("checksum", fileChecksum)
       .neq("reference_id", referenceId)
       .limit(5);
@@ -280,6 +285,7 @@ export async function POST(request: Request) {
     const { data: activeRows, error: activeError } = await access.admin
       .from("labour_photo_evidence")
       .select("id, version")
+      .in("organization_id", access.organizationScope || [])
       .eq("reference_type", referenceType)
       .eq("reference_id", referenceId)
       .eq("photo_type", photoType)
@@ -393,13 +399,13 @@ export async function POST(request: Request) {
   } catch (error: any) {
     if (stored) {
       try {
-        const access = await requireLabourPermission(request, "labour_photo_evidence", "upload");
+        const access = await requireLabourTenantPermission(request, "labour_photo_evidence", "upload");
         if (!("response" in access)) await createPrivateStorageAdapter(access.admin).delete(stored);
       } catch {}
     }
     if (storedWatermarked) {
       try {
-        const access = await requireLabourPermission(request, "labour_photo_evidence", "upload");
+        const access = await requireLabourTenantPermission(request, "labour_photo_evidence", "upload");
         if (!("response" in access)) await createPrivateStorageAdapter(access.admin).delete(storedWatermarked);
       } catch {}
     }

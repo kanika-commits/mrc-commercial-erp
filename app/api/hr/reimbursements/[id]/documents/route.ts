@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
-import { requirePermission } from "@/lib/serverPermissions";
 import {
   adminClient,
   DOCUMENT_BUCKET,
   isEditableClaim,
+  isOwnedReimbursementStoragePath,
   jsonError,
   loadClaimForAccess,
   MODULE_CODE,
+  requireReimbursementPermission,
   normalizeStoragePath,
   userName,
 } from "../../_shared";
@@ -28,8 +29,11 @@ function safeFileName(value: string) {
     .slice(0, 160) || "document";
 }
 
-async function signedDocument(admin: ReturnType<typeof adminClient>, document: any) {
+async function signedDocument(admin: ReturnType<typeof adminClient>, document: any, organizationId: string, claimId: string) {
   const path = normalizeStoragePath(document.file_path || document.file_url);
+  if (path && !isOwnedReimbursementStoragePath(path, organizationId, claimId)) {
+    throw new Error("Reimbursement document storage ownership could not be verified.");
+  }
   let signed_url: string | null = null;
   let signed_url_error: string | null = null;
 
@@ -61,7 +65,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await requirePermission(request, MODULE_CODE, "view");
+    const auth = await requireReimbursementPermission(request, "view");
     if ("response" in auth) return auth.response;
 
     const { id } = await context.params;
@@ -76,11 +80,12 @@ export async function GET(
       .from("reimbursement_documents")
       .select("id, reimbursement_claim_id, document_type, file_name, file_url, file_path, mime_type, uploaded_by_name, uploaded_by_email, uploaded_at")
       .eq("reimbursement_claim_id", id)
+      .eq("organization_id", claimResult.claim.organization_id)
       .order("uploaded_at", { ascending: false });
 
     if (error) throw error;
 
-    const documents = await Promise.all((data || []).map((doc) => signedDocument(admin, doc)));
+    const documents = await Promise.all((data || []).map((doc) => signedDocument(admin, doc, claimResult.claim.organization_id, id)));
     return NextResponse.json({ documents });
   } catch (error: any) {
     return jsonError(error.message || "Failed to load reimbursement documents.", 500);
@@ -92,7 +97,7 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await requirePermission(request, MODULE_CODE, "upload");
+    const auth = await requireReimbursementPermission(request, "upload");
     if ("response" in auth) return auth.response;
 
     const { id } = await context.params;
@@ -186,7 +191,7 @@ export async function POST(
     }
 
     const documents = await Promise.all(
-      insertedDocuments.map((doc) => signedDocument(admin, doc))
+      insertedDocuments.map((doc) => signedDocument(admin, doc, claim.organization_id, id))
     );
 
     return NextResponse.json({ documents });

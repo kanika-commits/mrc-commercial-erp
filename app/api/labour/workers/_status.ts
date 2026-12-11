@@ -3,7 +3,7 @@ import {
   audit,
   jsonError,
   loadScopedWorker,
-  requireLabourPermission,
+  requireLabourTenantPermission,
 } from "@/app/api/labour/_shared";
 import { isoDate } from "@/lib/labour/operations";
 import { normalizeText } from "@/lib/labour/constants";
@@ -143,5 +143,5 @@ export async function applyInactiveWorkerStatusUpdate(access: any, request: Requ
 export async function requireWorkerStatusAccess(request: Request, source: string | null) {
   const permissionModule = statusPermissionModule(source);
   if (!permissionModule) return { response: jsonError("Invalid status update source.") };
-  return requireLabourPermission(request, permissionModule, "edit");
+  return requireLabourTenantPermission(request, permissionModule, "edit");
 }

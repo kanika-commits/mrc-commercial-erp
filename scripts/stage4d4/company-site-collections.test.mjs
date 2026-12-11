@@ -1,0 +1,16 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+const state = { roleCodes: ["platform_owner"], writes: [] };
+const tables = { organizations: [{ id: "org-a", status: "active" }, { id: "org-b", status: "active" }], user_access_assignments: [{ user_id: "actor", organization_id: "org-a" }], companies: [{ id: "company-a", organization_id: "org-a", status: "active" }], sites: [{ id: "site-a", organization_id: "org-a", company_id: null, status: "active" }] };
+function query(table) { let rows = JSON.parse(JSON.stringify(tables[table] || [])); const q = { select() { return q; }, eq(k, v) { rows = rows.filter((r) => r[k] === v); return q; }, in(k, vs) { rows = rows.filter((r) => vs.includes(r[k])); return q; }, neq() { return q; }, order() { return q; }, maybeSingle() { return Promise.resolve({ data: rows[0] || null, error: null }); }, single() { return Promise.resolve({ data: { id: "created" }, error: null }); }, then(resolve, reject) { return Promise.resolve({ data: rows, error: null }).then(resolve, reject); }, insert(payload) { state.writes.push({ table, payload }); return q; } }; return q; }
+const db = { from: query };
+vi.mock("@supabase/supabase-js", () => ({ createClient: vi.fn(() => db) }));
+vi.mock("@/lib/serverPermissions", () => ({ requirePermission: vi.fn(async () => ({ user: { id: "actor" }, roleCodes: state.roleCodes, permissions: [] })) }));
+vi.mock("@/lib/auditEvent", () => ({ recordAuditEvent: vi.fn(async () => {}) }));
+process.env.NEXT_PUBLIC_SUPABASE_URL = "https://synthetic.invalid"; process.env.SUPABASE_SERVICE_ROLE_KEY = "service";
+const req = (method, path, body) => new Request(`http://mrc.local${path}`, { method, headers: { "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+beforeEach(() => { state.roleCodes = ["platform_owner"]; state.writes = []; });
+describe("Stage 4F-7 company/site collections", () => {
+  it("requires explicit Platform Owner organization selection for listings", async () => { const companies = await import("../../app/api/companies/route.ts"); expect((await companies.GET(req("GET", "/api/companies"))).status).toBe(400); expect((await companies.GET(req("GET", "/api/companies?organization_id=org-a"))).status).toBe(200); });
+  it("creates a company or company-neutral site only in the selected organization", async () => { const companies = await import("../../app/api/companies/route.ts"); const sites = await import("../../app/api/sites/route.ts"); expect((await companies.POST(req("POST", "/api/companies", { organization_id: "org-b", company_name: "B", company_code: "B" }))).status).toBe(200); expect((await sites.POST(req("POST", "/api/sites", { organization_id: "org-b", site_name: "B Site", site_code: "BS" }))).status).toBe(200); expect(state.writes.every((write) => write.payload.organization_id === "org-b")).toBe(true); });
+  it("rejects foreign organization selection for a tenant administrator", async () => { const companies = await import("../../app/api/companies/route.ts"); state.roleCodes = ["super_admin"]; expect((await companies.POST(req("POST", "/api/companies", { organization_id: "org-b", company_name: "B", company_code: "B" }))).status).toBe(403); expect(state.writes).toHaveLength(0); });
+});

@@ -30,11 +30,12 @@ async function loadApprovalSignature(admin: ReturnType<typeof adminClient>, user
 export async function renderApprovedWorkOrderPdfById(
   admin: ReturnType<typeof adminClient>,
   id: string,
+  organizationId: string,
 ) {
   const [orderResult, linesResult, documentsResult] = await Promise.all([
-    admin.from("work_orders").select("id,organization_id,company_id,site_id,pilot_vendor_id,wo_number,wo_date,wo_type,status,approval_status,created_by,created_by_name,created_by_email,created_at,approved_by,approved_by_name,approved_by_email,approved_at,total_basic_amount,total_gst_amount,total_amount,standard_terms_snapshot,work_order_key_terms,letterhead_snapshot,delivery_snapshot,creation_request_id").eq("id", id).maybeSingle(),
-    admin.from("work_order_items").select("item_header_snapshot,description_snapshot,additional_description_snapshot,unit_snapshot,mode_of_measurement_snapshot,quantity,unit_rate,gst_percent,basic_amount,gst_amount,line_total,sort_order").eq("work_order_id", id).order("sort_order"),
-    admin.from("work_order_documents").select("id,file_name,file_url,file_path,uploaded_at,drive_sync_key").eq("work_order_id", id).order("uploaded_at", { ascending: true }),
+    admin.from("work_orders").select("id,organization_id,company_id,site_id,pilot_vendor_id,wo_number,wo_date,wo_type,status,approval_status,created_by,created_by_name,created_by_email,created_at,approved_by_name,approved_by_email,approved_at,total_basic_amount,total_gst_amount,total_amount,standard_terms_snapshot,work_order_key_terms,letterhead_snapshot,delivery_snapshot,creation_request_id").eq("id", id).eq("organization_id", organizationId).maybeSingle(),
+    admin.from("work_order_items").select("item_header_snapshot,description_snapshot,additional_description_snapshot,unit_snapshot,mode_of_measurement_snapshot,quantity,unit_rate,gst_percent,basic_amount,gst_amount,line_total,sort_order").eq("work_order_id", id).eq("organization_id", organizationId).order("sort_order"),
+    admin.from("work_order_documents").select("id,file_name,file_url,file_path,uploaded_at,drive_sync_key,organization_id").eq("work_order_id", id).eq("organization_id", organizationId).order("uploaded_at", { ascending: true }),
   ]);
   if (orderResult.error) throw orderResult.error;
   if (linesResult.error) throw linesResult.error;
@@ -47,7 +48,7 @@ export async function renderApprovedWorkOrderPdfById(
   const approvalEventResult = await admin.from("erp_audit_logs").select("created_by,created_by_name,created_by_email,created_at").eq("module_code", "work_orders").eq("entity_type", "work_order").eq("record_id", id).in("action", ["approve", "approved"]).order("created_at", { ascending: false }).limit(1).maybeSingle();
   if (approvalEventResult.error) throw approvalEventResult.error;
   const approvalEvent = approvalEventResult.data;
-  const approverId = order.approved_by || approvalEvent?.created_by || null;
+  const approverId = approvalEvent?.created_by || null;
   const approvalSignature = ["approved", "issued"].includes(String(order.approval_status || order.status || "").toLowerCase())
     ? await loadApprovalSignature(admin, approverId)
     : { block: null, asset: null };
@@ -72,7 +73,7 @@ export async function renderApprovedWorkOrderPdfById(
   const snapshotDelivery = { ...(delivery.delivery_location || {}) };
   const resolvedBilling = { ...snapshotBilling, ...(gstResult.data || {}), ...(billingResult.data || {}) };
   const resolvedDelivery = { ...snapshotDelivery, ...(deliveryResult.data || {}) };
-  const company = { company_name: resolvedBilling.legal_name || resolvedBilling.trade_name || companyResult.data?.company_name || "" };
+  const company = { company_name: companyResult.data?.company_name || resolvedBilling.legal_name || resolvedBilling.trade_name || "" };
   const resolvedVendorSnapshot = {
     ...vendorSnapshot,
     contact_person: vendorSnapshot.contact_person || vendorSnapshot.contact_name || primaryVendorContact.contact_name || "",

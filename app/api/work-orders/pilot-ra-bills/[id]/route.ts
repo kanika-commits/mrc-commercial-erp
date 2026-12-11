@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { requirePermission } from "@/lib/serverPermissions";
 import { applyOrganizationScope, loadActorOrganizationScope } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 import { calculatePilotRaBill } from "@/lib/workOrderPilotRaBill";
 import { pilotRaBillReviewBindingHash } from "@/lib/workOrderPilotRaBillReviewBinding";
 import { notifyPilotOverQuantityException } from "@/lib/pilotRaBillOverQuantityNotifications.server";
@@ -30,7 +31,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const auth = await requirePermission(request, "work_orders", "view");
     if ("response" in auth) return auth.response;
     const admin = db();
-    const scope = await loadActorOrganizationScope(admin, auth);
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user); if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    const scope = tenant.organizationId ? [tenant.organizationId] : await loadActorOrganizationScope(admin, auth);
     const id = (await params).id;
     if (!isUuid(id)) return NextResponse.json({ error: "Pilot RA Bill not found." }, { status: 404 });
     let query = admin.from("work_order_pilot_ra_bills").select("*,work_order_pilot_ra_bill_items(*),work_order_pilot_ra_bill_reviewed_artifacts(id,sha256,byte_length,created_at)").eq("id", id);
@@ -47,7 +49,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const auth = await requirePermission(request, "work_orders", "edit");
     if ("response" in auth) return auth.response;
     const admin = db();
-    const scope = await loadActorOrganizationScope(admin, auth);
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user); if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    const scope = tenant.organizationId ? [tenant.organizationId] : await loadActorOrganizationScope(admin, auth);
     const id = (await params).id;
     if (!isUuid(id)) return NextResponse.json({ error: "Pilot RA Bill not found." }, { status: 404 });
     const body = await request.json().catch(() => ({}));
@@ -111,7 +114,8 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
     const auth = await requirePermission(request, "work_orders", "edit");
     if ("response" in auth) return auth.response;
     const admin = db();
-    const scope = await loadActorOrganizationScope(admin, auth);
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user); if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    const scope = tenant.organizationId ? [tenant.organizationId] : await loadActorOrganizationScope(admin, auth);
     const id = (await params).id;
     if (!isUuid(id)) return NextResponse.json({ error: "Pilot RA Bill not found." }, { status: 404 });
     const body = await request.json().catch(() => ({}));

@@ -59,17 +59,7 @@ export default function CompanyBankAccountDetailPage() {
 
       setAccount(accountData);
 
-      if (accountData.company_id) {
-        const { data: companyData, error: companyError } = await supabase
-          .from("companies")
-          .select("id, company_name, company_code")
-          .eq("id", accountData.company_id)
-          .maybeSingle();
-
-        if (companyError) throw companyError;
-
-        setCompany(companyData);
-      }
+      setCompany(result.company || null);
     } catch (error: any) {
       setMessage(error.message || "Failed to load bank account.");
     } finally {

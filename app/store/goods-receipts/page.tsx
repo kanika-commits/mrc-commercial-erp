@@ -25,8 +25,6 @@ export default function GoodsReceiptsPage() {
   const [page, setPage] = useState(1);
   const load = async () => { try { const result = await apiFetch("/api/procurement/goods-receipts"); setRows(result.receipt_register || []); } catch (error: any) { setMessage(error.message || "Failed to load Purchase Order Tracking."); } };
   useEffect(() => { if (!accessLoading && canView) void load(); }, [accessLoading, canView]);
-  if (accessLoading) return <section className="p-6 text-sm text-slate-500">Checking Purchase Order Tracking access...</section>;
-  if (!canView) return <section className="space-y-3 rounded-xl border bg-white p-6"><h1 className="text-xl font-semibold">Purchase Order Tracking unavailable</h1><p className="text-sm text-slate-600">You do not have view access to Purchase Order Tracking.</p></section>;
   function updateFilters(next: typeof filters) { setFilters(next); setPage(1); }
   const options = useMemo(() => {
     const companies = new Map<string, string>();
@@ -47,8 +45,10 @@ export default function GoodsReceiptsPage() {
   }), [rows, filters]);
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const visibleRows = useMemo(() => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), [filtered, page]);
-  useEffect(() => { setPage((current) => Math.min(current, totalPages)); }, [totalPages]);
   const counts = useMemo(() => ({ operational: filtered.length, fully: filtered.filter((row) => row.receipt_status === "fully_received").length, partial: filtered.filter((row) => row.receipt_status === "partially_received" || row.receipt_status === "receipt_in_progress").length, none: filtered.filter((row) => row.receipt_status === "not_received").length }), [filtered]);
+  useEffect(() => { setPage((current) => Math.min(current, totalPages)); }, [totalPages]);
+  if (accessLoading) return <section className="p-6 text-sm text-slate-500">Checking Purchase Order Tracking access...</section>;
+  if (!canView) return <section className="space-y-3 rounded-xl border bg-white p-6"><h1 className="text-xl font-semibold">Purchase Order Tracking unavailable</h1><p className="text-sm text-slate-600">You do not have view access to Purchase Order Tracking.</p></section>;
 
   return <section className="space-y-6">
     <header className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-xs font-semibold uppercase text-emerald-700">Store Management</p><h1 className="text-3xl font-bold text-slate-950">Purchase Order Tracking</h1><p className="mt-1 text-sm text-slate-500">Track Purchase Orders from approval through material receipt and acceptance.</p></div><button type="button" onClick={() => void load()} className="inline-flex items-center gap-2 rounded-xl border bg-white px-4 py-2 text-sm font-semibold"><RefreshCw className="h-4 w-4" />Refresh</button></header>

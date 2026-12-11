@@ -51,26 +51,14 @@ export default function EditCompanyPage() {
       return;
     }
 
-    const { data: company, error } = await supabase
-      .from("companies")
-      .select("id, company_name, company_code, organization_id, status")
-      .eq("id", id)
-      .limit(1)
-      .maybeSingle();
-
-    if (error) {
-      setMessage(error.message);
-      setLoading(false);
-      return;
-    }
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) throw new Error("Your session expired. Please log in again.");
+    const response = await fetch(`/api/companies/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${session.access_token}` } });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Company was not found.");
+    const company = result.company;
 
     if (!company) {
-      setMessage("Company was not found.");
-      setLoading(false);
-      return;
-    }
-
-    if (!isOrganizationAllowed(currentAccess, company.organization_id)) {
       setMessage("Company was not found.");
       setLoading(false);
       return;
@@ -123,6 +111,7 @@ export default function EditCompanyPage() {
           company_name: form.company_name,
           company_code: form.company_code,
           status: form.status,
+          organization_id: form.organization_id,
         }),
       });
       const result = await response.json();

@@ -15,7 +15,7 @@ import {
   loadAttendanceDeploymentsForDate,
   loadLabourAttendanceDateAuthority,
   loadAttendanceRowsForWorkers,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   originatingAttendanceSystem,
   resolveSiteAttendanceSystem,
   validateLabourOperationalCompanySite,
@@ -389,6 +389,7 @@ async function resolveAttendanceSystemForPeriod(access: any, input: {
     .eq("status", "draft")
     .is("submitted_at", null)
     .is("finalized_at", null)
+    .eq("organization_id", input.organizationId)
     .select("*")
     .maybeSingle();
   if (updateError) throw updateError;
@@ -490,10 +491,10 @@ async function loadStandardPopulation(access: any, input: {
 
 export async function GET(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_attendance", "view");
+    const access = await requireLabourTenantPermission(request, "labour_attendance", "view");
     if ("response" in access) return access.response;
     const { searchParams } = new URL(request.url);
-    const requestedOrganizationId = text(searchParams.get("organization_id")) || (Array.isArray(access.organizationScope) ? access.organizationScope[0] : null);
+    const requestedOrganizationId = Array.isArray(access.organizationScope) ? access.organizationScope[0] : null;
     const companyId = text(searchParams.get("company_id"));
     const siteId = text(searchParams.get("site_id"));
     const attendanceDateRaw = searchParams.get("attendance_date");
@@ -670,14 +671,14 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_attendance", "view");
+    const access = await requireLabourTenantPermission(request, "labour_attendance", "view");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     const submitMode = payload.mode === "submit";
     if (submitMode && !hasServerPermission(access, "labour_attendance", "submit")) {
       return jsonError("You do not have permission to submit labour attendance.", 403);
     }
-    const requestedOrganizationId = text(payload.organization_id) || (Array.isArray(access.organizationScope) ? access.organizationScope[0] : null);
+    const requestedOrganizationId = Array.isArray(access.organizationScope) ? access.organizationScope[0] : null;
     const companyId = text(payload.company_id);
     const siteId = text(payload.site_id);
     const attendanceDate = isoDate(payload.attendance_date);
@@ -867,7 +868,8 @@ export async function POST(request: Request) {
       const { error: summaryError } = await access.admin
         .from("labour_attendance_periods")
         .update({ summary: nextSummary, updated_at: now, ...actorFields(access.auth, "updated") })
-        .eq("id", period.id);
+        .eq("id", period.id)
+        .eq("organization_id", organizationId);
       if (summaryError) throw summaryError;
     }
     for (const entry of overrideAudits) {

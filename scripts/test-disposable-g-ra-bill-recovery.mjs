@@ -1,0 +1,15 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+const core = fs.readFileSync("lib/disposableGRABillRecovery.server.ts", "utf8");
+const route = fs.readFileSync("app/api/admin/disposable-g-ra-bill-recovery/route.ts", "utf8");
+for (const value of ["d680fe7c-091f-4c3a-aa3f-4a1dd6afa145", "run_RUNTIME_E2E_G_20261204_1045", "2b2aac5c-e6da-4ef7-ae9e-d69b7b0629a7", "bcc2be31-1473-4c9d-b79c-acbb39ab381c", "ra-bill-documents"]) assert.match(core, new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+assert.match(core, /disposable_test_status !== "active"/);
+assert.match(core, /status.*draft/i);
+assert.match(core, /untrackedDependents: 0/);
+assert.match(core, /disposable_procurement_test_storage_objects/);
+assert.match(core, /ra_bill_rejections/);
+assert.match(core, /deleteRaBillRows: 1/);
+assert.match(route, /dry_run/);
+assert.match(route, /RECOVER_G_RA_BILL_2b2aac5c-e6da-4ef7-ae9e-d69b7b0629a7/);
+assert.match(core, /executeGRABillRecovery/);
+console.log("disposable G RA Bill recovery dry-run contract: PASS");

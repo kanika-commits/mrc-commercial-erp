@@ -3,7 +3,7 @@ import {
   applyCompanySiteScope,
   jsonError,
   loadResolvedLabourSitePairs,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   resolveSiteAttendanceSystem,
   validateLabourCompanySiteIndependent,
   validateLabourOperationalCompanySite,
@@ -332,8 +332,14 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const purpose = searchParams.get("purpose");
-    const permissionModule = purpose === "labour_attendance" ? "labour_attendance" : purpose === "labour_site_in" ? "labour_site_in" : "labour_workers";
-    const access = await requireLabourPermission(request, permissionModule, "view");
+    const permissionModule = purpose === "labour_attendance"
+      ? "labour_attendance"
+      : purpose === "labour_site_in"
+        ? "labour_site_in"
+        : purpose === "attendance_date_access"
+          ? "labour_attendance_unlock"
+          : "labour_workers";
+    const access = await requireLabourTenantPermission(request, permissionModule, "view");
     if ("response" in access) return access.response;
     const attendanceDate = dateText(searchParams.get("attendance_date") || searchParams.get("site_in_date") || searchParams.get("date"));
     const selectedContractorProfileId = searchParams.get("contractor_profile_id")?.trim() || null;
@@ -616,13 +622,27 @@ export async function GET(request: Request) {
       if (result.error) throw result.error;
     }
 
+    console.info("policy_lookup_shape", { route: "labour/lookups", purpose, status: 200, companies: companies.data?.length || 0, sites: sites.data?.length || 0, operationalPairs: operationalPairs?.company_site_pairs?.length || 0 });
     return NextResponse.json({
       companies: operationalPairs ? operationalPairs.companies : companies.data || [],
       sites: operationalPairs ? operationalPairs.sites : sites.data || [],
       company_site_pairs: operationalPairs ? operationalPairs.company_site_pairs : [],
       work_orders: purpose === "labour_deployment" && commercialWorkOrders !== null ? commercialWorkOrders : workOrders.data || [],
       labour_work_orders: labourWorkOrders || [],
-      vendors: workOrderContractors ? workOrderContractors.vendors : vendors.data || [],
+      // Registration supports Contractual Labour when no Work Order is linked.
+      // In that mode expose active tenant-scoped Labour Contractor profiles rather
+      // than incorrectly requiring a work_order_vendors link.
+      vendors: purpose === "labour_registration"
+        ? Array.from(new Map([
+          ...(workOrderContractors?.vendors || []),
+          ...(contractors.data || []).map((contractor: any) => ({
+            id: contractor.vendor_id,
+            vendor_name: contractor.vendors?.vendor_name || contractor.contractor_code,
+            pan: contractor.vendors?.pan || null,
+            gstin: contractor.vendors?.gstin || null,
+          })),
+        ].filter((vendor: any) => vendor?.id).map((vendor: any) => [vendor.id, vendor])).values())
+        : vendors.data || [],
       contractors: siteInContractors ? siteInContractors.contractors : workOrderContractors ? workOrderContractors.contractors : contractors.data || [],
       attendance_system: attendanceSystem,
       trades: trades.data || [],

@@ -51,9 +51,7 @@ begin
 end;
 $function$;
 
-==================================================
-2. DRAFT CREATION — EXACT LIVE BODY
-==================================================
+-- 2. DRAFT CREATION — EXACT LIVE BODY
 
 CREATE OR REPLACE FUNCTION public.create_procurement_purchase_order_draft_atomic(
   p_source_type text,
@@ -551,9 +549,7 @@ begin
 end;
 $function$;
 
-==================================================
-3. IDEMPOTENT WRAPPER — EXACT LIVE BODY
-==================================================
+-- 3. IDEMPOTENT WRAPPER — EXACT LIVE BODY
 
 CREATE OR REPLACE FUNCTION public.create_procurement_purchase_order_draft_idempotent_atomic(
   p_source_type text,

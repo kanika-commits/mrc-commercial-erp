@@ -6,6 +6,11 @@ import {
   loadActorOrganizationScope,
   loadVisibleUserIds,
 } from "@/lib/adminUserScope";
+import {
+  isGlobalScope,
+  resolveActiveOrganizationSelection,
+  resolveTrustedHostOrganization,
+} from "@/lib/serverOrganizationScope";
 
 function adminClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -31,7 +36,27 @@ export async function GET(request: Request) {
       supabase,
       permission
     );
-    const visibleUserIds = await loadVisibleUserIds(supabase, actorOrganizationIds);
+    let requestedOrganizationId = new URL(request.url).searchParams.get("organization_id");
+    if (!requestedOrganizationId && isGlobalScope(actorOrganizationIds)) {
+      requestedOrganizationId = await resolveTrustedHostOrganization(supabase, request);
+    }
+    if (isGlobalScope(actorOrganizationIds) && !requestedOrganizationId) {
+      return NextResponse.json({ error: "An organization selection is required." }, { status: 400 });
+    }
+    const selectedOrganizationId = requestedOrganizationId
+      ? await resolveActiveOrganizationSelection(
+          supabase,
+          actorOrganizationIds,
+          requestedOrganizationId,
+        )
+      : null;
+    if (requestedOrganizationId && !selectedOrganizationId) {
+      return NextResponse.json({ error: "Organization was not found." }, { status: 404 });
+    }
+    const visibleScope = selectedOrganizationId
+      ? [selectedOrganizationId]
+      : actorOrganizationIds;
+    const visibleUserIds = await loadVisibleUserIds(supabase, visibleScope);
 
     if (visibleUserIds?.length === 0) {
       return NextResponse.json({
@@ -70,15 +95,25 @@ export async function GET(request: Request) {
     const scopedAccessRowsQuery = visibleUserIds
       ? accessRowsQuery.in("user_id", visibleUserIds)
       : accessRowsQuery;
-    const scopedOrganizationsQuery = actorOrganizationIds
-      ? organizationsQuery.in("id", actorOrganizationIds)
+    const scopedAccessRowsByOrganizationQuery = visibleScope
+      ? scopedAccessRowsQuery.in("organization_id", visibleScope)
+      : scopedAccessRowsQuery;
+    const scopedOrganizationsQuery = visibleScope
+      ? organizationsQuery.in("id", visibleScope)
       : organizationsQuery;
-    const scopedCompaniesQuery = actorOrganizationIds
-      ? companiesQuery.in("organization_id", actorOrganizationIds)
+    const scopedCompaniesQuery = visibleScope
+      ? companiesQuery.in("organization_id", visibleScope)
       : companiesQuery;
-    const scopedSitesQuery = actorOrganizationIds
-      ? sitesQuery.in("organization_id", actorOrganizationIds)
+    const scopedSitesQuery = visibleScope
+      ? sitesQuery.in("organization_id", visibleScope)
       : sitesQuery;
+    const rolesQuery = supabase
+      .from("roles")
+      .select("id, organization_id, role_name, role_code, status, is_system_role, created_at")
+      .order("role_name");
+    const scopedRolesQuery = visibleScope
+      ? rolesQuery.in("organization_id", visibleScope)
+      : rolesQuery;
 
     const [
       profiles,
@@ -90,12 +125,9 @@ export async function GET(request: Request) {
       sites,
     ] = await Promise.all([
       scopedProfilesQuery,
-      supabase
-        .from("roles")
-        .select("id, role_name, role_code, status, is_system_role, created_at")
-        .order("role_name"),
+      scopedRolesQuery,
       scopedUserRolesQuery,
-      scopedAccessRowsQuery,
+      scopedAccessRowsByOrganizationQuery,
       scopedOrganizationsQuery,
       scopedCompaniesQuery,
       scopedSitesQuery,

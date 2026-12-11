@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { recordAuditEvent } from "@/lib/auditEvent";
+import { requirePermission } from "@/lib/serverPermissions";
 import {
   isInOrganizationScope,
   loadOrganizationScopeForUser,
@@ -19,8 +20,20 @@ function adminClient() {
 
 async function assertPermission(
   request: Request,
-  actionCode: "edit" | "delete"
+  actionCode: "view" | "edit" | "delete",
+  requestedOrganizationId?: string,
 ) {
+  const shared = await requirePermission(request, "companies", actionCode, requestedOrganizationId);
+  if ("response" in shared) {
+    const body = await shared.response.clone().json().catch(() => ({}));
+    return { error: body.error || "You do not have permission to access companies.", status: shared.response.status };
+  }
+  if (!shared.user) return { error: "User not found.", status: 401 };
+  return { user: shared.user! };
+
+  // Kept below as historical context for the prior route-local permission
+  // implementation; the shared check above is now authoritative so detail
+  // routes receive trusted-host and organization-module enforcement too.
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
@@ -34,12 +47,13 @@ async function assertPermission(
   const admin = createClient(supabaseUrl, serviceRoleKey);
 
   const {
-    data: { user },
+    data: { user: rawUser },
     error: userError,
   } = await authClient.auth.getUser(token);
 
   if (userError) throw userError;
 
+  const user = rawUser!;
   if (!user) {
     return { error: "User not found.", status: 401 };
   }
@@ -105,6 +119,41 @@ async function assertPermission(
   }
 
   return { user };
+}
+
+export async function GET(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  try {
+    const { id } = await params;
+    const lookupAdmin = adminClient();
+    const lookup = await lookupAdmin.from("companies").select("organization_id").eq("id", id).maybeSingle();
+    if (lookup.error) throw lookup.error;
+    const access = await assertPermission(request, "view", lookup.data?.organization_id || undefined);
+    if ("error" in access) return NextResponse.json({ error: access.error }, { status: access.status });
+    const admin = adminClient();
+    const scope = await loadOrganizationScopeForUser(admin, access.user.id);
+    let companyQuery = admin.from("companies").select("id, organization_id, company_name, company_code, status, created_at").eq("id", id);
+    if (scope !== null) companyQuery = companyQuery.in("organization_id", scope);
+    const { data: company, error: companyError } = await companyQuery.maybeSingle();
+    if (companyError) throw companyError;
+    if (!company) return NextResponse.json({ error: "Company was not found." }, { status: 404 });
+    const [organization, sites, assignments] = await Promise.all([
+      admin.from("organizations").select("id, name, code").eq("id", company.organization_id).maybeSingle(),
+      admin.from("sites").select("id, site_name, site_code, status").eq("organization_id", company.organization_id).eq("company_id", id).order("site_name"),
+      admin.from("user_access_assignments").select("user_id").eq("organization_id", company.organization_id).eq("company_id", id),
+    ]);
+    if (organization.error || sites.error || assignments.error) throw organization.error || sites.error || assignments.error;
+    const userIds = Array.from(new Set((assignments.data || []).map((row: any) => row.user_id).filter(Boolean)));
+    const profiles = userIds.length
+      ? await admin.from("profiles").select("id, email, full_name, status").in("id", userIds)
+      : { data: [], error: null };
+    if (profiles.error) throw profiles.error;
+    return NextResponse.json({ company, organization: organization.data, sites: sites.data || [], users: profiles.data || [] });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Could not load company." }, { status: 500 });
+  }
 }
 
 async function getDependencyCount(
@@ -208,14 +257,15 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const access = await assertPermission(request, "edit");
+    const payload = await request.json().catch(() => ({}));
+    const requestedOrganizationId = String(payload.organization_id || "").trim() || undefined;
+    const access = await assertPermission(request, "edit", requestedOrganizationId);
 
     if ("error" in access) {
       return NextResponse.json({ error: access.error }, { status: access.status });
     }
 
     const { id } = await params;
-    const payload = await request.json();
     const companyName = String(payload.company_name || "").trim();
     const companyCode = String(payload.company_code || "").trim().toUpperCase();
     const status = String(payload.status || "active").trim() || "active";
@@ -259,7 +309,8 @@ export async function PUT(
         company_code: companyCode,
         status,
       })
-      .eq("id", id);
+      .eq("id", id)
+      .eq("organization_id", company.organization_id);
 
     if (updateError) throw updateError;
 
@@ -300,14 +351,15 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const access = await assertPermission(request, "delete");
+    const payload = await request.json().catch(() => ({}));
+    const requestedOrganizationId = String(payload.organization_id || "").trim() || undefined;
+    const access = await assertPermission(request, "delete", requestedOrganizationId);
 
     if ("error" in access) {
       return NextResponse.json({ error: access.error }, { status: access.status });
     }
 
     const { id } = await params;
-    const payload = await request.json().catch(() => ({}));
     const deletionReason = String(payload.deletion_reason || "").trim();
     const confirmationText = String(payload.confirmation_text || "").trim();
 
@@ -329,6 +381,10 @@ export async function DELETE(
     if (companyError) throw companyError;
 
     if (!company) {
+      return NextResponse.json({ error: "Company was not found." }, { status: 404 });
+    }
+
+    if (requestedOrganizationId && company.organization_id !== requestedOrganizationId) {
       return NextResponse.json({ error: "Company was not found." }, { status: 404 });
     }
 
@@ -381,7 +437,8 @@ export async function DELETE(
     const { error: deleteError } = await supabase
       .from("companies")
       .delete()
-      .eq("id", id);
+      .eq("id", id)
+      .eq("organization_id", company.organization_id);
 
     if (deleteError) throw deleteError;
 

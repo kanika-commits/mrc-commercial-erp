@@ -15,6 +15,8 @@ assert.match(ocrRoute, /invoice_items_json/);
 assert.match(ocrRoute, /invoice_number/);
 assert.match(ocrRoute, /invoice_date/);
 assert.match(ocrRoute, /invoice_items/);
+assert.match(ocrRoute, /replace\(\/\\u0000\/g, ""\)/, "OCR text removes NUL characters before verified-value writes");
+assert.match(valuesRoute, /replace\(\/\\u0000\/g, ""\)/, "Manual/corrected verified values remove NUL characters before writes");
 assert.match(ocrRoute, /Do not derive quantity from amount, rate, tax, HSN, or invoice total/);
 assert.match(ocrRoute, /"weighbridge_slip", "delivery_challan", "invoice"/);
 assert.match(ocrRoute, /"weighbridge_slip", "delivery_challan", "invoice"/);

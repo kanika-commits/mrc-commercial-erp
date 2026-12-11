@@ -697,6 +697,28 @@ export default function EngineerDailyLabourPage() {
     }
     setRestoringContext(false);
   }, []);
+  useEffect(() => {
+    let cancelled = false;
+    async function loadWorkspaceLookups() {
+      try {
+        const response = await fetch("/api/labour/lookups?purpose=labour_workspace", {
+          headers: { Authorization: `Bearer ${await token()}` },
+        });
+        const payload = await readPayload(response);
+        if (!cancelled && response.ok) {
+          setLookups((current: any) => ({
+            ...current,
+            companies: payload.companies || [],
+            sites: payload.sites || [],
+          }));
+        }
+      } catch {
+        // The context-bound request below remains the authoritative load path.
+      }
+    }
+    loadWorkspaceLookups();
+    return () => { cancelled = true; };
+  }, []);
   useEffect(() => subscribeLabourWorkspaceSummary(setLabourWorkspace), []);
   useEffect(() => {
     if (restoringContext) return;

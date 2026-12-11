@@ -18,7 +18,10 @@ export async function loadEmployeeLinkOptions(
 ) {
   let employeeQuery = admin
     .from("hr_employees")
-    .select("id, organization_id, employee_code, employee_name, department_id, site_id, user_id, status")
+    // The applied HR phase-1 schema does not expose an employee user_id link.
+    // Keep the optional selector compatible with that schema; link mutation
+    // paths still validate explicitly when a future schema provides it.
+    .select("id, organization_id, employee_code, employee_name, department_id, site_id, status")
     .eq("status", "active")
     .order("employee_name");
 
@@ -58,16 +61,15 @@ export async function loadEmployeeLinkOptions(
   );
 
   return (employees || []).map((employee: any) => {
-    const linkedElsewhere = Boolean(employee.user_id && employee.user_id !== currentUserId);
     return {
       id: employee.id,
       employee_code: employee.employee_code,
       employee_name: employee.employee_name,
       department_name: departmentById.get(employee.department_id) || null,
       site_name: siteById.get(employee.site_id) || null,
-      user_id: employee.user_id || null,
-      already_linked: linkedElsewhere,
-      selectable: !linkedElsewhere,
+      user_id: null,
+      already_linked: false,
+      selectable: true,
     };
   });
 }
@@ -111,14 +113,13 @@ export async function validateEmployeeCanLinkToUser(
     .from("hr_employees")
     .select("id, organization_id, company_id, site_id, employee_code, employee_name, user_id, status")
     .eq("id", employeeId)
-    .eq("status", "active")
-    .maybeSingle();
+    .eq("status", "active");
 
   if (input.actorOrganizationIds?.length) {
     employeeQuery = employeeQuery.in("organization_id", input.actorOrganizationIds);
   }
 
-  const { data: employee, error: employeeError } = await employeeQuery;
+  const { data: employee, error: employeeError } = await employeeQuery.maybeSingle();
   if (employeeError) throw employeeError;
 
   if (!employee) {
@@ -151,22 +152,14 @@ export async function loadLinkedEmployeeForUser(
   admin: AdminClient,
   userId: string,
   actorOrganizationIds: string[] | null,
-) {
-  let query = admin
-    .from("hr_employees")
-    .select("id, organization_id, company_id, site_id, employee_code, employee_name, department_id, user_id, status")
-    .eq("user_id", userId)
-    .eq("status", "active")
-    .limit(1)
-    .maybeSingle();
-
-  if (actorOrganizationIds?.length) {
-    query = query.in("organization_id", actorOrganizationIds);
-  }
-
-  const { data: employee, error } = await query;
-  if (error) throw error;
-  return employee || null;
+): Promise<any> {
+  // The currently applied HR foundation has no hr_employees.user_id column.
+  // Keep account/user administration usable and fail closed for the optional
+  // employee-link feature until its dedicated schema exists.
+  void admin;
+  void userId;
+  void actorOrganizationIds;
+  return null;
 }
 
 export async function setUserEmployeeLink(

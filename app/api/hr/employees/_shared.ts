@@ -9,6 +9,19 @@ import {
 
 export const HR_EMPLOYEES_MODULE_CODE = "hr_employees";
 
+export async function requireHrTenantPermission(request: Request, moduleCode: string, actionCode: string) {
+  const auth = await requirePermission(request, moduleCode, actionCode);
+  if ("response" in auth) return auth;
+  const admin = hrAdminClient();
+  const tenant = auth.tenantContext;
+  if (!tenant) {
+    return {
+      response: NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 }),
+    } as const;
+  }
+  return { auth, admin, tenant } as const;
+}
+
 export function hrAdminClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
@@ -49,7 +62,9 @@ export async function canAccessHrEmployee(
     company_id?: string | null;
     site_id?: string | null;
   },
+  trustedOrganizationId?: string | null,
 ) {
+  if (trustedOrganizationId && employee.organization_id !== trustedOrganizationId) return false;
   const organizationScope = await loadActorOrganizationScope(admin, auth);
 
   if (!isInOrganizationScope(organizationScope, employee.organization_id)) {
@@ -93,9 +108,9 @@ export async function resolveCurrentLinkedEmployee(
   const { data: employee, error } = await admin
     .from("hr_employees")
     .select(
-      "id, organization_id, company_id, site_id, employee_code, employee_name, email, phone, personal_email, personal_phone, date_of_birth, gender, nationality, father_name, mother_name, spouse_name, blood_group, marital_status, current_address, permanent_address, current_address_line1, current_address_line2, current_address_city, current_address_state, current_address_country, current_address_pin_code, permanent_address_line1, permanent_address_line2, permanent_address_city, permanent_address_state, permanent_address_country, permanent_address_pin_code, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship, remarks, department_id, designation_id, reporting_manager_id, user_id, date_of_joining, employment_type, shift, confirmation_date, notice_period_from, notice_period_to, resignation_date, date_of_exit, exit_remark, status",
+      "id, organization_id, company_id, site_id, employee_code, employee_name, email, phone, personal_email, personal_phone, date_of_birth, gender, nationality, father_name, mother_name, spouse_name, blood_group, marital_status, current_address, permanent_address, current_address_line1, current_address_line2, current_address_city, current_address_state, current_address_country, current_address_pin_code, permanent_address_line1, permanent_address_line2, permanent_address_city, permanent_address_state, permanent_address_country, permanent_address_pin_code, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship, remarks, department_id, designation_id, reporting_manager_id, date_of_joining, employment_type, shift, confirmation_date, notice_period_from, notice_period_to, resignation_date, date_of_exit, exit_remark, status",
     )
-    .eq("user_id", auth.user.id)
+    .eq("email", auth.user.email || "")
     .eq("status", "active")
     .maybeSingle();
 

@@ -62,6 +62,12 @@ export default function NotificationCenter({ workflowCounts }: { workflowCounts:
     if (previousIds && [...nextIds].some((id) => !previousIds.has(id))) beep();
     knownIdsRef.current = nextIds;
     setNotifications(next);
+    } catch (error) {
+      // Notification polling must not create an unhandled rejection that can
+      // obscure the page or session flow. The API still returns its original
+      // 401/403/500 response; this client-side fallback only records that the
+      // optional bell feed is unavailable.
+      console.warn("[NotificationCenter] notification feed unavailable", error instanceof Error ? error.message : "request failed");
     } finally {
       loadingRef.current = false;
     }

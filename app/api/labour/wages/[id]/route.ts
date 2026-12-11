@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { actorFields, audit, isGlobalOrSuperAdmin, jsonError, requireLabourPermission } from "@/app/api/labour/_shared";
+import { actorFields, audit, isGlobalOrSuperAdmin, jsonError, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { LABOUR_PAYMENT_STATUSES, normalizeText } from "@/lib/labour/constants";
 import { applyCompanySiteScope } from "@/app/api/labour/_shared";
 import { applyOrganizationScope } from "@/lib/serverOrganizationScope";
@@ -25,7 +25,7 @@ async function loadWagePeriod(access: any, id: string) {
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, "labour_wages", "view");
+    const access = await requireLabourTenantPermission(request, "labour_wages", "view");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const period = await loadWagePeriod(access, id);
@@ -44,7 +44,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
 
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, "labour_wages", "edit");
+    const access = await requireLabourTenantPermission(request, "labour_wages", "edit");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const period = await loadWagePeriod(access, id);
@@ -58,9 +58,9 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
       const otherDeductions = Math.max(0, Number(line.other_deductions || 0));
       const paymentStatus = text(line.payment_status) || "unpaid";
       if (!LABOUR_PAYMENT_STATUSES.includes(paymentStatus as any)) return jsonError("Invalid payment status.");
-      const { data: existing, error: existingError } = await access.admin.from("labour_wage_lines").select("*").eq("id", lineId).eq("wage_period_id", id).maybeSingle();
+      const { data: existing, error: existingError } = await access.admin.from("labour_wage_lines").select("*, labour_workers(organization_id)").eq("id", lineId).eq("wage_period_id", id).maybeSingle();
       if (existingError) throw existingError;
-      if (!existing) return jsonError("Wage line not found.", 404);
+      if (!existing || existing.labour_workers?.organization_id !== period.organization_id) return jsonError("Wage line not found.", 404);
       const netWages = Math.max(0, Number(existing.gross_wages || 0) - Number(existing.advance_recovery || 0) - otherDeductions);
       const updatePayload = {
         other_deductions: otherDeductions,
@@ -69,7 +69,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
         paid_amount: Math.max(0, Number(line.paid_amount || 0)),
         updated_at: new Date().toISOString(),
       };
-      const { error } = await access.admin.from("labour_wage_lines").update(updatePayload).eq("id", lineId);
+      const { error } = await access.admin.from("labour_wage_lines").update(updatePayload).eq("id", lineId).eq("wage_period_id", id);
       if (error) throw error;
       await audit(access, request, {
         moduleCode: "labour_wages",
@@ -94,7 +94,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, "labour_wage_approval", "reject");
+    const access = await requireLabourTenantPermission(request, "labour_wage_approval", "reject");
     if ("response" in access) return access.response;
     if (!isGlobalOrSuperAdmin(access)) return jsonError("Only Platform Owner or Super Admin can reopen wage periods.", 403);
     const { id } = await context.params;
@@ -103,10 +103,10 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     const payload = await request.json().catch(() => ({}));
     const reason = text(payload.reason);
     if (!reason) return jsonError("Reopen reason is required.");
-    const { data: recoveries, error: recoveryError } = await access.admin.from("labour_advance_recoveries").select("*").eq("wage_period_id", id);
+    const { data: recoveries, error: recoveryError } = await access.admin.from("labour_advance_recoveries").select("*").eq("wage_period_id", id).eq("organization_id", period.organization_id);
     if (recoveryError) throw recoveryError;
     for (const recovery of recoveries || []) {
-      const { data: advance, error: advanceError } = await access.admin.from("labour_advances").select("*").eq("id", recovery.advance_id).maybeSingle();
+      const { data: advance, error: advanceError } = await access.admin.from("labour_advances").select("*").eq("id", recovery.advance_id).eq("organization_id", period.organization_id).maybeSingle();
       if (advanceError) throw advanceError;
       if (advance) {
         const recovered = Math.max(0, Number(advance.recovered_amount || 0) - Number(recovery.amount || 0));
@@ -116,12 +116,12 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
           status: "active",
           updated_at: new Date().toISOString(),
           ...actorFields(access.auth, "updated"),
-        }).eq("id", advance.id);
+        }).eq("id", advance.id).eq("organization_id", period.organization_id);
         if (error) throw error;
       }
     }
     if ((recoveries || []).length) {
-      const { error } = await access.admin.from("labour_advance_recoveries").delete().eq("wage_period_id", id);
+      const { error } = await access.admin.from("labour_advance_recoveries").delete().eq("wage_period_id", id).eq("organization_id", period.organization_id);
       if (error) throw error;
     }
     const updatePayload = {
@@ -132,7 +132,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       ...actorFields(access.auth, "reopened" as any),
       ...actorFields(access.auth, "updated"),
     };
-    const { error } = await access.admin.from("labour_wage_periods").update(updatePayload).eq("id", id);
+    const { error } = await access.admin.from("labour_wage_periods").update(updatePayload).eq("id", id).eq("organization_id", period.organization_id);
     if (error) throw error;
     await audit(access, request, {
       moduleCode: "labour_wage_approval",

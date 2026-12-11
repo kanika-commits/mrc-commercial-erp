@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { ACCOUNT_INACTIVE_CODE, INACTIVE_ACCOUNT_MESSAGE } from "@/lib/accountStatus";
 import { startSessionActivity } from "@/lib/sessionActivityClient";
-import { defaultTenantBranding, resolveTenantBranding, type TenantBranding } from "@/lib/tenantBranding";
+import { resolveTenantBranding, type TenantBranding } from "@/lib/tenantBranding";
 
 function initials(name: string) {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "SQ";
@@ -21,28 +21,11 @@ function readableTextColor(background: string | null | undefined) {
 }
 
 const MRC_LOGIN_HOSTNAME = "mrc.siteqube.com";
-const MRC_LOGIN_BRANDING: Partial<TenantBranding> = {
-  organizationName: "MRC Group",
-  logoUrl: "/branding/mrc-group-logo.png",
-  primaryColor: "#9b2428",
-  secondaryColor: "#741f24",
-};
-
 function isMrcLoginHost(hostname: string) {
   return hostname.toLowerCase() === MRC_LOGIN_HOSTNAME;
 }
 
-function brandingForHost(hostname: string, branding: TenantBranding) {
-  return isMrcLoginHost(hostname) ? resolveTenantBranding({ ...branding, ...MRC_LOGIN_BRANDING }) : branding;
-}
-
-function fallbackBrandingForHost(hostname: string) {
-  return isMrcLoginHost(hostname)
-    ? resolveTenantBranding({ ...defaultTenantBranding, ...MRC_LOGIN_BRANDING })
-    : resolveTenantBranding(defaultTenantBranding);
-}
-
-type BrandingStatus = "loading" | "ready" | "fallback";
+type BrandingStatus = "loading" | "ready" | "unavailable";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -53,7 +36,7 @@ export default function LoginPage() {
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [branding, setBranding] = useState<TenantBranding>(defaultTenantBranding);
+  const [branding, setBranding] = useState<TenantBranding | null>(null);
   const [brandingStatus, setBrandingStatus] = useState<BrandingStatus>("loading");
 
   useEffect(() => {
@@ -62,7 +45,7 @@ export default function LoginPage() {
       try {
         const response = await fetch("/api/branding", { credentials: "same-origin" });
         if (!response.ok) throw new Error("Branding unavailable");
-        const value = brandingForHost(window.location.hostname, resolveTenantBranding(await response.json()));
+        const value = resolveTenantBranding(await response.json());
         if (value.logoUrl) {
           await new Promise<void>((resolve, reject) => {
             const image = new Image();
@@ -73,7 +56,7 @@ export default function LoginPage() {
         }
         if (!cancelled) { setBranding(value); setBrandingStatus("ready"); }
       } catch {
-        if (!cancelled) { setBranding(fallbackBrandingForHost(window.location.hostname)); setBrandingStatus("fallback"); }
+        if (!cancelled) { setBranding(null); setBrandingStatus("unavailable"); }
       }
     }
     loadBranding();
@@ -116,7 +99,11 @@ export default function LoginPage() {
     return <main className="flex min-h-screen items-center justify-center bg-slate-100" aria-busy="true"><div className="w-full max-w-md space-y-4 px-6"><div className="mx-auto h-20 w-48 animate-pulse rounded-xl bg-slate-200" /><div className="h-12 animate-pulse rounded-lg bg-slate-200" /><div className="h-12 animate-pulse rounded-lg bg-slate-200" /><div className="h-12 animate-pulse rounded-lg bg-slate-200" /></div></main>;
   }
 
-  const resolvedPrimaryColor = branding.primaryColor || defaultTenantBranding.primaryColor!;
+  if (!branding) {
+    return <main className="flex min-h-screen items-center justify-center bg-slate-100 px-6"><div className="max-w-md rounded-xl border border-slate-200 bg-white p-8 text-center shadow-sm"><h1 className="text-xl font-semibold text-slate-900">Workspace unavailable</h1><p className="mt-3 text-sm text-slate-600">This hostname is not configured for an active SiteQube workspace.</p></div></main>;
+  }
+
+  const resolvedPrimaryColor = branding.primaryColor || "#1769aa";
   const isMrcLogin = isMrcLoginHost(window.location.hostname);
 
   return (

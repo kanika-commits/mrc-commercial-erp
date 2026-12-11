@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { User } from "@supabase/supabase-js";
 import { ACCOUNT_INACTIVE_CODE, INACTIVE_ACCOUNT_MESSAGE } from "@/lib/accountStatus";
+import { availableActionsForModule } from "@/lib/permissionMatrix";
 
 export type AccountPermission = {
   module_code: string;
@@ -15,12 +16,17 @@ export type ActiveAccountContext = {
   organizations: string[];
   companies: string[];
   sites: string[];
+  enabledModules: string[];
   isGlobalAccess: boolean;
 };
 
 type SupabaseAdminClient = {
   from: (table: string) => any;
 };
+
+function organizationRoleSchemaUnavailable(error: any) {
+  return error?.code === "42703" || error?.code === "42P01";
+}
 
 function normalize(value: unknown) {
   return String(value || "").trim().toLowerCase();
@@ -44,6 +50,26 @@ function isActiveStatus(status: unknown) {
   return normalize(status) === "active";
 }
 
+async function loadEnabledModules(admin: SupabaseAdminClient, organizationIds: string[]) {
+  if (organizationIds.length === 0) return [];
+
+  const result = await admin
+    .from("organization_modules")
+    .select("organization_id, module_code")
+    .in("organization_id", organizationIds)
+    .eq("enabled", true)
+    .order("module_code");
+
+  // Phase 1 installations may not have the optional entitlement table yet.
+  // Treat that as no enabled modules, never as unrestricted access.
+  if (result.error?.code === "42P01") return [];
+  if (result.error) throw result.error;
+
+  return uniqueValues((result.data || []).map((row: { module_code?: string | null }) => row.module_code));
+}
+
+export type AccountContextOptions = { organizationId?: string | null };
+
 export function inactiveAccountResponse(status = 403) {
   return failure(INACTIVE_ACCOUNT_MESSAGE, status, ACCOUNT_INACTIVE_CODE);
 }
@@ -51,7 +77,9 @@ export function inactiveAccountResponse(status = 403) {
 export async function loadActiveAccountContext(
   admin: SupabaseAdminClient,
   user: User,
+  options: AccountContextOptions = {},
 ) {
+  const organizationId = String(options.organizationId || "").trim() || null;
   const [
     profileResult,
     userRolesResult,
@@ -59,18 +87,36 @@ export async function loadActiveAccountContext(
     accessRowsResult,
   ] = await Promise.all([
     admin.from("profiles").select("id, email, full_name, status").eq("id", user.id).maybeSingle(),
-    admin.from("user_roles").select("role_id").eq("user_id", user.id),
-    admin
-      .from("user_permissions")
-      .select("module_code, action_code, allowed")
-      .eq("user_id", user.id),
-    admin
-      .from("user_access_assignments")
-      .select("organization_id, company_id, site_id")
-      .eq("user_id", user.id),
+    organizationId
+      ? admin.from("user_roles").select("role_id, organization_id").eq("user_id", user.id)
+      : admin.from("user_roles").select("role_id").eq("user_id", user.id),
+    // Legacy user_permissions has no organization_id, so it cannot be used in
+    // a tenant-scoped context without risking cross-organization access. Keep
+    // it for the global control-plane path only; organization permissions come
+    // from organization-owned roles.
+    organizationId
+      ? Promise.resolve({ data: [], error: null })
+      : admin.from("user_permissions").select("module_code, action_code, allowed").eq("user_id", user.id),
+    organizationId
+      ? admin
+        .from("user_access_assignments")
+        .select("organization_id, company_id, site_id")
+        .eq("user_id", user.id)
+        .eq("organization_id", organizationId)
+      : admin
+        .from("user_access_assignments")
+        .select("organization_id, company_id, site_id")
+        .eq("user_id", user.id),
   ]);
 
   if (profileResult.error) throw profileResult.error;
+  if (organizationId && organizationRoleSchemaUnavailable(userRolesResult.error)) {
+    return failure(
+      "Organization-scoped role access is unavailable until the tenant role schema is installed.",
+      503,
+      "ORG_ROLE_SCHEMA_UNAVAILABLE",
+    );
+  }
   if (userRolesResult.error) throw userRolesResult.error;
   if (userPermissionsResult.error) throw userPermissionsResult.error;
   if (accessRowsResult.error) throw accessRowsResult.error;
@@ -81,57 +127,101 @@ export async function loadActiveAccountContext(
     return inactiveAccountResponse();
   }
 
-  const roleIds = uniqueValues(
-    (userRolesResult.data || []).map((row: { role_id: string | null }) => row.role_id),
-  );
+  const roleRows = (userRolesResult.data || []) as Array<{ role_id: string | null; organization_id?: string | null }>;
+  // Load the role records before deciding tenant ownership. Older tenant
+  // provisioning could leave user_roles.organization_id null even though the
+  // role itself is organization-owned. That legacy metadata must not make a
+  // global role tenant-scoped, so ownership is derived from the role row and
+  // the assignment row is accepted only when it matches (or is unscoped with
+  // no conflicting organization assignment).
+  const roleIds = uniqueValues(roleRows.map((row) => row.role_id));
 
   if (roleIds.length === 0) {
     return inactiveAccountResponse();
   }
 
-  const [rolesResult, rolePermissionsResult] = await Promise.all([
-    admin.from("roles").select("id, role_code, status").in("id", roleIds),
-    admin
-      .from("role_permissions")
-      .select("module_code, action_code, allowed")
-      .in("role_id", roleIds),
-  ]);
+  const rolesResult = organizationId
+    ? await admin.from("roles").select("id, role_code, status, organization_id").in("id", roleIds)
+    : await admin.from("roles").select("id, role_code, status").in("id", roleIds);
 
+  if (organizationId && organizationRoleSchemaUnavailable(rolesResult.error)) {
+    return failure(
+      "Organization-scoped role access is unavailable until the tenant role schema is installed.",
+      503,
+      "ORG_ROLE_SCHEMA_UNAVAILABLE",
+    );
+  }
   if (rolesResult.error) throw rolesResult.error;
-  if (rolePermissionsResult.error) throw rolePermissionsResult.error;
 
   const roles = rolesResult.data || [];
 
-  if (roles.length !== roleIds.length) {
+  const roleAssignmentRows = new Map<string, Array<{ organization_id?: string | null }>>();
+  for (const row of roleRows) {
+    if (!row.role_id) continue;
+    const assignments = roleAssignmentRows.get(row.role_id) || [];
+    assignments.push(row);
+    roleAssignmentRows.set(row.role_id, assignments);
+  }
+  const isAssignedToOrganization = (roleId: string, targetOrganizationId: string) => {
+    const assignments = roleAssignmentRows.get(roleId) || [];
+    if (assignments.some((row) => row.organization_id === targetOrganizationId)) return true;
+    return assignments.length > 0 && assignments.every((row) => row.organization_id == null);
+  };
+
+  const organizationRoles = organizationId
+    ? roles.filter((role: { id: string; organization_id?: string | null }) =>
+      role.organization_id === organizationId && isAssignedToOrganization(role.id, organizationId))
+    : roles;
+  const organizationRoleIds = organizationRoles.map((role: { id: string }) => role.id);
+  const globalRoleIds = organizationId
+    ? roles
+      .filter((role: { id: string; organization_id?: string | null }) => role.organization_id == null)
+      .filter((role: { id: string }) => (roleAssignmentRows.get(role.id) || []).every((row) => row.organization_id == null))
+      .map((role: { id: string }) => role.id)
+    : [];
+  const rolePermissionsResult = organizationId
+    ? await admin
+      .from("role_permissions")
+      .select("module_code, action_code, allowed, organization_id")
+      .in("role_id", organizationRoleIds)
+      .eq("organization_id", organizationId)
+    : await admin
+      .from("role_permissions")
+      .select("module_code, action_code, allowed")
+      .in("role_id", roleIds);
+
+  if (organizationId && organizationRoleSchemaUnavailable(rolePermissionsResult.error)) {
+    return failure(
+      "Organization-scoped role access is unavailable until the tenant role schema is installed.",
+      503,
+      "ORG_ROLE_SCHEMA_UNAVAILABLE",
+    );
+  }
+  if (rolePermissionsResult.error) throw rolePermissionsResult.error;
+  const activeGlobalPlatformOwner = organizationId && roles.some(
+    (role: { organization_id?: string | null; role_code?: string | null; status?: string | null }) =>
+      role.organization_id == null && role.role_code === "platform_owner" && isActiveStatus(role.status),
+  );
+
+  if (organizationId && globalRoleIds.length > 0 && roles.length < roleIds.length) {
     return inactiveAccountResponse();
   }
 
-  if (roles.some((role: { status?: string | null }) => isBlockedStatus(role.status))) {
+  if (organizationRoles.some((role: { status?: string | null }) => isBlockedStatus(role.status))) {
     return inactiveAccountResponse();
   }
 
   const roleCodes = uniqueValues(
-    roles.map((role: { role_code: string | null }) => role.role_code),
+    organizationRoles.map((role: { role_code: string | null }) => role.role_code),
   );
-  const isGlobalAccess = roleCodes.includes("platform_owner");
+  if (activeGlobalPlatformOwner) roleCodes.push("platform_owner");
+  const isGlobalAccess = !organizationId && roleCodes.includes("platform_owner");
   const isOrganizationAdmin = roleCodes.includes("super_admin");
 
-  const employeeResult = await admin
-    .from("hr_employees")
-    .select("id, status")
-    .eq("user_id", user.id);
-
-  if (employeeResult.error) throw employeeResult.error;
-
-  const linkedEmployees = employeeResult.data || [];
-  const hasLinkedEmployee = linkedEmployees.length > 0;
-  const hasActiveLinkedEmployee = linkedEmployees.some((employee: { status?: string | null }) =>
-    isActiveStatus(employee.status),
-  );
-
-  if (!isGlobalAccess && !isOrganizationAdmin && hasLinkedEmployee && !hasActiveLinkedEmployee) {
-    return inactiveAccountResponse();
-  }
+  // Employee linking is optional and belongs to the full HR schema. The
+  // Phase 1 control plane does not define hr_employees.user_id, so account
+  // authentication must not depend on that optional column. HR-specific
+  // routes perform their own employee-link checks when that schema exists.
 
   if (isGlobalAccess) {
     return {
@@ -141,14 +231,15 @@ export async function loadActiveAccountContext(
       organizations: [],
       companies: [],
       sites: [],
+      enabledModules: [],
       isGlobalAccess: true,
     } satisfies ActiveAccountContext;
   }
 
   const accessRows = accessRowsResult.data || [];
-  const organizations = uniqueValues(
-    accessRows.map((row: { organization_id: string | null }) => row.organization_id),
-  );
+  const organizations = organizationId
+    ? [organizationId]
+    : uniqueValues(accessRows.map((row: { organization_id: string | null }) => row.organization_id));
   const companies = uniqueValues(
     accessRows.map((row: { company_id: string | null }) => row.company_id),
   );
@@ -175,48 +266,37 @@ export async function loadActiveAccountContext(
     return inactiveAccountResponse();
   }
 
+  const enabledModules = await loadEnabledModules(admin, organizationId ? [organizationId] : activeOrganizationIds);
+
   const permissionMap = new Map<string, AccountPermission>();
 
-  [
+  const permissions = [
     ...((rolePermissionsResult.data || []) as AccountPermission[]),
     ...((userPermissionsResult.data || []) as AccountPermission[]),
-  ].forEach((permission) => {
-    permissionMap.set(`${permission.module_code}:${permission.action_code}`, permission);
+  ];
+
+  permissions.forEach((permission) => {
+    permissionMap.set(`${permission.module_code}:${permission.action_code}`, {
+      module_code: permission.module_code,
+      action_code: permission.action_code,
+      allowed: permission.allowed,
+    });
   });
 
-  const addPermission = (moduleCode: string, actionCode: string) => {
-    permissionMap.set(`${moduleCode}:${actionCode}`, {
-      module_code: moduleCode,
-      action_code: actionCode,
-      allowed: true,
-    });
-  };
-
-  const [pmAssignmentsResult, hoAssignmentResult] = await Promise.all([
-    admin
-      .from("labour_site_configurations")
-      .select("id")
-      .eq("pm_user_id", user.id)
-      .eq("status", "active")
-      .limit(1),
-    admin
-      .from("labour_organization_configurations")
-      .select("id")
-      .eq("ho_hr_user_id", user.id)
-      .eq("status", "active")
-      .limit(1),
-  ]);
-  if (pmAssignmentsResult.error && pmAssignmentsResult.error.code !== "42P01") throw pmAssignmentsResult.error;
-  if (hoAssignmentResult.error && hoAssignmentResult.error.code !== "42P01") throw hoAssignmentResult.error;
-  if ((pmAssignmentsResult.data || []).length > 0) {
-    addPermission("labour_daily_submission", "view");
-    addPermission("labour_daily_submission", "pm_approve");
-    addPermission("labour_daily_submission", "pm_send_back");
-  }
-  if ((hoAssignmentResult.data || []).length > 0) {
-    addPermission("labour_daily_submission", "view");
-    addPermission("labour_daily_submission", "ho_approve");
-    addPermission("labour_daily_submission", "ho_send_back");
+  // Selected-organization Platform Owner access is derived from the active
+  // entitlement, not persisted as tenant permissions. Keep the account
+  // organization-scoped so downstream queries still receive organization
+  // filters and cannot become a global tenant bypass.
+  if (organizationId && activeGlobalPlatformOwner) {
+    for (const moduleCode of enabledModules) {
+      for (const actionCode of availableActionsForModule(moduleCode)) {
+        permissionMap.set(`${moduleCode}:${actionCode}`, {
+          module_code: moduleCode,
+          action_code: actionCode,
+          allowed: true,
+        });
+      }
+    }
   }
 
   return {
@@ -226,6 +306,7 @@ export async function loadActiveAccountContext(
     organizations,
     companies,
     sites,
+    enabledModules,
     isGlobalAccess: false,
   } satisfies ActiveAccountContext;
 }

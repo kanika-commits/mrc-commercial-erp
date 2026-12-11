@@ -34,6 +34,12 @@ export default function NewCompanyBankAccountPage() {
     }
   }, [access, accessLoading]);
 
+  async function authToken() {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) throw new Error("Your session expired. Please log in again.");
+    return session.access_token;
+  }
+
   async function loadCompanies() {
     const currentAccess = access;
     if (!currentAccess) return;
@@ -44,30 +50,11 @@ export default function NewCompanyBankAccountPage() {
       return;
     }
 
-    const allowedOrganizationIds = getAllowedOrganizationIds(currentAccess);
-
-    if (allowedOrganizationIds && allowedOrganizationIds.length === 0) {
-      setCompanies([]);
-      return;
-    }
-
-    let companyQuery = supabase
-      .from("companies")
-      .select("id, company_name, company_code")
-      .eq("status", "active");
-
-    if (allowedOrganizationIds) {
-      companyQuery = companyQuery.in("organization_id", allowedOrganizationIds);
-    }
-
-    const { data, error } = await companyQuery.order("company_name");
-
-    if (error) {
-      setMessage(error.message);
-      return;
-    }
-
-    setCompanies(sortCompanies(data || []));
+    const token = await authToken();
+    const response = await fetch("/api/companies", { headers: { Authorization: `Bearer ${token}` } });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Failed to load companies.");
+    setCompanies(sortCompanies(result.companies || []));
   }
 
   function handleChange(

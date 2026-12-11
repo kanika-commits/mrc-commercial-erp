@@ -1,16 +1,15 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { recordAuditEvent } from "@/lib/auditEvent";
-import { optimizeUploadFile } from "@/lib/fileOptimization";
-import { createDriveSubfolder, uploadDriveFile } from "@/src/lib/googleDrive";
+import { createPrivateStorageAdapter, safeObjectKey } from "@/lib/storage/privateStorage";
 import {
   isInOrganizationScope,
   loadOrganizationScopeForUser,
 } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
+import { requireTenantVendorPermission } from "@/lib/serverVendorAccess";
 
-const ORGANIZATION_ID = "3b65abde-9f9f-4f1b-bd40-fa261a76920b";
 const DOCUMENT_BUCKET = "Vendor-Documents";
-const VENDOR_MASTER_DRIVE_ROOT_FOLDER_ID = "1_3FCygGl8wOMS8IBEInhIkEFt-C93I-5";
 const VENDOR_AUDIT_FIELDS = [
   "organization_id",
   "vendor_name",
@@ -76,7 +75,7 @@ function adminClient() {
   return createClient(supabaseUrl, serviceRoleKey);
 }
 
-async function assertPermission(
+async function legacyAssertPermission(
   request: Request,
   actionCode: "view" | "edit" | "delete"
 ) {
@@ -164,6 +163,8 @@ async function assertPermission(
   return { user };
 }
 
+const assertPermission = requireTenantVendorPermission;
+
 function parseJson<T>(formData: FormData, key: string, fallback: T): T {
   const value = formData.get(key);
 
@@ -244,10 +245,6 @@ function normalizeVendorIdentity(vendor: VendorPayload) {
       ? cinNumber
       : aadhaarNumber,
   };
-}
-
-function vendorDriveFolderName(vendorName: string, vendorId: string) {
-  return `${vendorName.trim()} - ${vendorId.slice(0, 8)}`;
 }
 
 function vendorSnapshot(row: any) {
@@ -378,34 +375,6 @@ async function insertVendorAuditLog(
   if (error) throw error;
 }
 
-function normalizeStoragePath(value: string | null) {
-  if (!value) return "";
-
-  let path = value.trim();
-
-  try {
-    if (path.startsWith("http://") || path.startsWith("https://")) {
-      const url = new URL(path);
-      const marker = `/${DOCUMENT_BUCKET}/`;
-      const markerIndex = url.pathname.indexOf(marker);
-
-      if (markerIndex >= 0) {
-        path = url.pathname.slice(markerIndex + marker.length);
-      }
-    }
-  } catch {
-    path = value.trim();
-  }
-
-  path = path.split("?")[0].replace(/^\/+/, "");
-
-  if (path.startsWith(`${DOCUMENT_BUCKET}/`)) {
-    path = path.slice(DOCUMENT_BUCKET.length + 1);
-  }
-
-  return decodeURIComponent(path);
-}
-
 function addAmount(map: Map<string, number>, workOrderId: string | null, amount: number) {
   if (!workOrderId || !Number.isFinite(amount)) return;
   map.set(workOrderId, (map.get(workOrderId) || 0) + amount);
@@ -417,134 +386,35 @@ async function createDocumentSignedUrl(
 ) {
   const fileUrl = String(document.file_url || "").trim();
 
-  if (
-    fileUrl.startsWith("https://drive.google.com/") ||
-    fileUrl.startsWith("https://docs.google.com/")
-  ) {
-    return { signedUrl: document.file_url, path: document.file_url };
+  const documentOrganizationId = String(document.organization_id || "").trim();
+  if (!documentOrganizationId) {
+    throw new Error("Vendor document organization is required.");
   }
-
-  const basePath = normalizeStoragePath(document.file_url);
-  const candidates = new Set<string>();
-
-  if (basePath) {
-    candidates.add(basePath);
-
-    if (!basePath.includes("/")) {
-      candidates.add(
-        `${document.organization_id || ORGANIZATION_ID}/${document.vendor_id}/${basePath}`
-      );
-    }
+  const path = String(fileUrl || "").trim();
+  const expectedPrefix = `${documentOrganizationId}/vendors/${document.vendor_id}/`;
+  if (!path.startsWith(expectedPrefix)) {
+    throw new Error("Legacy or cross-organization vendor document references require a reviewed migration.");
   }
-
-  for (const path of candidates) {
-    const { data, error } = await supabase.storage
-      .from(DOCUMENT_BUCKET)
-      .createSignedUrl(path, 60 * 10);
-
-    if (!error && data?.signedUrl) {
-      return { signedUrl: data.signedUrl, path };
-    }
-  }
-
-  const folder = `${document.organization_id || ORGANIZATION_ID}/${document.vendor_id}`;
-  const safeName = document.file_name ? safeFileName(document.file_name) : "";
-  const { data: files, error: listError } = await supabase.storage
-    .from(DOCUMENT_BUCKET)
-    .list(folder, { limit: 1000 });
-
-  if (listError) throw listError;
-
-  const matchedFile = (files || []).find((file) => {
-    if (!safeName) return false;
-    return file.name === safeName || file.name.endsWith(`_${safeName}`);
-  });
-
-  if (matchedFile) {
-    const path = `${folder}/${matchedFile.name}`;
-    const { data, error } = await supabase.storage
-      .from(DOCUMENT_BUCKET)
-      .createSignedUrl(path, 60 * 10);
-
-    if (!error && data?.signedUrl) {
-      return { signedUrl: data.signedUrl, path };
-    }
-  }
-
-  throw new Error(
-    `Storage object not found for ${document.file_name || document.document_type}. Saved path: ${
-      document.file_url || "-"
-    }`
-  );
-}
-
-async function ensureVendorDriveFolder(
-  supabase: ReturnType<typeof adminClient>,
-  vendorId: string,
-  vendorName: string,
-  existingFolderId?: string | null,
-  existingFolderName?: string | null
-) {
-  if (existingFolderId) {
-    return {
-      folderId: existingFolderId,
-      folderName: existingFolderName || vendorDriveFolderName(vendorName, vendorId),
-    };
-  }
-
-  const folderName = vendorDriveFolderName(vendorName, vendorId);
-  const folder = await createDriveSubfolder({
-    parentFolderId: VENDOR_MASTER_DRIVE_ROOT_FOLDER_ID,
-    folderName,
-  });
-
-  if (!folder.folder_id) {
-    throw new Error("Google Drive Vendor folder was not created.");
-  }
-
-  const { error } = await supabase
-    .from("vendors")
-    .update({
-      vendor_drive_folder_id: folder.folder_id,
-      vendor_drive_folder_name: folder.folder_name || folderName,
-    })
-    .eq("id", vendorId);
-
-  if (error) throw error;
-
-  return {
-    folderId: folder.folder_id,
-    folderName: folder.folder_name || folderName,
-  };
+  const signedUrl = await createPrivateStorageAdapter(supabase).createSignedReadUrl({ bucket: DOCUMENT_BUCKET, key: path, expiresIn: 60 * 10 });
+  return { signedUrl, path };
 }
 
 async function uploadDocument(
+  supabase: ReturnType<typeof adminClient>,
   organizationId: string,
   vendorId: string,
-  driveFolderId: string,
   documentType: string,
   file: File
 ) {
-  const bytes = Buffer.from(await file.arrayBuffer());
-  const optimizedFile = await optimizeUploadFile(
-    bytes,
-    file.type || "application/octet-stream",
-    file.name,
-  );
-
-  const driveFile = await uploadDriveFile({
-    targetFolderId: driveFolderId,
-    fileName: `${documentType}_${Date.now()}_${safeFileName(file.name)}`,
-    mimeType: optimizedFile.mimeType || "application/octet-stream",
-    base64: optimizedFile.buffer.toString("base64"),
-  });
+  const key = safeObjectKey([organizationId, "vendors", vendorId, documentType, `${Date.now()}_${safeFileName(file.name)}`]);
+  const stored = await createPrivateStorageAdapter(supabase).upload({ bucket: DOCUMENT_BUCKET, key, file });
 
   return {
     organization_id: organizationId,
     vendor_id: vendorId,
     document_type: documentType,
     file_name: file.name,
-    file_url: driveFile.file_url,
+    file_url: stored.key,
   };
 }
 
@@ -561,7 +431,9 @@ export async function GET(
 
     const { id } = await params;
     const supabase = adminClient();
-    const organizationScope = await loadOrganizationScopeForUser(supabase, access.user.id);
+    const tenant = await resolveTenantContextForRequest(supabase, request, access.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    const organizationScope = [access.organizationId];
 
     const [vendor, contacts, bankAccounts, documents, gstins] = await Promise.all([
       supabase
@@ -661,7 +533,7 @@ export async function GET(
       return NextResponse.json({ error: "Vendor was not found." }, { status: 404 });
     }
 
-    if (!isInOrganizationScope(organizationScope, vendor.data.organization_id)) {
+    if (!isInOrganizationScope(organizationScope, vendor.data.organization_id) || vendor.data.organization_id !== tenant.organizationId) {
       return NextResponse.json({ error: "Vendor was not found." }, { status: 404 });
     }
 
@@ -703,6 +575,7 @@ export async function GET(
     if (workOrdersError) throw workOrdersError;
 
     const amountDueByWorkOrder = new Map<string, number>();
+    let linkedPayments: any[] = [];
 
     if (linkedWorkOrderIds.length > 0) {
       const [
@@ -721,7 +594,7 @@ export async function GET(
           .in("work_order_id", linkedWorkOrderIds),
         supabase
           .from("payments")
-          .select("id, work_order_id, total_payment, is_deleted")
+          .select("id, work_order_id, vendor_id, total_payment, payment_amount, transferred_amount, payment_date, is_deleted")
           .in("work_order_id", linkedWorkOrderIds),
         supabase
           .from("debit_notes")
@@ -732,6 +605,7 @@ export async function GET(
       for (const result of [raBillsResult, invoicesResult, paymentsResult, debitNotesResult]) {
         if (result.error) throw result.error;
       }
+      linkedPayments = paymentsResult.data || [];
 
       (raBillsResult.data || []).forEach((bill: any) => {
         if (String(bill.approval_status || "").trim().toLowerCase() !== "approved") {
@@ -774,6 +648,13 @@ export async function GET(
       ...workOrder,
       amount_due: amountDueByWorkOrder.get(workOrder.id) || 0,
     }));
+    const companyIds = Array.from(new Set((workOrders || []).map((row: any) => row.company_id).filter(Boolean)));
+    const siteIds = Array.from(new Set((workOrders || []).map((row: any) => row.site_id).filter(Boolean)));
+    const [companiesResult, sitesResult] = await Promise.all([
+      companyIds.length ? supabase.from("companies").select("id, company_name, company_code").eq("organization_id", vendor.data.organization_id).in("id", companyIds) : { data: [], error: null },
+      siteIds.length ? supabase.from("sites").select("id, site_name, site_code").eq("organization_id", vendor.data.organization_id).in("id", siteIds) : { data: [], error: null },
+    ]);
+    if (companiesResult.error || sitesResult.error) throw companiesResult.error || sitesResult.error;
     const hydrated = hydrateVendorDetailResponse(
       vendor.data,
       documents.data || [],
@@ -788,6 +669,9 @@ export async function GET(
       documents: hydrated.documents,
       gstins: gstins.data || [],
       workOrders: workOrdersWithAmountDue,
+      payments: linkedPayments,
+      companies: companiesResult.data || [],
+      sites: sitesResult.data || [],
     });
   } catch (error: any) {
     return NextResponse.json(
@@ -810,7 +694,9 @@ export async function PUT(
 
     const { id } = await params;
     const supabase = adminClient();
-    const organizationScope = await loadOrganizationScopeForUser(supabase, access.user.id);
+    const tenant = await resolveTenantContextForRequest(supabase, request, access.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    const organizationScope = [access.organizationId];
     const formData = await request.formData();
     const vendor = parseJson<VendorPayload>(formData, "vendor", {} as VendorPayload);
     const contacts = parseJson<ContactPayload[]>(formData, "contacts", []);
@@ -852,11 +738,11 @@ export async function PUT(
       return NextResponse.json({ error: "Vendor was not found." }, { status: 404 });
     }
 
-    if (!isInOrganizationScope(organizationScope, existingVendor.organization_id)) {
+    if (!isInOrganizationScope(organizationScope, existingVendor.organization_id) || existingVendor.organization_id !== tenant.organizationId) {
       return NextResponse.json({ error: "Vendor was not found." }, { status: 404 });
     }
 
-    const organizationId = existingVendor.organization_id || ORGANIZATION_ID;
+    const organizationId = existingVendor.organization_id;
     const validationErrors: string[] = [];
 
     if (!vendor.contractor_type?.trim()) {
@@ -1264,30 +1150,18 @@ export async function PUT(
     }
 
     const documentRows = [];
-    const hasNewDocuments = Array.from(formData.entries()).some(
-      ([key, value]) => key.startsWith("document:") && value instanceof File && value.size > 0
-    );
-    const vendorFolder = hasNewDocuments
-      ? await ensureVendorDriveFolder(
-          supabase,
-          id,
-          existingVendor.vendor_name || id,
-          existingVendor.vendor_drive_folder_id,
-          existingVendor.vendor_drive_folder_name
-        )
-      : null;
-
+    const uploadedObjectKeys: string[] = [];
     for (const [key, value] of formData.entries()) {
       if (key.startsWith("document:") && value instanceof File && value.size > 0) {
-        documentRows.push(
-          await uploadDocument(
+        const document = await uploadDocument(
+            supabase,
             organizationId,
             id,
-            vendorFolder!.folderId,
             key.replace("document:", ""),
             value
-          )
-        );
+          );
+        documentRows.push(document);
+        uploadedObjectKeys.push(document.file_url);
       }
     }
 
@@ -1301,7 +1175,11 @@ export async function PUT(
           }))
         );
 
-      if (documentError) throw documentError;
+      if (documentError) {
+        const storage = createPrivateStorageAdapter(supabase);
+        await Promise.allSettled(uploadedObjectKeys.map((key) => storage.delete({ bucket: DOCUMENT_BUCKET, key })));
+        throw documentError;
+      }
     }
 
     try {
@@ -1361,7 +1239,9 @@ export async function POST(
     }
 
     const supabase = adminClient();
-    const organizationScope = await loadOrganizationScopeForUser(supabase, access.user.id);
+    const tenant = await resolveTenantContextForRequest(supabase, request, access.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    const organizationScope = [access.organizationId];
     const { data: document, error: documentError } = await supabase
       .from("vendor_documents")
       .select("id, organization_id, vendor_id, file_name, file_url")
@@ -1375,7 +1255,7 @@ export async function POST(
       return NextResponse.json({ error: "Document was not found." }, { status: 404 });
     }
 
-    if (!isInOrganizationScope(organizationScope, document.organization_id)) {
+    if (!isInOrganizationScope(organizationScope, document.organization_id) || document.organization_id !== tenant.organizationId) {
       return NextResponse.json({ error: "Document was not found." }, { status: 404 });
     }
 
@@ -1405,7 +1285,9 @@ export async function DELETE(
 
     const { id } = await params;
     const supabase = adminClient();
-    const organizationScope = await loadOrganizationScopeForUser(supabase, access.user.id);
+    const tenant = await resolveTenantContextForRequest(supabase, request, access.user);
+    if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    const organizationScope = [access.organizationId];
     const { data: vendor, error: vendorError } = await supabase
       .from("vendors")
       .select("id, organization_id, vendor_name, status")
@@ -1418,7 +1300,7 @@ export async function DELETE(
       return NextResponse.json({ error: "Vendor was not found." }, { status: 404 });
     }
 
-    if (!isInOrganizationScope(organizationScope, vendor.organization_id)) {
+    if (!isInOrganizationScope(organizationScope, vendor.organization_id) || vendor.organization_id !== tenant.organizationId) {
       return NextResponse.json({ error: "Vendor was not found." }, { status: 404 });
     }
 

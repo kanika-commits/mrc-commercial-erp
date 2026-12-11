@@ -34,6 +34,8 @@ export default function NewReimbursementPage() {
         method: "POST",
         body: JSON.stringify({
           employee_id: values.employee_id,
+          expense_company_id: values.expense_company_id,
+          expense_site_id: values.expense_site_id,
           claim_number: values.claim_number,
           claim_date: values.claim_date,
           claim_type: values.claim_type,
@@ -86,7 +88,7 @@ export default function NewReimbursementPage() {
           Loading employee options...
         </div>
       )}
-      <ReimbursementForm employees={lookups.employees} saving={saving || Boolean(claimId) || lookups.loading} onSubmit={save} />
+      <ReimbursementForm employees={lookups.employees} companies={lookups.companies} sites={lookups.sites} saving={saving || Boolean(claimId) || lookups.loading} onSubmit={save} />
       {!claimId && (
         <section className="rounded-2xl border bg-white p-5 shadow-sm">
           <h3 className="text-lg font-semibold text-slate-950">Attachments</h3>

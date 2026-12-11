@@ -13,6 +13,7 @@ import {
   type SalaryRevisionType,
 } from "@/lib/hr/salaryHistory";
 import { insertErpAuditLog } from "@/lib/serverAudit";
+import { requireHrTenantPermission } from "../../_shared";
 
 const SALARY_MODULE_CODE = "hr_salary";
 const validRevisionTypes = new Set(SALARY_REVISION_TYPES.map((type) => type.code));
@@ -64,7 +65,8 @@ async function loadActorAssignments(admin: ReturnType<typeof adminClient>, userI
   };
 }
 
-async function canAccessEmployee(admin: ReturnType<typeof adminClient>, auth: ServerPermissionContext, employee: any) {
+async function canAccessEmployee(admin: ReturnType<typeof adminClient>, auth: ServerPermissionContext, employee: any, trustedOrganizationId?: string | null) {
+  if (trustedOrganizationId && employee.organization_id !== trustedOrganizationId) return false;
   const organizationScope = await loadActorOrganizationScope(admin, auth);
 
   if (!isInOrganizationScope(organizationScope, employee.organization_id)) return false;
@@ -77,17 +79,18 @@ async function canAccessEmployee(admin: ReturnType<typeof adminClient>, auth: Se
   return true;
 }
 
-async function loadAccessibleEmployee(admin: ReturnType<typeof adminClient>, auth: ServerPermissionContext, id: string) {
+async function loadAccessibleEmployee(admin: ReturnType<typeof adminClient>, auth: ServerPermissionContext, id: string, trustedOrganizationId?: string | null) {
   const { data: employee, error } = await admin
     .from("hr_employees")
     .select("id, organization_id, company_id, site_id")
     .eq("id", id)
+    .eq("organization_id", trustedOrganizationId)
     .neq("status", "deleted")
     .maybeSingle();
 
   if (error) throw error;
   if (!employee) return { response: jsonError("Employee was not found.", 404) } as const;
-  if (!(await canAccessEmployee(admin, auth, employee))) {
+  if (!(await canAccessEmployee(admin, auth, employee, trustedOrganizationId))) {
     return { response: jsonError("You do not have access to this employee.", 403) } as const;
   }
 
@@ -120,18 +123,19 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = await requirePermission(request, SALARY_MODULE_CODE, "view");
-    if ("response" in auth) return auth.response;
+    const access = await requireHrTenantPermission(request, SALARY_MODULE_CODE, "view");
+    if ("response" in access) return access.response;
+    const { auth, admin, tenant } = access;
 
     const { id } = await context.params;
-    const admin = adminClient();
-    const employeeResult = await loadAccessibleEmployee(admin, auth, id);
+    const employeeResult = await loadAccessibleEmployee(admin, auth, id, tenant.organizationId);
     if ("response" in employeeResult) return employeeResult.response;
 
     const { data, error } = await admin
       .from("employee_salary_history")
       .select("*")
       .eq("employee_id", id)
+      .eq("organization_id", tenant.organizationId)
       .order("effective_from", { ascending: false })
       .order("revision_no", { ascending: false });
 
@@ -148,13 +152,13 @@ export async function POST(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = await requirePermission(request, SALARY_MODULE_CODE, "add");
-    if ("response" in auth) return auth.response;
+    const access = await requireHrTenantPermission(request, SALARY_MODULE_CODE, "add");
+    if ("response" in access) return access.response;
+    const { auth, admin, tenant } = access;
 
     const { id } = await context.params;
     const payload = await request.json().catch(() => ({}));
-    const admin = adminClient();
-    const employeeResult = await loadAccessibleEmployee(admin, auth, id);
+    const employeeResult = await loadAccessibleEmployee(admin, auth, id, tenant.organizationId);
     if ("response" in employeeResult) return employeeResult.response;
 
     const revisionType = textValue(payload.revision_type) as SalaryRevisionType | null;
@@ -175,6 +179,7 @@ export async function POST(
       .from("employee_salary_history")
       .select("*")
       .eq("employee_id", id)
+      .eq("organization_id", tenant.organizationId)
       .eq("status", "current")
       .maybeSingle();
 
@@ -188,6 +193,7 @@ export async function POST(
       .from("employee_salary_history")
       .select("revision_no")
       .eq("employee_id", id)
+      .eq("organization_id", tenant.organizationId)
       .order("revision_no", { ascending: false })
       .limit(1);
 
@@ -208,7 +214,8 @@ export async function POST(
           updated_by_email: auth.user.email || null,
           updated_at: new Date().toISOString(),
         })
-        .eq("id", currentRecord.id);
+        .eq("id", currentRecord.id)
+        .eq("organization_id", tenant.organizationId);
 
       if (closeError) throw closeError;
     }

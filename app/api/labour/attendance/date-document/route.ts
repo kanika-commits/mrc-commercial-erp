@@ -14,7 +14,7 @@ import {
   loadLabourEditLockBlocker,
   loadMusterSiteHrBlocker,
   originatingAttendanceSystem,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   validateLabourOperationalCompanySite,
 } from "@/app/api/labour/_shared";
 import { isoDate } from "@/lib/labour/operations";
@@ -82,6 +82,7 @@ async function loadActiveDocument(access: any, periodId: string, attendanceDate:
     .from("labour_attendance_date_documents")
     .select("*")
     .eq("period_id", periodId)
+    .eq("organization_id", Array.isArray(access.organizationScope) ? access.organizationScope[0] : null)
     .eq("attendance_date", attendanceDate)
     .eq("is_active", true)
     .order("uploaded_at", { ascending: false })
@@ -106,12 +107,12 @@ function publicDocument(row: any) {
 
 export async function GET(request: Request) {
   try {
-    let access = await requireLabourPermission(request, "labour_attendance", "view");
-    if ("response" in access) access = await requireLabourPermission(request, "labour_daily_submission", "view");
+    let access = await requireLabourTenantPermission(request, "labour_attendance", "view");
+    if ("response" in access) access = await requireLabourTenantPermission(request, "labour_daily_submission", "view");
     if ("response" in access) return access.response;
     const { searchParams } = new URL(request.url);
     const resolved = await resolveContext(access, {
-      organizationId: text(searchParams.get("organization_id")),
+      organizationId: Array.isArray(access.organizationScope) ? access.organizationScope[0] : null,
       companyId: text(searchParams.get("company_id")),
       siteId: text(searchParams.get("site_id")),
       attendanceDate: text(searchParams.get("attendance_date")),
@@ -136,12 +137,12 @@ export async function POST(request: Request) {
   let deactivatedDocumentId: string | null = null;
   let replacementInserted = false;
   try {
-    const access = await requireLabourPermission(request, "labour_attendance", "edit");
+    const access = await requireLabourTenantPermission(request, "labour_attendance", "edit");
     if ("response" in access) return access.response;
     const formData = await request.formData();
     const file = formData.get("file");
     const resolved = await resolveContext(access, {
-      organizationId: text(formData.get("organization_id")),
+      organizationId: Array.isArray(access.organizationScope) ? access.organizationScope[0] : null,
       companyId: text(formData.get("company_id")),
       siteId: text(formData.get("site_id")),
       attendanceDate: text(formData.get("attendance_date")),
@@ -200,7 +201,9 @@ export async function POST(request: Request) {
       const { error: deactivateError } = await access.admin
         .from("labour_attendance_date_documents")
         .update({ is_active: false, updated_at: new Date().toISOString() })
-        .eq("id", activeDocument.id);
+        .eq("id", activeDocument.id)
+        .eq("organization_id", resolved.organizationId)
+        .eq("period_id", resolved.period.id);
       if (deactivateError) throw deactivateError;
       deactivatedDocumentId = activeDocument.id;
     }
@@ -227,7 +230,9 @@ export async function POST(request: Request) {
       const { error: replaceError } = await access.admin
         .from("labour_attendance_date_documents")
         .update({ replaced_by_document_id: data.id, updated_at: new Date().toISOString() })
-        .eq("id", activeDocument.id);
+            .eq("id", activeDocument.id)
+            .eq("organization_id", resolved.organizationId)
+            .eq("period_id", resolved.period.id);
       if (replaceError) throw replaceError;
       await adapter.delete({ bucket: activeDocument.storage_bucket, key: activeDocument.storage_key });
     }
@@ -249,18 +254,19 @@ export async function POST(request: Request) {
   } catch (error: any) {
     if (stored) {
       try {
-        const access = await requireLabourPermission(request, "labour_attendance", "edit");
+        const access = await requireLabourTenantPermission(request, "labour_attendance", "edit");
         if (!("response" in access)) await createPrivateStorageAdapter(access.admin).delete(stored);
       } catch {}
     }
     if (deactivatedDocumentId && !replacementInserted) {
       try {
-        const access = await requireLabourPermission(request, "labour_attendance", "edit");
+        const access = await requireLabourTenantPermission(request, "labour_attendance", "edit");
         if (!("response" in access)) {
           await access.admin
             .from("labour_attendance_date_documents")
             .update({ is_active: true, updated_at: new Date().toISOString() })
-            .eq("id", deactivatedDocumentId);
+            .eq("id", deactivatedDocumentId)
+            .eq("organization_id", Array.isArray(access.organizationScope) ? access.organizationScope[0] : null);
         }
       } catch {}
     }
@@ -270,11 +276,11 @@ export async function POST(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_attendance", "edit");
+    const access = await requireLabourTenantPermission(request, "labour_attendance", "edit");
     if ("response" in access) return access.response;
     const { searchParams } = new URL(request.url);
     const resolved = await resolveContext(access, {
-      organizationId: text(searchParams.get("organization_id")),
+      organizationId: Array.isArray(access.organizationScope) ? access.organizationScope[0] : null,
       companyId: text(searchParams.get("company_id")),
       siteId: text(searchParams.get("site_id")),
       attendanceDate: text(searchParams.get("attendance_date")),
@@ -322,7 +328,9 @@ export async function DELETE(request: Request) {
         deleted_by_name: access.auth.user.user_metadata?.full_name || access.auth.user.user_metadata?.name || access.auth.user.email || "Unknown User",
         deleted_by_email: access.auth.user.email || null,
       })
-      .eq("id", document.id);
+      .eq("id", document.id)
+      .eq("organization_id", resolved.organizationId)
+      .eq("period_id", resolved.period.id);
     if (error) throw error;
     await audit(access, request, {
       moduleCode: "labour_attendance",

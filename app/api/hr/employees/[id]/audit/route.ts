@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
-import { requirePermission } from "@/lib/serverPermissions";
 import {
-  canAccessHrEmployee,
-  hrAdminClient,
+  requireHrTenantPermission,
 } from "../../_shared";
 
 function jsonError(message: string, status = 400) {
@@ -14,30 +12,27 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const auth = await requirePermission(request, "hr_audit", "view");
-    if ("response" in auth) return auth.response;
+    const access = await requireHrTenantPermission(request, "hr_audit", "view");
+    if ("response" in access) return access.response;
+    const { admin, tenant } = access;
 
     const { id } = await context.params;
-    const admin = hrAdminClient();
     const { data: employee, error: employeeError } = await admin
       .from("hr_employees")
       .select("id, organization_id, company_id, site_id")
       .eq("id", id)
+      .eq("organization_id", tenant.organizationId)
       .neq("status", "deleted")
       .maybeSingle();
 
     if (employeeError) throw employeeError;
     if (!employee) return jsonError("Employee was not found.", 404);
 
-    if (!(await canAccessHrEmployee(admin, auth, employee))) {
-      return jsonError("You do not have access to this employee.", 403);
-    }
-
     const { searchParams } = new URL(request.url);
     let query = admin
       .from("erp_audit_logs")
       .select("*")
-      .eq("organization_id", employee.organization_id)
+      .eq("organization_id", tenant.organizationId)
       .or(`record_id.eq.${id},parent_record_id.eq.${id}`)
       .order("created_at", { ascending: false })
       .limit(200);

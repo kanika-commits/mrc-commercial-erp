@@ -136,42 +136,14 @@ export default function NewWorkOrderPage() {
   }, [form.wo_value, form.gst_percent]);
 
   async function loadData() {
-    const { data: vendorData, error: vendorError } = await supabase
-      .from("vendors")
-      .select("id, vendor_name, pan")
-      .eq("status", "active")
-      .order("vendor_name");
-
-    if (vendorError) {
-      setMessage(vendorError.message);
-      return;
-    }
-
-    const { data: companyData, error: companyError } = await supabase
-      .from("companies")
-      .select("id, company_name, company_code")
-      .eq("status", "active")
-      .order("company_name");
-
-    if (companyError) {
-      setMessage(companyError.message);
-      return;
-    }
-
-    const { data: siteData, error: siteError } = await supabase
-      .from("sites")
-      .select("id, site_name, site_code")
-      .eq("status", "active")
-      .order("site_name");
-
-    if (siteError) {
-      setMessage(siteError.message);
-      return;
-    }
-
-    setVendors(vendorData || []);
-    setCompanies(sortCompanies(companyData || []));
-    setSites(siteData || []);
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) throw new Error("Your session expired. Please log in again.");
+    const response = await fetch("/api/work-orders/create-lookups", { headers: { Authorization: `Bearer ${session.access_token}` } });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Could not load Work Order options.");
+    setVendors(result.vendors || []);
+    setCompanies(sortCompanies(result.companies || []));
+    setSites(result.sites || []);
   }
 
   function clearFieldError(name: string) {
@@ -206,31 +178,12 @@ export default function NewWorkOrderPage() {
       throw new Error("Selected site does not have site code.");
     }
 
-    const prefix = `${site.site_code}/${company.company_code}/`;
-
-    const { data, error } = await supabase
-      .from("work_orders")
-      .select("wo_number")
-      .like("wo_number", `${prefix}%`);
-
-    if (error) throw error;
-
-    let nextNumber = 101;
-
-    if (data && data.length > 0) {
-      const numbers = data
-        .map((row) => {
-          const parts = String(row.wo_number || "").split("/");
-          return Number(parts[parts.length - 1]);
-        })
-        .filter((value) => Number.isFinite(value) && value > 0);
-
-      if (numbers.length > 0) {
-        nextNumber = Math.max(...numbers) + 1;
-      }
-    }
-
-    return `${prefix}${nextNumber}`;
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) throw new Error("Your session expired. Please log in again.");
+    const response = await fetch(`/api/work-orders/suggest-number?company_id=${encodeURIComponent(form.company_id)}&site_id=${encodeURIComponent(form.site_id)}`, { headers: { Authorization: `Bearer ${session.access_token}` } });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Could not suggest a Work Order number.");
+    return result.wo_number;
   }
 
   useEffect(() => {

@@ -6,7 +6,7 @@ import {
   jsonError,
   loadResolvedLabourSitePairs,
   loadEligibleDeployments,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   resolveSiteAttendanceSystem,
   validateLabourCompanySiteIndependent,
   isGlobalOrSuperAdmin,
@@ -301,7 +301,7 @@ async function loadEligibleMap(access: any, context: any, engineerEmployeeId: st
 
 export async function GET(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_engineer_groups", "view");
+    const access = await requireLabourTenantPermission(request, "labour_engineer_groups", "view");
     if ("response" in access) return access.response;
     const { searchParams } = new URL(request.url);
     const lookups = await loadBaseLookups(access);
@@ -342,7 +342,7 @@ export async function POST(request: Request) {
   let createdTeamId: string | null = null;
   let access: any = null;
   try {
-    access = await requireLabourPermission(request, "labour_engineer_groups", "create");
+    access = await requireLabourTenantPermission(request, "labour_engineer_groups", "create");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     const context = await resolveContext(access, {
@@ -432,7 +432,7 @@ export async function POST(request: Request) {
     });
     const { error: memberError } = await access.admin.from("labour_work_group_members").insert(memberPayload);
     if (memberError) {
-      await access.admin.from("labour_work_groups").update({ status: "cancelled", updated_at: new Date().toISOString() }).eq("id", team.id);
+      await access.admin.from("labour_work_groups").update({ status: "cancelled", updated_at: new Date().toISOString() }).eq("id", team.id).eq("organization_id", context.organizationId);
       return jsonError(memberError.code === "23505" ? "One selected labourer is already in another temporary team." : "Could not add members to the temporary team.", 409);
     }
     await audit(access, request, {
@@ -449,7 +449,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ team_id: team.id, group_number: nextNumber, team_name: teamLabel, members: memberPayload.length });
   } catch (error: any) {
     if (createdTeamId && access?.admin) {
-      await access.admin.from("labour_work_groups").update({ status: "cancelled", updated_at: new Date().toISOString() }).eq("id", createdTeamId);
+      await access.admin.from("labour_work_groups").update({ status: "cancelled", updated_at: new Date().toISOString() }).eq("id", createdTeamId).eq("organization_id", access.organizationScope?.[0] || null);
     }
     return jsonError(error.message || "Failed to create temporary team.", 500);
   }

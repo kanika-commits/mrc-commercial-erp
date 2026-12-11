@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useAccessContext } from "@/components/AccessContext";
-import { can, hasGlobalAccess } from "@/lib/accessControl";
+import { can, hasEnabledModule, hasGlobalAccess, isPlatformOwnerControlPlaneModule } from "@/lib/accessControl";
 
 export default function RequirePermission({
   moduleCode,
@@ -17,15 +17,22 @@ export default function RequirePermission({
 }) {
   const { access, loading } = useAccessContext();
   const permissions = access?.permissions || [];
+  const tenantScoped = access?.tenantContext?.scope === "organization";
+  const globalAccess = hasGlobalAccess(access) && !tenantScoped;
+  const platformOwnerControlPlaneAccess =
+    access?.roleCodes?.includes("platform_owner") === true &&
+    isPlatformOwnerControlPlaneModule(moduleCode);
   const allowed =
-    hasGlobalAccess(access) ||
-    can(permissions, moduleCode, actionCode);
+    (globalAccess && isPlatformOwnerControlPlaneModule(moduleCode)) ||
+    platformOwnerControlPlaneAccess ||
+    (hasEnabledModule(access, moduleCode) && can(permissions, moduleCode, actionCode));
 
   if (loading) {
     return <div className="p-8 text-gray-500">Checking access...</div>;
   }
 
   if (!allowed) {
+    if (fallback !== undefined) return <>{fallback}</>;
     return (
       <>
         {fallback || (

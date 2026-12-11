@@ -1,18 +1,17 @@
 import { NextResponse } from "next/server";
-import { loadActorOrganizationScope, resolveWriteOrganizationId } from "@/lib/serverOrganizationScope";
-import { adminClient, jsonError, requireProcurementPermission, text } from "@/lib/serverProcurementAccess";
+import { adminClient, jsonError, text } from "@/lib/serverProcurementAccess";
+import { requirePurchaseOrderPermission } from "@/lib/serverPurchaseOrderAccess";
 
 const normalizeMobile = (value: unknown) => text(value).replace(/\D/g, "");
 const vendorName = (row: any) => Array.isArray(row?.vendors) ? row.vendors[0]?.vendor_name : row?.vendors?.vendor_name;
 
 export async function POST(request: Request) {
   try {
-    const auth = await requireProcurementPermission(request, "vendors", "add");
+    const auth = await requirePurchaseOrderPermission(request, "vendors", "add");
     if ("response" in auth) return auth.response;
     const body = await request.json().catch(() => ({}));
     const admin = adminClient();
-    const scope = await loadActorOrganizationScope(admin, auth);
-    const organizationId = resolveWriteOrganizationId(scope, body.organization_id);
+    const organizationId = auth.organizations?.[0];
     if (!organizationId) return jsonError("You cannot check Vendors outside your organization.", 403);
     const gstin = text(body.gstin).toUpperCase();
     const mobile = normalizeMobile(body.mobile);

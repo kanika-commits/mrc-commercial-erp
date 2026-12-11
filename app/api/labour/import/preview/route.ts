@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { applyCompanySiteScope, jsonError, loadScopedLabourImportBatch, requireLabourPermission } from "@/app/api/labour/_shared";
+import { applyCompanySiteScope, jsonError, loadScopedLabourImportBatch, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 
 export async function GET(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_workers", "import");
+    const access = await requireLabourTenantPermission(request, "labour_workers", "import");
     if ("response" in access) return access.response;
     const batchId = new URL(request.url).searchParams.get("batch_id");
     if (!batchId) return jsonError("Batch ID is required.");

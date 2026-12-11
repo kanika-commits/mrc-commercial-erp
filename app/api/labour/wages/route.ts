@@ -4,8 +4,8 @@ import {
   audit,
   findOrCreateAttendancePeriod,
   jsonError,
-  requireLabourPermission,
-  validateCompanySite,
+  requireLabourTenantPermission,
+  validateLabourCompanySiteIndependent,
   validateContractorProfile,
 } from "@/app/api/labour/_shared";
 import { monthStart } from "@/lib/labour/operations";
@@ -20,7 +20,7 @@ function text(value: unknown) {
 
 export async function GET(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_wages", "view");
+    const access = await requireLabourTenantPermission(request, "labour_wages", "view");
     if ("response" in access) return access.response;
     const { searchParams } = new URL(request.url);
     const exportCsv = searchParams.get("export") === "csv";
@@ -66,7 +66,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_wages", "add");
+    const access = await requireLabourTenantPermission(request, "labour_wages", "add");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     const organizationId = text(payload.organization_id) || (Array.isArray(access.organizationScope) ? access.organizationScope[0] : null);
@@ -75,7 +75,7 @@ export async function POST(request: Request) {
     const periodMonth = monthStart(payload.month);
     const contractorProfileId = text(payload.contractor_profile_id);
     if (!organizationId || !companyId || !siteId || !periodMonth) return jsonError("Company, site and month are required.");
-    const scopeCheck = await validateCompanySite(access, organizationId, companyId, siteId);
+    const scopeCheck = await validateLabourCompanySiteIndependent(access, organizationId, companyId, siteId);
     if ("error" in scopeCheck) return jsonError(scopeCheck.error || "Selected company/site is not available.", 403);
     const contractorCheck = await validateContractorProfile(access, organizationId, contractorProfileId);
     if ("error" in contractorCheck) return jsonError(contractorCheck.error || "Selected contractor is not available.", 403);

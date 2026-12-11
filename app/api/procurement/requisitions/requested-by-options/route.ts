@@ -1,16 +1,17 @@
 import { NextResponse } from "next/server";
-import { adminClient, applyOrganizationAccess, jsonError, REQUISITION_MODULE, requireProcurementAny, text, validateCompanySiteAccess } from "@/lib/serverProcurementAccess";
+import { adminClient, applyOrganizationAccess, jsonError, REQUISITION_MODULE, text, validateOrganizationSiteAccess } from "@/lib/serverProcurementAccess";
+import { requirePurchaseOrderAny } from "@/lib/serverPurchaseOrderAccess";
 
 export async function GET(request: Request) {
   try {
-    const auth = await requireProcurementAny(request, ["view", "add", "edit"].map((actionCode) => ({ moduleCode: REQUISITION_MODULE, actionCode })));
+    const auth = await requirePurchaseOrderAny(request, ["view", "add", "edit"].map((actionCode) => ({ moduleCode: REQUISITION_MODULE, actionCode })));
     if ("response" in auth) return auth.response;
     const { searchParams } = new URL(request.url);
     const companyId = text(searchParams.get("company_id"));
     const siteId = text(searchParams.get("site_id"));
     if (!companyId || !siteId) return jsonError("Company and site are required.", 400);
     const admin = adminClient();
-    const scope = await validateCompanySiteAccess(admin, auth, companyId, siteId);
+    const scope = await validateOrganizationSiteAccess(admin, auth, companyId, siteId);
     if ("error" in scope) return jsonError(scope.error || "Selected company/site is invalid.", scope.status || 400);
     if (scope.site.status !== "active") return jsonError("Selected site is inactive.", 400);
 
@@ -24,7 +25,7 @@ export async function GET(request: Request) {
     const eligibleSiteIds = [siteId, ...(headOfficeSites || []).map((site: any) => site.id)].filter(Boolean) as string[];
     const queries = eligibleSiteIds.map((eligibleSiteId) => applyOrganizationAccess(
       admin.from("hr_employees")
-        .select("id, employee_code, employee_name, site_id, site:sites(id, site_name, site_code), designation:hr_designations(designation_name)")
+        .select("id, employee_code, employee_name, site_id, site:sites!hr_employees_site_organization_fkey(id, site_name, site_code), designation:hr_designations!hr_employees_designation_organization_fkey(designation_name)")
         .eq("organization_id", scope.organizationId)
         .eq("site_id", eligibleSiteId)
         .eq("status", "active")

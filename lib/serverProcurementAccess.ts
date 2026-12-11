@@ -58,20 +58,36 @@ export function canProcurement(context: any, moduleCode: string, actionCode: str
 }
 
 export function hasGlobalProcurementAccess(context: any) {
+  // A trusted hostname-bound organization context always wins over the
+  // account's platform role. The role may avoid company/site assignment
+  // restrictions within that organization, but it must not remove the
+  // organization predicate itself.
+  if (context?.tenantContext?.organizationId) return false;
   return context?.isGlobalAccess === true || context?.roleCodes?.includes("platform_owner");
 }
 
 export function applyCompanySiteAccess(query: any, context: any) {
   if (hasGlobalProcurementAccess(context)) return query;
+  const tenantOrganizationId = context?.tenantContext?.organizationId;
+  // Tenant-bound Platform Owner sessions may have no company/site assignment
+  // rows. Keep the trusted tenant boundary mandatory, then allow the queue to
+  // see that tenant's requisitions instead of converting the query to null.
+  if (tenantOrganizationId) query = query.eq("organization_id", tenantOrganizationId);
   if ((context.sites || []).length > 0) return query.in("site_id", context.sites);
   if ((context.companies || []).length > 0) return query.in("company_id", context.companies);
-  return null;
+  return tenantOrganizationId ? query : null;
 }
 
 export function applyOrganizationAccess(query: any, context: any) {
   if (hasGlobalProcurementAccess(context)) return query;
-  if ((context.organizations || []).length === 0) return null;
-  return query.in("organization_id", context.organizations);
+  // Tenant-facing requests are resolved from the trusted hostname.  The
+  // account scope can legitimately omit that organization for a platform
+  // owner, so fall back only to the already verified tenant organization.
+  const organizations = context.tenantContext?.organizationId
+    ? [context.tenantContext.organizationId]
+    : (context.organizations || []);
+  if (organizations.length === 0) return null;
+  return query.in("organization_id", organizations);
 }
 
 export async function validateCompanySiteAccess(admin: any, context: any, companyId: string, siteId: string) {
@@ -115,7 +131,10 @@ export async function validateOrganizationSiteAccess(admin: any, context: any, c
   if (site.status !== "active") return { error: "Selected site is inactive.", status: 400 } as const;
   if (company.organization_id !== site.organization_id) return { error: "Selected company and site are not in the same organization.", status: 400 } as const;
   if (!hasGlobalProcurementAccess(context)) {
-    if (!(context.organizations || []).includes(company.organization_id)) return { error: "Selected company/site is outside your organization access.", status: 403 } as const;
+    const organizations = context.tenantContext?.organizationId
+      ? [context.tenantContext.organizationId]
+      : (context.organizations || []).map((entry: any) => typeof entry === "string" ? entry : entry.id);
+    if (!organizations.includes(company.organization_id)) return { error: "Selected company/site is outside your organization access.", status: 403 } as const;
     if ((context.sites || []).length > 0 && !(context.sites || []).includes(siteId)) return { error: "Selected site is outside your access.", status: 403 } as const;
     if ((context.companies || []).length > 0 && !(context.companies || []).includes(companyId)) return { error: "Selected company is outside your access.", status: 403 } as const;
   }

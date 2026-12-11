@@ -16,7 +16,7 @@ const empty = { kind: "billing_address" as Kind, id: "", company_id: "", site_id
 function AddressFields({ form, set, gstRegistrations = form.gstRegistrations || [] }: { form: any; set: (key: string, value: string) => void; gstRegistrations?: any[] }) {
   return <><div className="grid gap-3 md:grid-cols-2">
     {["address_line1", "address_line2", "city", "state", "pincode"].map((key) => <label key={key} className="text-sm font-semibold">{key === "address_line1" ? "Address Line 1 *" : key === "address_line2" ? "Address Line 2" : `${key[0].toUpperCase()}${key.slice(1)}${["city", "state", "pincode"].includes(key) ? " *" : ""}`}<input required={key !== "address_line2"} value={form[key] || ""} onChange={(event) => set(key, event.target.value)} className="mt-1 h-10 w-full rounded border px-3" /></label>)}
-  </div>{form.kind === "billing_address" && <label className="mt-3 block text-sm font-semibold">GST Registration (optional)<select value={form.gst_registration_id || ""} onChange={(event) => { const registration = gstRegistrations.find((row: any) => row.id === event.target.value); set("gst_registration_id", event.target.value); if (registration) set("gstin", String(registration.gstin || "").toUpperCase()); }} className="mt-1 h-10 w-full rounded border px-3"><option value="">No linked GST registration</option>{gstRegistrations.filter((row: any) => row.company_id === form.company_id && row.status === "active").map((row: any) => <option key={row.id} value={row.id}>{[row.gstin, row.legal_name, row.state].filter(Boolean).join(" — ")}</option>)}</select></label>}</>;
+  </div>{form.kind === "billing_address" && <label className="mt-3 block text-sm font-semibold">GST Registration (optional)<select value={form.gst_registration_id || ""} onChange={(event) => { const registration = gstRegistrations.find((row: any) => row.id === event.target.value); set("gst_registration_id", event.target.value); if (registration) set("gstin", String(registration.gstin || "").toUpperCase()); }} className="mt-1 h-10 w-full rounded border px-3"><option value="">No linked GST registration</option>{gstRegistrations.filter((row: any) => row.company_id === form.company_id && row.status === "active").map((row: any) => <option key={row.id} value={row.id}>{[row.gstin, row.legal_name, row.state].filter(Boolean).join(" — ")}</option>)}</select></label>}<div className="mt-3 grid gap-3 md:grid-cols-4"><label className="text-sm font-semibold">Contact Name<input value={form.contact_name || ""} onChange={(event) => set("contact_name", event.target.value)} className="mt-1 h-10 w-full rounded border px-3" /></label><label className="text-sm font-semibold">Designation<input value={form.designation || ""} onChange={(event) => set("designation", event.target.value)} className="mt-1 h-10 w-full rounded border px-3" /></label><label className="text-sm font-semibold">Mobile<input value={form.mobile || ""} onChange={(event) => set("mobile", event.target.value)} className="mt-1 h-10 w-full rounded border px-3" /></label><label className="text-sm font-semibold">Email<input type="email" value={form.email || ""} onChange={(event) => set("email", event.target.value)} className="mt-1 h-10 w-full rounded border px-3" /></label></div></>;
 }
 
 export default function PurchaseOrderMastersPage() {
@@ -25,8 +25,8 @@ export default function PurchaseOrderMastersPage() {
   const { access } = useAccessContext();
   const permissions = access?.permissions || [];
   const masterModule = showingBillingDelivery ? "procurement_gst_billing_delivery_master" : "procurement_po_terms_master";
-  const readable = access?.roleCodes?.includes("platform_owner") || can(permissions, masterModule, "view");
-  const writable = access?.roleCodes?.includes("platform_owner") || ["add", "edit"].some((action) => can(permissions, masterModule, action));
+  const readable = access?.roleCodes?.includes("platform_owner") || can(permissions, masterModule, "view") || can(permissions, "work_orders", "view");
+  const writable = access?.roleCodes?.includes("platform_owner") || ["add", "edit"].some((action) => can(permissions, masterModule, action) || can(permissions, "work_orders", action));
   const [data, setData] = useState<any>({ companies: [], sites: [], billing_addresses: [], terms_templates: [], delivery_locations: [], address_contacts: [], po_templates: [] });
   const [gstRegistrations, setGstRegistrations] = useState<any[]>([]);
   const [tab, setTab] = useState<Tab>(showingBillingDelivery ? "address" : "terms");
@@ -45,7 +45,7 @@ export default function PurchaseOrderMastersPage() {
   const billingFormRef = useRef<HTMLFormElement | null>(null);
   const deliveryFormRef = useRef<HTMLFormElement | null>(null);
   const termsEditorRef = useRef<HTMLFormElement | null>(null);
-  const load = async () => { setBusyAction("Loading clauses…"); try { const next = await apiFetch("/api/procurement/purchase-orders/master-data"); setData(next); setSelectedBilling((current: any) => next.billing_addresses.find((row: any) => row.id === current?.id) || next.billing_addresses[0] || null); return next; } catch (error: any) { setMessage(error.message); throw error; } finally { setBusyAction(""); } };
+  const load = async () => { setBusyAction("Loading clauses…"); try { const next = await apiFetch("/api/procurement/purchase-orders/master-data"); const normalized: any = { companies: [], sites: [], billing_addresses: [], terms_templates: [], delivery_locations: [], address_contacts: [], po_templates: [], ...next }; normalized.billing_addresses = Array.isArray(next?.billing_addresses) ? next.billing_addresses : []; normalized.delivery_locations = Array.isArray(next?.delivery_locations) ? next.delivery_locations : []; setData(normalized); setSelectedBilling((current: any) => normalized.billing_addresses.find((row: any) => row.id === current?.id) || normalized.billing_addresses[0] || null); return normalized; } catch (error: any) { setMessage(error.message); throw error; } finally { setBusyAction(""); } };
   useEffect(() => { void load().catch(() => undefined); }, []);
   useEffect(() => { apiFetch("/api/procurement/purchase-orders/gst-registrations").then((result) => setGstRegistrations(result.registrations || [])).catch(() => setGstRegistrations([])); }, []);
   useEffect(() => {
@@ -58,7 +58,7 @@ export default function PurchaseOrderMastersPage() {
   if (!readable) return <div className="rounded-lg border bg-white p-6 text-sm text-slate-600">Settings master data is not available for your permissions.</div>;
   const companyName = (id: string) => data.companies.find((row: any) => row.id === id)?.company_name || id;
   const siteName = (id: string) => data.sites.find((row: any) => row.id === id)?.site_name || id;
-  const set = (key: string, value: any) => setForm((current: any) => ({ ...current, [key]: value }));
+  const set = (key: string, value: any) => setForm((current: any) => { const next = { ...current, [key]: value }; if (["contact_name", "designation", "mobile", "email"].includes(key)) next.contacts = [{ ...(current.contacts?.[0] || {}), contact_name: next.contact_name || "", designation: next.designation || "", mobile: next.mobile || "", email: next.email || "", is_primary: true, status: "active", sort_order: 0 }]; return next; });
   const orderedClauses = (rows: any[]) => rows.slice().sort((a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0) || String(a.id || "").localeCompare(String(b.id || "")));
   const parsePastedTerms = () => {
     const parsed = parseTermsDocument(pasteText, pasteHtml);

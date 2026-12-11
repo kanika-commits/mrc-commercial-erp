@@ -73,7 +73,7 @@ export default function RequisitionForm({ requisitionId, approvalEdit = false, a
     if (selectedItem && query === selectedItemLabel) return [selectedItem];
     const matching = activeItems.filter((item: any) => item.item_type_id === draftTypeId && item.item_group_id === draftGroupId && (!query || `${item.item_name} ${item.item_code}`.toLowerCase().includes(query)));
     return query || !selectedItem ? matching : [selectedItem];
-  }, [activeItems, draftGroupId, draftTypeId, itemSearch]);
+  }, [activeItems, draftGroupId, draftTypeId, itemSearch, selectedItem]);
 
   async function loadApprovedMakes(siteId: string, itemId: string) {
     const key = `${siteId}:${itemId}`;
@@ -98,8 +98,10 @@ export default function RequisitionForm({ requisitionId, approvalEdit = false, a
 
   async function onItemChange(itemId: string) {
     const item = activeItems.find((row: any) => row.id === itemId);
+    // Keep the modal open and update only item-derived fields. Functional state
+    // updates are important here because the make lookup below is asynchronous.
     setDraftLine((current) => ({ ...current, item_id: itemId, approved_makes: [], uom_id: item?.default_uom_id || "", specification: current.specification || item?.description || "" }));
-    if (item) { setDraftTypeId(item.item_type_id || ""); setDraftGroupId(item.item_group_id || ""); }
+    if (item) { setDraftTypeId((current) => item.item_type_id || current); setDraftGroupId((current) => item.item_group_id || current); }
     setItemSearch(item ? `${item.item_name} — ${item.item_code}` : ""); setItemMenuOpen(false);
     if (form.site_id && itemId) {
       const makes = await loadApprovedMakes(form.site_id, itemId).catch(() => []);
@@ -114,8 +116,9 @@ export default function RequisitionForm({ requisitionId, approvalEdit = false, a
     if (!draftLine.requested_by_employee_id) { setMessage("Select Requested By before adding the material."); return; }
     if (!draftLine.required_by_date) { setMessage("Select Required By before adding the material."); return; }
     setLastTypeGroup({ typeId: draftTypeId, groupId: draftGroupId });
-    if (modalIndex === -1) setLines((current) => [...current, draftLine]);
-    else if (modalIndex !== null) updateLine(modalIndex, draftLine);
+    const committedLine = { ...draftLine, approved_makes: [...draftLine.approved_makes], pending_files: [...draftLine.pending_files] };
+    if (modalIndex === -1) setLines((current) => [...current, committedLine]);
+    else if (modalIndex !== null) updateLine(modalIndex, committedLine);
     setModalIndex(null);
   }
 

@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
-import { adminClient, applyOrganizationAccess, hasGlobalProcurementAccess } from "@/lib/serverProcurementAccess";
+import { adminClient, hasGlobalProcurementAccess } from "@/lib/serverProcurementAccess";
 import { requirePermission } from "@/lib/serverPermissions";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 const VENDOR_CONTACT_BATCH_SIZE = 100;
 
-async function loadVendorContacts(admin: any, vendorIds: string[]) {
+async function loadVendorContacts(admin: any, vendorIds: string[], organizationId: string) {
   const contacts: any[] = [];
   let error: any = null;
 
@@ -15,6 +16,7 @@ async function loadVendorContacts(admin: any, vendorIds: string[]) {
         .from("vendor_contacts")
         .select("vendor_id,contact_name,contact_number,email,designation,is_primary")
         .in("vendor_id", batch)
+        .eq("organization_id", organizationId)
         .order("is_primary", { ascending: false });
       if (result.error) {
         error = result.error;
@@ -35,7 +37,11 @@ export async function GET(request: Request) {
     const auth = await requirePermission(request, "work_orders", "add");
     if ("response" in auth) return auth.response;
     const admin = adminClient();
-    const scoped = (query: any) => applyOrganizationAccess(query, auth);
+    const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenant?.organizationId) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
+    const scoped = (query: any) => {
+      return query.eq("organization_id", tenant.organizationId);
+    };
     let companies: any = scoped(admin.from("companies").select("id,organization_id,company_name,company_code,status").eq("status", "active").order("company_name"));
     let sites: any = scoped(admin.from("sites").select("id,organization_id,company_id,site_name,site_code,status").eq("status", "active").order("site_name"));
     const vendors: any = scoped(admin.from("vendors").select("id,organization_id,vendor_name,address,gstin,pan,status").eq("status", "active").order("vendor_name"));
@@ -57,11 +63,11 @@ export async function GET(request: Request) {
       if (result?.error) throw new Error(`${name} lookup failed: ${result.error.message}`);
     }
     const vendorIds = (vendorResult.data || []).map((vendor: any) => vendor.id).filter(Boolean);
-    const vendorContactsPromise = loadVendorContacts(admin, vendorIds);
+    const vendorContactsPromise = loadVendorContacts(admin, vendorIds, tenant.organizationId);
     const accessibleSiteIds = new Set((siteResult.data || []).map((site: any) => site.id).filter(Boolean));
     const siteContactsQuery: any = accessibleSiteIds.size
-      ? admin.from("site_contacts").select("id,organization_id,site_id,contact_name,designation,mobile,email,contact_type,is_default,status").eq("status", "active").in("site_id", Array.from(accessibleSiteIds)).order("contact_name")
-      : admin.from("site_contacts").select("id,organization_id,site_id,contact_name,designation,mobile,email,contact_type,is_default,status").eq("status", "active").limit(0);
+      ? admin.from("site_contacts").select("id,organization_id,site_id,contact_name,designation,mobile,email,contact_type,is_default,status").eq("status", "active").eq("organization_id", tenant.organizationId).in("site_id", Array.from(accessibleSiteIds)).order("contact_name")
+      : admin.from("site_contacts").select("id,organization_id,site_id,contact_name,designation,mobile,email,contact_type,is_default,status").eq("status", "active").eq("organization_id", tenant.organizationId).limit(0);
     const dependentQueries = [
       ["Work Order Item Master", items],
       ["Letterhead Master", letterheadQuery],

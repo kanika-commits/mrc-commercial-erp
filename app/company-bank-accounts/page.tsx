@@ -59,21 +59,7 @@ export default function CompanyBankAccountsPage() {
       const loadedAccounts = result.accounts || [];
       setAccounts(loadedAccounts);
 
-      const companyIds = Array.from(
-        new Set(loadedAccounts.map((a: any) => a.company_id).filter(Boolean))
-      );
-
-      if (companyIds.length) {
-        const { data, error } = await supabase
-          .from("companies")
-          .select("id, company_name, company_code")
-          .in("id", companyIds);
-
-        if (error) throw error;
-        setCompanies(data || []);
-      } else {
-        setCompanies([]);
-      }
+      setCompanies(result.companies || []);
     } catch (error: any) {
       setMessage(error.message || "Failed to load bank accounts.");
     } finally {

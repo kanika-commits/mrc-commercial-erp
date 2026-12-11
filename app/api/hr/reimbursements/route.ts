@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
-import { requirePermission } from "@/lib/serverPermissions";
 import {
   adminClient,
   calculateTotalAmount,
   ensureEmployeeInScope,
+  ensureExpenseLocationInScope,
   insertStatusHistory,
   jsonError,
   MODULE_CODE,
+  requireReimbursementPermission,
   scopedClaimsQuery,
   userName,
   withComputedAmounts,
@@ -17,8 +18,11 @@ function clean(value: unknown) {
 }
 
 export async function GET(request: Request) {
+  const startedAt = Date.now();
+  console.info("[G-runtime] reimbursements GET start");
   try {
-    const auth = await requirePermission(request, MODULE_CODE, "view");
+    const auth = await requireReimbursementPermission(request, "view");
+    console.info(`[G-runtime] reimbursements auth ${Date.now() - startedAt}ms`);
     if ("response" in auth) return auth.response;
 
     const { searchParams } = new URL(request.url);
@@ -39,7 +43,9 @@ export async function GET(request: Request) {
 
     const { data, error } = await scopedQuery;
     if (error) throw error;
+    console.info(`[G-runtime] reimbursements query complete ${Date.now() - startedAt}ms rows=${data?.length || 0}`);
 
+    console.info(`[G-runtime] reimbursements complete ${Date.now() - startedAt}ms`);
     return NextResponse.json({
       reimbursements: (data || []).map(withComputedAmounts),
     });
@@ -50,7 +56,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const auth = await requirePermission(request, MODULE_CODE, "add");
+    const auth = await requireReimbursementPermission(request, "add");
     if ("response" in auth) return auth.response;
 
     const payload = await request.json().catch(() => ({}));
@@ -81,6 +87,12 @@ export async function POST(request: Request) {
     }
 
     const { employee } = employeeResult;
+    const expenseCompanyId = clean(payload.expense_company_id) || employee.company_id;
+    const expenseSiteId = clean(payload.expense_site_id) || employee.site_id || "";
+    if (!expenseCompanyId) return jsonError("Expense company is required.", 400);
+    if (!expenseSiteId) return jsonError("Expense site is required.", 400);
+    const expenseLocation = await ensureExpenseLocationInScope(admin, auth, employee.organization_id, expenseCompanyId, expenseSiteId);
+    if ("error" in expenseLocation) return jsonError(expenseLocation.error || "Selected expense location is not available.", typeof expenseLocation.status === "number" ? expenseLocation.status : 403);
     const { data: duplicate, error: duplicateError } = await admin
       .from("reimbursement_claims")
       .select("id")
@@ -101,6 +113,8 @@ export async function POST(request: Request) {
         organization_id: employee.organization_id,
         company_id: employee.company_id,
         site_id: employee.site_id || null,
+        expense_company_id: expenseCompanyId,
+        expense_site_id: expenseSiteId,
         employee_id: employee.id,
         claim_number: claimNumber,
         claim_date: claimDate,

@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { jsonError, loadScopedLabourImportBatch, requireLabourPermission } from "@/app/api/labour/_shared";
+import { jsonError, loadScopedLabourImportBatch, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { normalizeText } from "@/lib/labour/constants";
 
 export async function PATCH(request: Request, context: { params: Promise<{ rowId: string }> }) {
   try {
-    const access = await requireLabourPermission(request, "labour_workers", "import");
+    const access = await requireLabourTenantPermission(request, "labour_workers", "import");
     if ("response" in access) return access.response;
     const { rowId } = await context.params;
     const payload = await request.json().catch(() => ({}));

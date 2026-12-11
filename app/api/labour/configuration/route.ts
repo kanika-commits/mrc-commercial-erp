@@ -7,12 +7,13 @@ import {
   getActiveSiteAttendanceSystemPolicy,
   hasLabourPermission,
   jsonError,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   validateLabourCompanySiteIndependent,
 } from "@/app/api/labour/_shared";
 import { normalizeText } from "@/lib/labour/constants";
 import { applyOrganizationScope } from "@/lib/serverOrganizationScope";
 import { loadActiveSiteHrUserIds } from "@/lib/serverSiteHr";
+import { trackHrLabourRecordIfActive } from "@/lib/disposableHrLabourCleanup.server";
 
 function text(value: unknown) {
   const next = normalizeText(value);
@@ -70,7 +71,12 @@ async function loadConfigurationLookups(access: any) {
   );
   if (companyQuery && access.assignments.companyIds?.length) {
     companyQuery = companyQuery.in("id", access.assignments.companyIds);
-  } else if (companyQuery && access.assignments.companyIds && !access.assignments.companyIds.length) {
+  } else if (
+    companyQuery &&
+    access.assignments.companyIds &&
+    !access.assignments.companyIds.length &&
+    !(access.assignments.siteIds && access.assignments.siteIds.length)
+  ) {
     companyQuery = null;
   }
   if (siteQuery && access.assignments.siteIds?.length) {
@@ -262,7 +268,7 @@ async function loadEmployeeCandidates(access: any, input: { organizationId: stri
   const [employeesResult, profilesResult] = await Promise.all([
     access.admin
       .from("hr_employees")
-      .select("id, organization_id, company_id, site_id, employee_code, employee_name, email, status, user_id, hr_departments(department_name), hr_designations(designation_name), sites(site_name)")
+      .select("id, organization_id, company_id, site_id, employee_code, employee_name, email, status, hr_departments!hr_employees_department_organization_fkey(department_name), hr_designations!hr_employees_designation_organization_fkey(designation_name), sites!hr_employees_site_organization_fkey(site_name)")
       .eq("organization_id", input.organizationId)
       .order("employee_name", { ascending: true }),
     access.admin.from("profiles").select("id, email, full_name, status"),
@@ -461,7 +467,7 @@ async function buildCandidateDiagnostics(candidates: any[]) {
 
 export async function GET(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_muster_configuration", "view");
+    const access = await requireLabourTenantPermission(request, "labour_muster_configuration", "view");
     if ("response" in access) return access.response;
     const { searchParams } = new URL(request.url);
     const companyId = text(searchParams.get("company_id"));
@@ -518,7 +524,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_muster_configuration", "view");
+    const access = await requireLabourTenantPermission(request, "labour_muster_configuration", "view");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     const requestedOrganizationId = text(payload.organization_id) || (Array.isArray(access.organizationScope) ? access.organizationScope[0] : null);
@@ -740,6 +746,7 @@ export async function POST(request: Request) {
       new_values: { site_configuration: configPayload, approval_layers: resolvedLayers, organization_configuration: orgConfigPayload, override_user_ids: overrideUserIds },
       ...actorFields(access.auth, "created"),
     });
+    await trackHrLabourRecordIfActive(access.admin, organizationId, "labour_site_configurations", configId);
     return NextResponse.json({ configuration_id: configId });
   } catch (error: any) {
     return jsonError(error.message || "Failed to save Muster Configuration.", 500);

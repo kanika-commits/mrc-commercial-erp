@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { applyCompanySiteScope, audit, jsonError, loadScopedLabourImportBatch, requireLabourPermission, validateLabourCompanySiteIndependent } from "@/app/api/labour/_shared";
+import { applyCompanySiteScope, audit, jsonError, loadScopedLabourImportBatch, requireLabourTenantPermission, validateLabourCompanySiteIndependent } from "@/app/api/labour/_shared";
 import { normalizeLookup } from "@/lib/labour/constants";
 import { LABOUR_IMPORT_DOCUMENT_FIELDS, labourImportDocumentReferenceValue, labourImportMasterLookupKeys, maskAadhaarForImport, normalizeLabourImportFilename, normalizedPersonKey, validateLabourImportDailyRate } from "@/lib/labour/import";
 import { validateAadhaar } from "@/lib/utils/aadhaar";
@@ -214,10 +214,10 @@ async function loadRegistrationContractors(access: any, organizationId: string, 
   }));
 }
 
-async function verifyDriveDocument(link: string, label: string) {
+async function verifyDriveDocument(link: string, label: string, organizationId: string) {
   const driveFileId = extractGoogleDriveFileId(link);
   if (!driveFileId) throw new Error(`${label} must be a valid Google Drive file link.`);
-  const driveFile = await downloadDriveFile({ fileId: driveFileId, maxSizeBytes: MAX_LABOUR_IMPORT_DRIVE_FILE_BYTES });
+  const driveFile = await downloadDriveFile({ organizationId, fileId: driveFileId, maxSizeBytes: MAX_LABOUR_IMPORT_DRIVE_FILE_BYTES });
   if (!SUPPORTED_LABOUR_IMPORT_MIME_TYPES.has(String(driveFile.mime_type || "").toLowerCase())) {
     throw new Error(`${label} must point to a PDF or image file.`);
   }
@@ -262,7 +262,7 @@ function manifestEntryFromFolderFile(file: any, sourceFilename: string) {
   };
 }
 
-async function verifyRowDriveDocuments(normalized: Record<string, any>, mapping: any) {
+async function verifyRowDriveDocuments(normalized: Record<string, any>, mapping: any, organizationId: string) {
   const manifest: Record<string, any> = {};
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -277,7 +277,7 @@ async function verifyRowDriveDocuments(normalized: Record<string, any>, mapping:
     const filename = displayName || (filenameValue && !filenameIsDirectLink ? filenameValue : fieldValue && !fieldValueIsDirectLink ? fieldValue : "");
     if (link) {
       try {
-        manifest[field] = { ...(await verifyDriveDocument(link, label)), document_type: documentType, source_filename: filename || null, display_name: displayName || null };
+        manifest[field] = { ...(await verifyDriveDocument(link, label, organizationId)), document_type: documentType, source_filename: filename || null, display_name: displayName || null };
       } catch (error: any) {
         warnings.push(error.message || `${label} could not be verified.`);
       }
@@ -318,7 +318,7 @@ function documentReferenceValue(normalized: Record<string, any>, field: string, 
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_workers", "import");
+    const access = await requireLabourTenantPermission(request, "labour_workers", "import");
     if ("response" in access) return access.response;
     const { batch_id } = await request.json().catch(() => ({}));
     if (!batch_id) return jsonError("Batch ID is required.");
@@ -507,7 +507,7 @@ export async function POST(request: Request) {
       const workbookDuplicateRows = key ? workbookKeys.get(key) || [] : [];
       if (key && workbookDuplicateRows.length > 1) errors.push(`Duplicate Aadhaar in this workbook. Also found in rows ${workbookDuplicateRows.filter((item) => item !== row.source_row_number).join(" and ")}.`);
 
-      const { manifest: documentManifest, errors: documentErrors, warnings: documentWarnings } = await verifyRowDriveDocuments(normalized, batch.mapping || {});
+      const { manifest: documentManifest, errors: documentErrors, warnings: documentWarnings } = await verifyRowDriveDocuments(normalized, batch.mapping || {}, batch.organization_id);
       errors.push(...documentErrors);
       warnings.push(...documentWarnings);
       const documentLinks = LABOUR_IMPORT_DOCUMENT_FIELDS.map(({ field, filenameField }) => documentReferenceValue(normalized, field, filenameField)).filter(Boolean);

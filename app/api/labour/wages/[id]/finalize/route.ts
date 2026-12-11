@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { actorFields, applyCompanySiteScope, audit, jsonError, requireLabourPermission } from "@/app/api/labour/_shared";
+import { actorFields, applyCompanySiteScope, audit, jsonError, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { applyOrganizationScope } from "@/lib/serverOrganizationScope";
 
 async function loadPeriod(access: any, id: string) {
@@ -15,7 +15,7 @@ async function loadPeriod(access: any, id: string) {
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, "labour_wage_approval", "approve");
+    const access = await requireLabourTenantPermission(request, "labour_wage_approval", "approve");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const period = await loadPeriod(access, id);

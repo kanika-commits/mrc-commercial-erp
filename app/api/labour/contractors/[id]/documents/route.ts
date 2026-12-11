@@ -6,7 +6,7 @@ import {
   jsonError,
   LABOUR_DOCUMENT_BUCKET,
   loadScopedContractor,
-  requireLabourPermission,
+  requireLabourTenantPermission,
 } from "@/app/api/labour/_shared";
 import { LABOUR_CONTRACTOR_DOCUMENT_TYPES, normalizeText } from "@/lib/labour/constants";
 
@@ -17,7 +17,7 @@ function text(value: unknown) {
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, "labour_documents", "view");
+    const access = await requireLabourTenantPermission(request, "labour_documents", "view");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const contractor = await loadScopedContractor(access, id);
@@ -29,6 +29,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         .select("*")
         .eq("id", documentId)
         .eq("contractor_profile_id", id)
+        .eq("organization_id", contractor.organization_id)
         .maybeSingle();
       if (error) throw error;
       if (!document) return jsonError("Document not found.", 404);
@@ -39,6 +40,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       .from("labour_contractor_documents")
       .select("id, document_type, document_name, document_number, issue_date, expiry_date, version, is_active, original_file_name, mime_type, size_bytes, uploaded_at, uploaded_by_name")
       .eq("contractor_profile_id", id)
+      .eq("organization_id", contractor.organization_id)
       .order("uploaded_at", { ascending: false });
     if (error) throw error;
     return NextResponse.json({ documents: data || [] });
@@ -50,7 +52,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   let stored: { bucket: string; key: string } | null = null;
   try {
-    const access = await requireLabourPermission(request, "labour_documents", "upload");
+    const access = await requireLabourTenantPermission(request, "labour_documents", "upload");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const contractor = await loadScopedContractor(access, id);
@@ -66,6 +68,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       .select("id, version")
       .eq("contractor_profile_id", id)
       .eq("document_type", documentType)
+      .eq("organization_id", contractor.organization_id)
       .eq("is_active", true)
       .order("version", { ascending: false });
     if (activeError) throw activeError;
@@ -119,7 +122,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   } catch (error: any) {
     if (stored) {
       try {
-        const access = await requireLabourPermission(request, "labour_documents", "upload");
+      const access = await requireLabourTenantPermission(request, "labour_documents", "upload");
         if (!("response" in access)) await createPrivateStorageAdapter(access.admin).delete(stored);
       } catch {}
     }
@@ -129,18 +132,18 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, "labour_documents", "delete");
+    const access = await requireLabourTenantPermission(request, "labour_documents", "delete");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const contractor = await loadScopedContractor(access, id);
     if (!contractor) return jsonError("Labour contractor not found.", 404);
     const documentId = new URL(request.url).searchParams.get("document_id");
     if (!documentId) return jsonError("Document ID is required.");
-    const { data: document, error } = await access.admin.from("labour_contractor_documents").select("*").eq("id", documentId).eq("contractor_profile_id", id).maybeSingle();
+    const { data: document, error } = await access.admin.from("labour_contractor_documents").select("*").eq("id", documentId).eq("contractor_profile_id", id).eq("organization_id", contractor.organization_id).maybeSingle();
     if (error) throw error;
     if (!document) return jsonError("Document not found.", 404);
     await createPrivateStorageAdapter(access.admin).delete({ bucket: document.storage_bucket, key: document.storage_key });
-    const { error: deleteError } = await access.admin.from("labour_contractor_documents").delete().eq("id", documentId);
+    const { error: deleteError } = await access.admin.from("labour_contractor_documents").delete().eq("id", documentId).eq("organization_id", contractor.organization_id);
     if (deleteError) throw deleteError;
     await audit(access, request, {
       moduleCode: "labour_documents",

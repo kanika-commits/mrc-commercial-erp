@@ -1,0 +1,26 @@
+-- Review-only synthetic seed template for the separate TEST project.
+-- Do not run until the reviewed public schema and the candidate
+-- provision_organization_control_plane RPC are installed.
+-- Replace every UUID placeholder with synthetic TEST-project UUIDs.
+-- Create the tenant Super Admin through managed Supabase Auth first;
+-- no password or credential is represented here.
+
+select public.provision_organization_control_plane(
+  _actor_user_id          => '__PLATFORM_OWNER_USER_UUID__'::uuid,
+  _tenant_admin_user_id   => '__TENANT_SUPER_ADMIN_AUTH_USER_UUID__'::uuid,
+  _organization_name      => 'Local Test Organization',
+  _organization_code      => 'LOCALTEST',
+  _hostname               => 'localhost',
+  _slug                   => 'localtest',
+  _company_name           => 'Local Test Company',
+  _company_code           => 'LOCALCO',
+  _site_name              => 'Local Test Site',
+  _site_code              => 'LOCALSITE',
+  _module_codes           => ARRAY[]::text[],
+  _primary_color          => '#1D4ED8',
+  _secondary_color        => '#1E3A8A',
+  _login_tagline          => 'Local TEST workspace'
+);
+
+-- Add only active catalog module_code values explicitly selected for TEST.
+-- Do not use this template to create Platform Owner membership or credentials.

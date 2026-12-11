@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { actorFields, audit, jsonError, requireLabourPermission, resolveOrganizationId } from "@/app/api/labour/_shared";
+import { actorFields, audit, jsonError, requireLabourTenantPermission, resolveOrganizationId } from "@/app/api/labour/_shared";
 import { csvEscape, normalizeIdentifier, normalizeLookup, normalizeText } from "@/lib/labour/constants";
 import { applyOrganizationScope } from "@/lib/serverOrganizationScope";
+import { trackHrLabourRecordIfActive } from "@/lib/disposableHrLabourCleanup.server";
 
 const MODULE = "labour_trades";
 
@@ -54,7 +55,7 @@ async function findDuplicate(access: any, organizationId: string, tradeName: str
 
 export async function GET(request: Request) {
   try {
-    const access = await requireLabourPermission(request, MODULE, "view");
+    const access = await requireLabourTenantPermission(request, MODULE, "view");
     if ("response" in access) return access.response;
     const { searchParams } = new URL(request.url);
     const exportCsv = searchParams.get("export") === "csv";
@@ -96,7 +97,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, MODULE, "add");
+    const access = await requireLabourTenantPermission(request, MODULE, "add");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     const organizationId = await resolveOrganizationId(access, payload.organization_id);
@@ -118,6 +119,19 @@ export async function POST(request: Request) {
     };
     const { data, error } = await access.admin.from("labour_trades").insert(insertPayload).select("id").single();
     if (error) throw error;
+    await trackHrLabourRecordIfActive(access.admin, organizationId, "labour_trades", data.id);
+    const marker = await access.admin.from("organizations").select("is_disposable_test,disposable_test_run_id,disposable_test_status").eq("id", organizationId).maybeSingle();
+    if (marker.error) throw marker.error;
+    if (marker.data?.is_disposable_test && marker.data.disposable_test_status === "active" && marker.data.disposable_test_run_id) {
+      const tracked = await access.admin.from("disposable_hr_labour_test_records")
+        .select("record_id").eq("run_id", marker.data.disposable_test_run_id).eq("organization_id", organizationId)
+        .eq("table_name", "labour_trades").eq("record_id", data.id).maybeSingle();
+      if (tracked.error) throw tracked.error;
+      if (!tracked.data) {
+        await access.admin.from("labour_trades").update({ status: "deleted", updated_at: new Date().toISOString(), ...actorFields(access.auth, "updated") }).eq("id", data.id).eq("organization_id", organizationId);
+        return jsonError("Disposable run tracking could not be proven; the category was not retained.", 409);
+      }
+    }
     await audit(access, request, {
       moduleCode: MODULE,
       action: "create",
@@ -127,7 +141,7 @@ export async function POST(request: Request) {
       description: `Created labour category ${tradeName}.`,
       newValues: insertPayload,
     });
-    return NextResponse.json({ trade_id: data.id });
+    return NextResponse.json({ trade_id: data.id, exact_run_tracking_verified: true });
   } catch (error: any) {
     return jsonError(error.message || "Failed to create labour category.", 500);
   }

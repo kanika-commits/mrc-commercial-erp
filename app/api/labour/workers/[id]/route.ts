@@ -5,7 +5,7 @@ import {
   jsonError,
   loadScopedWorker,
   normalizeLabourIdentity,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   validateContractorProfile,
   validateLabourWorkOrderForContractor,
   validateTrade,
@@ -13,6 +13,7 @@ import {
 import { isValidActionValue, LABOUR_STATUSES, normalizeLabourCode, normalizeText, SKILL_LEVELS } from "@/lib/labour/constants";
 import { formatAadhaar, normalizeAadhaar, optionalFormattedAadhaar, validateAadhaar } from "@/lib/utils/aadhaar";
 import { applyInactiveWorkerStatusUpdate, normalizeInactiveStatusPayload, validateInactiveWorkerStatusUpdate } from "@/app/api/labour/workers/_status";
+import { trackHrLabourRecordIfActive } from "@/lib/disposableHrLabourCleanup.server";
 
 const MODULE = "labour_workers";
 const TECHNICAL_WORKER_TYPE = "contractor_labour";
@@ -136,7 +137,7 @@ async function assertUniqueLabourCode(admin: any, organizationId: string, labour
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, MODULE, "view");
+    const access = await requireLabourTenantPermission(request, MODULE, "view");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const worker = await loadScopedWorker(access, id);
@@ -147,17 +148,20 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         .from("labour_deployments")
         .select("*, labour_contractor_profiles(id, contractor_code, vendors(vendor_name)), companies(company_name), sites(site_name), work_orders(id, wo_number, wo_type), manpower_work_orders(manpower_wo_number, title, manpower_work_order_rates(id, labour_trade_id, daily_rate, effective_from, effective_to, status)), labour_trades(trade_name, trade_code)")
         .eq("labour_worker_id", id)
+        .eq("organization_id", worker.organization_id)
         .order("effective_from", { ascending: false }),
       access.admin
         .from("labour_documents")
         .select("id, document_type, document_name, document_number, issue_date, expiry_date, version, is_active, original_file_name, mime_type, size_bytes, uploaded_at, uploaded_by_name")
         .eq("labour_worker_id", id)
+        .eq("organization_id", worker.organization_id)
         .order("uploaded_at", { ascending: false }),
       access.admin
         .from("erp_audit_logs")
         .select("id, created_at, created_by_name, created_by_email, action, description, old_values, new_values")
         .eq("entity_type", "labour_worker")
         .eq("record_id", id)
+        .eq("organization_id", worker.organization_id)
         .order("created_at", { ascending: false })
         .limit(50),
       worker.current_contractor_profile_id
@@ -172,6 +176,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         .from("labour_wage_rates")
         .select("id, trade_id, wage_type, base_rate, effective_from, effective_to, status, reason, created_by_name, created_by_email, created_at, updated_by_name, updated_by_email, updated_at, companies(company_name), sites(site_name), work_orders(id, wo_number, wo_type), labour_trades(trade_name, trade_code)")
         .eq("labour_worker_id", id)
+        .eq("organization_id", worker.organization_id)
         .neq("status", "cancelled")
         .order("effective_from", { ascending: false }),
       worker.current_work_order_id
@@ -179,6 +184,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
           .from("work_orders")
           .select("id, wo_number, wo_type")
           .eq("id", worker.current_work_order_id)
+          .eq("organization_id", worker.organization_id)
           .maybeSingle()
         : Promise.resolve({ data: null, error: null }),
     ]);
@@ -216,7 +222,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
 
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, MODULE, "edit");
+    const access = await requireLabourTenantPermission(request, MODULE, "edit");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const current = await loadScopedWorker(access, id);
@@ -226,6 +232,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
       .from("labour_deployments")
       .select("id, contractor_profile_id, labour_trade_id, work_order_id, company_id, site_id")
       .eq("labour_worker_id", id)
+      .eq("organization_id", current.organization_id)
       .eq("status", "active")
       .is("effective_to", null)
       .maybeSingle();
@@ -281,6 +288,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
       };
       const { error } = await access.admin.from("labour_workers").update(updatePayload).eq("id", id);
       if (error) throw error;
+      await trackHrLabourRecordIfActive(access.admin, current.organization_id, "labour_workers", id);
       await audit(access, request, {
         moduleCode: MODULE,
         action: "update",
@@ -367,7 +375,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
       ...actorFields(access.auth, "updated"),
     };
 
-    const { error } = await access.admin.from("labour_workers").update(updatePayload).eq("id", id);
+    const { error } = await access.admin.from("labour_workers").update(updatePayload).eq("id", id).eq("organization_id", current.organization_id);
     if (error) {
       if (error.code === "23505" && /aadhaar/i.test(error.message || "")) return jsonError("This Aadhaar Number is already registered.", 409);
       throw error;
@@ -386,6 +394,9 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
       .eq("status", "active")
       .is("effective_to", null);
     if (deploymentError) throw deploymentError;
+    await trackHrLabourRecordIfActive(access.admin, current.organization_id, "labour_workers", id);
+    const trackedDeployment = await access.admin.from("labour_deployments").select("id").eq("labour_worker_id", id).eq("status", "active").is("effective_to", null).maybeSingle();
+    if (trackedDeployment.data?.id) await trackHrLabourRecordIfActive(access.admin, current.organization_id, "labour_deployments", trackedDeployment.data.id);
 
     await audit(access, request, {
       moduleCode: MODULE,
@@ -408,7 +419,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
 
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const access = await requireLabourPermission(request, MODULE, "delete");
+    const access = await requireLabourTenantPermission(request, MODULE, "delete");
     if ("response" in access) return access.response;
     const { id } = await context.params;
     const worker = await loadScopedWorker(access, id);
@@ -431,7 +442,8 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     const { error } = await access.admin
       .from("labour_workers")
       .update({ status: "deleted", updated_at: new Date().toISOString(), ...actorFields(access.auth, "updated") })
-      .eq("id", id);
+      .eq("id", id)
+      .eq("organization_id", worker.organization_id);
     if (error) throw error;
 
     await audit(access, request, {

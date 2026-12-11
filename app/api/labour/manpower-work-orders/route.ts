@@ -4,7 +4,7 @@ import {
   applyCompanySiteScope,
   audit,
   jsonError,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   type LabourAccess,
   validateContractorProfile,
   validateWorkOrder,
@@ -92,7 +92,7 @@ async function validateIndependentCompanySite(access: any, requestedOrganization
 
 export async function GET(request: Request) {
   try {
-    const access = await requireLabourPermission(request, MODULE, "view");
+    const access = await requireLabourTenantPermission(request, MODULE, "view");
     if ("response" in access) return access.response;
     const { searchParams } = new URL(request.url);
     const status = text(searchParams.get("status"));
@@ -127,7 +127,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, MODULE, "add");
+    const access = await requireLabourTenantPermission(request, MODULE, "add");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     const requestedOrganizationId = text(payload.organization_id);
@@ -214,10 +214,12 @@ export async function PATCH(request: Request) {
     const action = text(payload.action);
     const permissionAction = actionPermission(action);
     if (!permissionAction) return jsonError("Invalid Manpower Work Order action.");
-    const access = await requireLabourPermission(request, MODULE, permissionAction);
+    const access = await requireLabourTenantPermission(request, MODULE, permissionAction);
     if ("response" in access) return access.response;
     if (!id) return jsonError("Manpower Work Order is required.");
-    const { data: existing, error: loadError } = await access.admin.from("manpower_work_orders").select("*").eq("id", id).maybeSingle();
+    let existingQuery = access.admin.from("manpower_work_orders").select("*").eq("id", id);
+    if (Array.isArray(access.organizationScope)) existingQuery = existingQuery.in("organization_id", access.organizationScope);
+    const { data: existing, error: loadError } = await existingQuery.maybeSingle();
     if (loadError) throw loadError;
     if (!existing) return jsonError("Manpower Work Order not found.", 404);
     if (!scopedMwo(access, existing)) return jsonError("Manpower Work Order not found.", 404);
@@ -285,7 +287,7 @@ export async function PATCH(request: Request) {
       return jsonError("Invalid Manpower Work Order action.");
     }
 
-    const { error } = await access.admin.from("manpower_work_orders").update(patch).eq("id", id);
+    const { error } = await access.admin.from("manpower_work_orders").update(patch).eq("id", id).eq("organization_id", existing.organization_id);
     if (error) throw error;
     await audit(access, request, {
       moduleCode: MODULE,

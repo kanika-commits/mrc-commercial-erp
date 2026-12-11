@@ -27,10 +27,10 @@ assert.match(helper, /\.eq\("id", input\.employeeId\)/, "Helper must resolve by 
 assert.match(helper, /\.eq\("user_id", input\.userId\)/, "Helper must resolve linked userId through hr_employees.user_id");
 assert.match(helper, /employee_name/, "Helper must derive employee name from employee master");
 assert.match(helper, /employee_code/, "Helper must derive employee code from employee master");
-assert.match(helper, /department:hr_departments\(department_name\)/, "Helper must derive department from employee master relationships");
-assert.match(helper, /designation:hr_designations\(designation_name\)/, "Helper must derive designation from employee master relationships");
-assert.match(helper, /company:companies\(company_name\)/, "Helper must derive company from employee master relationships");
-assert.match(helper, /site:sites\(site_name\)/, "Helper must derive site from employee master relationships");
+assert.match(helper, /department:hr_departments!hr_employees_department_organization_fkey\(department_name\)/, "Helper must use the explicit employee/department organization foreign key");
+assert.match(helper, /designation:hr_designations!hr_employees_designation_organization_fkey\(designation_name\)/, "Helper must use the explicit employee/designation organization foreign key");
+assert.match(helper, /company:companies!hr_employees_company_organization_fkey\(company_name\)/, "Helper must use the explicit employee/company organization foreign key");
+assert.match(helper, /site:sites!hr_employees_site_organization_fkey\(site_name\)/, "Helper must use the explicit employee/site organization foreign key");
 assert.match(helper, /createPrivateStorageAdapter\(admin\)\.createSignedReadUrl/, "Helper must return short-lived signed signature image URLs");
 assert.match(helper, /includeSignedUrl\?: boolean/, "Helper must allow server renderers to resolve storage metadata without minting a signed preview URL");
 assert.match(helper, /input\.includeSignedUrl !== false/, "Signed preview URL creation must be optional for private server-side PDF embedding");

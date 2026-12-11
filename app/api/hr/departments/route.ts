@@ -7,6 +7,8 @@ import {
   loadActorOrganizationScope,
   resolveWriteOrganizationId,
 } from "@/lib/serverOrganizationScope";
+import { requireHrTenantPermission } from "@/app/api/hr/employees/_shared";
+import { trackHrLabourRecordIfActive } from "@/lib/disposableHrLabourCleanup.server";
 
 const MODULE_CODE = "hr_departments";
 
@@ -25,15 +27,17 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const purpose = searchParams.get("purpose")?.trim();
-    let auth = await requirePermission(request, MODULE_CODE, "view");
-    if ("response" in auth && purpose === "employee_lookup") {
-      auth = await requirePermission(request, "hr_employees", "view");
+    const permissionModule = purpose === "employee_lookup" ? "hr_employees" : MODULE_CODE;
+    const access = await requireHrTenantPermission(request, permissionModule, "view");
+
+    if ("response" in access) return access.response;
+
+    const { admin, tenant } = access;
+    const organizationScope = tenant.organizationId ? [tenant.organizationId] : [];
+    const requestedOrganizationId = searchParams.get("organization_id")?.trim() || null;
+    if (requestedOrganizationId && tenant.organizationId && requestedOrganizationId !== tenant.organizationId) {
+      return NextResponse.json({ error: "The selected organization is not available for this tenant." }, { status: 404 });
     }
-
-    if ("response" in auth) return auth.response;
-
-    const admin = adminClient();
-    const organizationScope = await loadActorOrganizationScope(admin, auth);
     let query = admin
       .from("hr_departments")
       .select(purpose === "employee_lookup" ? "id, organization_id, department_name, status" : "id, organization_id, department_name, department_code, status, created_at, updated_at")
@@ -46,10 +50,12 @@ export async function GET(request: Request) {
     }
 
     query = scopedQuery;
+    if (requestedOrganizationId) query = query.eq("organization_id", requestedOrganizationId);
 
     const { data, error } = await query;
     if (error) throw error;
 
+    console.info("[hr_lookup]", { lookup: purpose === "employee_lookup" ? "employee_departments" : "departments", outcome: "success", status: 200, count: (data || []).length });
     return NextResponse.json({ departments: data || [] });
   } catch (error: any) {
     return NextResponse.json(
@@ -121,6 +127,8 @@ export async function POST(request: Request) {
 
     if (error) throw error;
 
+    await trackHrLabourRecordIfActive(admin, organizationId, "hr_departments", data.id);
+
     await recordAuditEvent(admin, auth.user, {
       organizationId,
       moduleCode: MODULE_CODE,
@@ -134,7 +142,7 @@ export async function POST(request: Request) {
       newValues: { department_name: departmentName, department_code: departmentCode || null, status },
     }, request);
 
-    return NextResponse.json({ department_id: data.id });
+    return NextResponse.json({ department_id: data.id, exact_run_tracking_verified: true });
   } catch (error: any) {
     return NextResponse.json(
       { error: error.message || "Failed to create department." },

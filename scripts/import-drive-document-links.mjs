@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
+import { assertRestrictedMultiTenantScriptDisabled } from "./lib/restricted-multitenant-script.mjs";
 
 const SOURCES = {
   work_order_files: "reports/drive-document-links/work_order_files_sql_ready.csv",
@@ -317,6 +318,7 @@ async function importTable(supabase, key, config) {
 }
 
 async function main() {
+  assertRestrictedMultiTenantScriptDisabled("import-drive-document-links");
   loadEnv();
   const supabase = adminClient();
   const results = [];

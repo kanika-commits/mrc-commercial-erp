@@ -76,7 +76,7 @@ export default function CompaniesPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold">Companies</h1>
-          <p className="text-gray-500">Manage MRC group companies.</p>
+          <p className="text-gray-500">Manage companies for the current organization.</p>
         </div>
 
         {canAddCompanies && (

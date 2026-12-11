@@ -14,6 +14,8 @@ import {
   loadLinkedEmployeeForUser,
   setUserEmployeeLink,
 } from "@/app/api/admin/users/_employeeLinking";
+import { recordDisposableUserRecords } from "@/lib/disposableHrLabourUserTracking.server";
+import { loadDisposableUserRecords } from "@/lib/disposableHrLabourUserTracking.server";
 
 function adminClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -86,6 +88,96 @@ async function deleteScopedUserPermissions(
     : await deletePermissionsQuery;
 
   if (error) throw error;
+}
+
+async function loadActiveDisposablePermissionRun(
+  supabase: ReturnType<typeof adminClient>,
+  authUserId: string,
+  organizationIds: string[],
+) {
+  if (!organizationIds.length) return null;
+  const result = await supabase
+    .from("disposable_hr_labour_test_runs")
+    .select("run_id, organization_id, auth_user_id, status")
+    .eq("auth_user_id", authUserId)
+    .eq("status", "active")
+    .in("organization_id", organizationIds);
+  if (result.error) {
+    if (["42P01", "PGRST205"].includes(result.error.code || "")) return null;
+    throw result.error;
+  }
+  if ((result.data || []).length > 1) {
+    // A user can legitimately appear in more than one tracker table/run
+    // during a coordinated clone lifecycle. Resolve ownership through the
+    // organization's authoritative active marker before refusing the save.
+    // If the marker cannot identify exactly one run, remain fail-closed.
+    const markers = await supabase
+      .from("organizations")
+      .select("id, is_disposable_test, disposable_test_run_id, disposable_test_status")
+      .in("id", organizationIds);
+    if (markers.error) throw markers.error;
+    const markerByOrganization = new Map(
+      (markers.data || []).map((row: any) => [row.id, row]),
+    );
+    const markerMatches = (result.data || []).filter((run: any) => {
+      const marker = markerByOrganization.get(run.organization_id);
+      return marker?.is_disposable_test === true &&
+        marker.disposable_test_status === "active" &&
+        marker.disposable_test_run_id === run.run_id;
+    });
+    if (markerMatches.length === 1) return markerMatches[0];
+    throw new Error("Multiple active disposable runs exist for this user; refusing ambiguous permission ownership.");
+  }
+  return result.data?.[0] || null;
+}
+
+async function saveDisposableUserPermissions(
+  supabase: ReturnType<typeof adminClient>,
+  run: { run_id: string; organization_id: string; auth_user_id: string },
+  permissionRows: Array<{ user_id: string; module_code: string; action_code: string; allowed: boolean }>,
+) {
+  const existing = await supabase
+    .from("user_permissions")
+    .select("id, module_code, action_code, allowed")
+    .eq("user_id", run.auth_user_id);
+  if (existing.error) throw existing.error;
+
+  // Every existing row is protected in the disposable path. Rows not present
+  // in the exact run manifest are pre-existing or ambiguous and must never be
+  // deleted or altered by a runtime test save.
+  const existingByKey = new Map((existing.data || []).map((row: any) => [
+    `${row.module_code}.${row.action_code}`,
+    row,
+  ]));
+  const tracked = await loadDisposableUserRecords(supabase, run.run_id, run.organization_id, run.auth_user_id);
+  const trackedIds = new Set(tracked.filter((row) => row.resource_type === "permission_override").map((row) => row.row_id));
+  const desired = new Map(permissionRows.map((row) => [`${row.module_code}.${row.action_code}`, row]));
+  const inserts = permissionRows.filter((row) => !existingByKey.has(`${row.module_code}.${row.action_code}`));
+
+  // Run-owned overrides are updated in place when their desired value is
+  // retained. Pre-existing rows are deliberately left untouched.
+  for (const row of existing.data || []) {
+    if (trackedIds.has(row.id) && desired.has(`${row.module_code}.${row.action_code}`) && row.allowed !== true) {
+      const updated = await supabase.from("user_permissions").update({ allowed: true }).eq("id", row.id).eq("user_id", run.auth_user_id);
+      if (updated.error) throw updated.error;
+    }
+  }
+
+  if (!inserts.length) return 0;
+  const inserted = await supabase.from("user_permissions").insert(inserts).select("id");
+  if (inserted.error) throw inserted.error;
+  await recordDisposableUserRecords(supabase, {
+    runId: run.run_id,
+    organizationId: run.organization_id,
+    authUserId: run.auth_user_id,
+    records: (inserted.data || []).map((row: { id: string }) => ({
+      resourceType: "permission_override",
+      rowId: row.id,
+      createdByRun: true,
+      existedBefore: false,
+    })),
+  });
+  return inserts.length;
 }
 
 async function requireUserPermission(request: Request, actionCode: "delete") {
@@ -221,6 +313,15 @@ export async function GET(
       .eq("status", "active")
       .order("site_name");
 
+    const rolesQuery = supabase
+      .from("roles")
+      .select("id, organization_id, role_name, role_code, status")
+      .eq("status", "active")
+      .order("role_name");
+    const scopedRolesQuery = actorOrganizationIds
+      ? rolesQuery.in("organization_id", actorOrganizationIds)
+      : rolesQuery;
+
     const [
       profile,
       roles,
@@ -239,11 +340,7 @@ export async function GET(
         .select("*")
         .eq("id", id)
         .maybeSingle(),
-      supabase
-        .from("roles")
-        .select("id, role_name, role_code, status")
-        .eq("status", "active")
-        .order("role_name"),
+      scopedRolesQuery,
       actorOrganizationIds
         ? organizationsQuery.in("id", actorOrganizationIds)
         : organizationsQuery,
@@ -257,7 +354,7 @@ export async function GET(
         .from("erp_modules")
         .select("id, module_group, module_code, module_name, sort_order")
         .or("status.eq.active,module_code.eq.dashboard"),
-      supabase.from("user_roles").select("role_id").eq("user_id", id),
+      supabase.from("user_roles").select("role_id, organization_id").eq("user_id", id),
       supabase
         .from("user_access_assignments")
         .select("organization_id, company_id, site_id")
@@ -289,7 +386,7 @@ export async function GET(
       visibleRoleIds.length > 0
         ? await supabase
             .from("role_permissions")
-            .select("role_id, module_code, action_code, allowed")
+            .select("organization_id, role_id, module_code, action_code, allowed")
             .in("role_id", visibleRoleIds)
         : { data: [], error: null };
 
@@ -324,6 +421,7 @@ function uniqueRows<T>(rows: T[], keyFor: (row: T) => string) {
 type RoleRow = {
   user_id: string;
   role_id: string;
+  organization_id: string | null;
 };
 
 type AccessRow = {
@@ -419,13 +517,20 @@ export async function PUT(
       );
     }
 
+    let roleOrganizationById = new Map<string, string | null>();
+
     if (hasAccessUpdate) {
       const { data: existingUserRoles, error: existingUserRolesError } = await supabase
         .from("user_roles")
-        .select("role_id")
+        .select("role_id, organization_id")
         .eq("user_id", id);
 
-      if (existingUserRolesError) throw existingUserRolesError;
+      if (existingUserRolesError) {
+        if (existingUserRolesError.code === "42703") {
+          return NextResponse.json({ error: "Organization-scoped role administration is not initialized." }, { status: 503 });
+        }
+        throw existingUserRolesError;
+      }
 
       const currentRoleIds = (existingUserRoles || [])
         .map((role) => role.role_id)
@@ -439,11 +544,25 @@ export async function PUT(
         roleIdsToCheck.length > 0
           ? await supabase
               .from("roles")
-              .select("id, role_code")
+              .select("id, organization_id, role_code")
               .in("id", roleIdsToCheck)
           : { data: [], error: null };
 
-      if (roleValidationError) throw roleValidationError;
+      if (roleValidationError) {
+        if (roleValidationError.code === "42703") {
+          return NextResponse.json({ error: "Organization-scoped role administration is not initialized." }, { status: 503 });
+        }
+        throw roleValidationError;
+      }
+
+      roleOrganizationById = new Map(
+        (roleRowsForValidation || []).map((role: any) => [role.id, role.organization_id || null]),
+      );
+      if (actorOrganizationIds !== null && (roleRowsForValidation || []).some((role: any) =>
+        role.organization_id && !actorOrganizationIds.includes(role.organization_id)
+      )) {
+        return NextResponse.json({ error: "You cannot assign a role owned by another organization." }, { status: 403 });
+      }
 
       const platformOwnerRoleIds = new Set(
         (roleRowsForValidation || [])
@@ -635,6 +754,7 @@ export async function PUT(
       role_ids.map((roleId: string) => ({
         user_id: id,
         role_id: roleId,
+        organization_id: roleOrganizationById.get(roleId) || null,
       })),
       (row) => `${row.user_id}.${row.role_id}`
     );
@@ -707,42 +827,65 @@ export async function PUT(
       (row) => `${row.user_id}.${row.module_code}.${row.action_code}`
     );
 
-    const { error: deleteRolesError } = await supabase
-      .from("user_roles")
-      .delete()
-      .eq("user_id", id);
-
-    if (deleteRolesError) throw deleteRolesError;
-
-    const { error: insertRolesError } = await supabase
-      .from("user_roles")
-      .insert(roleRows);
-
-    if (insertRolesError) throw insertRolesError;
-
-    const { error: deleteAccessError } = await supabase
-      .from("user_access_assignments")
-      .delete()
-      .eq("user_id", id);
-
-    if (deleteAccessError) throw deleteAccessError;
-
-    if (accessRows.length > 0) {
-      const { error: insertAccessError } = await supabase
-        .from("user_access_assignments")
-        .insert(accessRows);
-
-      if (insertAccessError) throw insertAccessError;
+    const exactRun = await loadActiveDisposablePermissionRun(supabase, id, organization_ids || []);
+    if (exactRun) {
+      // Disposable users are append/idempotent here: preserve every existing
+      // role and access assignment, including the tracked site assignment.
+      const [existingRoles, existingAccess] = await Promise.all([
+        supabase.from("user_roles").select("id, role_id, organization_id").eq("user_id", id).eq("organization_id", exactRun.organization_id),
+        supabase.from("user_access_assignments").select("id, company_id, site_id, organization_id").eq("user_id", id).eq("organization_id", exactRun.organization_id),
+      ]);
+      if (existingRoles.error) throw existingRoles.error;
+      if (existingAccess.error) throw existingAccess.error;
+      const roleKeys = new Set((existingRoles.data || []).map((row: any) => `${row.role_id}.${row.organization_id}`));
+      const accessKeys = new Set((existingAccess.data || []).map((row: any) => `${row.company_id || ""}.${row.site_id || ""}.${row.organization_id}`));
+      const missingRoles = roleRows.filter((row: any) => !roleKeys.has(`${row.role_id}.${row.organization_id}`));
+      const missingAccess = accessRows.filter((row: any) => !accessKeys.has(`${row.company_id || ""}.${row.site_id || ""}.${row.organization_id}`));
+      if (missingRoles.length) {
+        const inserted = await supabase.from("user_roles").insert(missingRoles).select("id");
+        if (inserted.error) throw inserted.error;
+        await recordDisposableUserRecords(supabase, { runId: exactRun.run_id, organizationId: exactRun.organization_id, authUserId: id, records: (inserted.data || []).map((row: any) => ({ resourceType: "role_link", rowId: row.id, createdByRun: true, existedBefore: false })) });
+      }
+      if (missingAccess.length) {
+        const inserted = await supabase.from("user_access_assignments").insert(missingAccess).select("id");
+        if (inserted.error) throw inserted.error;
+        await recordDisposableUserRecords(supabase, { runId: exactRun.run_id, organizationId: exactRun.organization_id, authUserId: id, records: (inserted.data || []).map((row: any) => ({ resourceType: "access_assignment", rowId: row.id, createdByRun: true, existedBefore: false })) });
+      }
+    } else {
+      let deleteRolesQuery = supabase.from("user_roles").delete().eq("user_id", id);
+      if (actorOrganizationIds !== null) {
+        if (actorOrganizationIds.length === 0) return NextResponse.json({ error: "No authenticated organization scope." }, { status: 403 });
+        deleteRolesQuery = deleteRolesQuery.in("organization_id", actorOrganizationIds);
+      }
+      const { error: deleteRolesError } = await deleteRolesQuery;
+      if (deleteRolesError) {
+        if (deleteRolesError.code === "42703") return NextResponse.json({ error: "Organization-scoped role administration is not initialized." }, { status: 503 });
+        throw deleteRolesError;
+      }
+      const { error: insertRolesError } = await supabase.from("user_roles").insert(roleRows);
+      if (insertRolesError) throw insertRolesError;
+      const accessOrganizations = Array.from(new Set(organization_ids || []));
+      const deleteAccessQuery = supabase.from("user_access_assignments").delete().eq("user_id", id);
+      const { error: deleteAccessError } = accessOrganizations.length ? await deleteAccessQuery.in("organization_id", accessOrganizations) : { error: null };
+      if (deleteAccessError) throw deleteAccessError;
+      if (accessRows.length > 0) {
+        const { error: insertAccessError } = await supabase.from("user_access_assignments").insert(accessRows);
+        if (insertAccessError) throw insertAccessError;
+      }
     }
 
-    await deleteScopedUserPermissions(supabase, id, visibleModuleCodes, visiblePermissionKeys);
-
-    if (permissionRows.length > 0) {
-      const { error: insertPermissionsError } = await supabase
-        .from("user_permissions")
-        .insert(permissionRows);
-
-      if (insertPermissionsError) throw insertPermissionsError;
+    let permissionsSaved = 0;
+    if (exactRun) {
+      permissionsSaved = await saveDisposableUserPermissions(supabase, exactRun, permissionRows);
+    } else {
+      await deleteScopedUserPermissions(supabase, id, visibleModuleCodes, visiblePermissionKeys);
+      if (permissionRows.length > 0) {
+        const { error: insertPermissionsError } = await supabase
+          .from("user_permissions")
+          .insert(permissionRows);
+        if (insertPermissionsError) throw insertPermissionsError;
+        permissionsSaved = permissionRows.length;
+      }
     }
 
     let linkResult: any = null;
@@ -781,7 +924,7 @@ export async function PUT(
           site_ids,
           roles_saved: roleRows.length,
           access_saved: accessRows.length,
-          permissions_saved: permissionRows.length,
+          permissions_saved: permissionsSaved,
           linked_employee_id: linkResult?.linked_employee_id,
         },
       }, request);
@@ -793,7 +936,7 @@ export async function PUT(
       user_id: id,
       roles_saved: roleRows.length,
       access_saved: accessRows.length,
-      permissions_saved: permissionRows.length,
+      permissions_saved: permissionsSaved,
       linked_employee_id: linkResult?.linked_employee_id,
     });
   } catch (error: any) {
@@ -818,6 +961,32 @@ export async function PATCH(
     const { id } = await params;
     const body = await request.json().catch(() => ({}));
     const action = String(body.action || "").trim();
+
+    if (action === "update_status") {
+      const status = String(body.status || "").trim();
+      if (!["active", "inactive"].includes(status)) {
+        return NextResponse.json({ error: "Unsupported user status." }, { status: 400 });
+      }
+
+      const supabase = adminClient();
+      const actorOrganizationIds = await loadActorOrganizationScope(supabase, permission);
+      if (!(await canAccessTargetUser(supabase, actorOrganizationIds, id))) {
+        return NextResponse.json(
+          { error: "You do not have permission to update this user." },
+          { status: 403 },
+        );
+      }
+
+      const { data: profile, error } = await supabase
+        .from("profiles")
+        .update({ status })
+        .eq("id", id)
+        .select("id, status")
+        .maybeSingle();
+      if (error) throw error;
+      if (!profile) return NextResponse.json({ error: "User profile was not found." }, { status: 404 });
+      return NextResponse.json({ user_id: id, status: profile.status });
+    }
 
     if (action !== "reset_password") {
       return NextResponse.json({ error: "Unsupported action." }, { status: 400 });

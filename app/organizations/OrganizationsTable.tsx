@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import AlertMessage from "@/components/AlertMessage";
 import RequirePermission from "@/components/RequirePermission";
 import DeleteOrganizationButton from "@/components/DeleteOrganizationButton";
@@ -24,6 +24,10 @@ export default function OrganizationsTable({
 }) {
   const [rows, setRows] = useState(organizations);
   const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    setRows(organizations);
+  }, [organizations]);
 
   function handleDeleted(id: string) {
     setRows((current) => current.filter((organization) => organization.id !== id));

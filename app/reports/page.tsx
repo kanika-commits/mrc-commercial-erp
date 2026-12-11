@@ -63,7 +63,11 @@ export default function ReportsPage() {
     return { Authorization: `Bearer ${session?.access_token || ""}` };
   }
 
-  useEffect(() => { if (access?.organizations?.length === 1) setOrganizationId(access.organizations[0]); }, [access]);
+  useEffect(() => {
+    const tenantOrganizationId = access?.tenantContext?.organizationId || "";
+    if (tenantOrganizationId) setOrganizationId(tenantOrganizationId);
+    else if (access?.organizations?.length === 1) setOrganizationId(access.organizations[0]);
+  }, [access]);
   useEffect(() => {
     if (area === "procurement" && subject !== "vendor") {
       setSubject("vendor");

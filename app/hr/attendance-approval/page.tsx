@@ -233,7 +233,19 @@ export default function EmployeeAttendanceApprovalPage() {
 
   useEffect(() => {
     apiFetch("/api/hr/attendance/approval-groups?metadata_only=true")
-      .then((payload) => setSites(payload.sites || []))
+      .then((payload) => {
+        const nextSites = Array.isArray(payload?.sites)
+          ? payload.sites
+          : Array.isArray(payload?.sites?.sites)
+            ? payload.sites.sites
+            : [];
+        console.info("[hr_ui_lookup]", JSON.stringify({ lookup: "attendance_approval_sites", status: 200, count: nextSites.length, keys: Object.keys(payload || {}), sites_type: typeof payload?.sites, site_keys: payload?.sites && typeof payload.sites === "object" ? Object.keys(payload.sites) : [] }));
+        setSiteId("");
+        setAppliedSiteId("");
+        setRows([]);
+        setDetail(null);
+        setSites(nextSites);
+      })
       .catch((error: any) => setMessage(safeError(error.message, "Failed to load attendance sites.")));
   }, []);
 
@@ -370,6 +382,7 @@ export default function EmployeeAttendanceApprovalPage() {
           if (next) {
             setFromDate(next.attendance_date);
             setToDate(next.attendance_date);
+            void loadDetail(id, { from: next.attendance_date, to: next.attendance_date });
           }
         }} />}
       </section>}

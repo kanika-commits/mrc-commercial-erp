@@ -2,11 +2,13 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 
 export default function NewCompanyPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const organizationId = searchParams.get("organization_id") || "";
 
   const [companyName, setCompanyName] = useState("");
   const [companyCode, setCompanyCode] = useState("");
@@ -30,8 +32,6 @@ export default function NewCompanyPage() {
     try {
       setSaving(true);
 
-      const organizationId = "3b65abde-9f9f-4f1b-bd40-fa261a76920b";
-
       const {
         data: { session },
       } = await supabase.auth.getSession();
@@ -47,7 +47,7 @@ export default function NewCompanyPage() {
           Authorization: `Bearer ${session.access_token}`,
         },
         body: JSON.stringify({
-          organization_id: organizationId,
+          ...(organizationId ? { organization_id: organizationId } : {}),
           company_name: companyName.trim(),
           company_code: companyCode.trim(),
           status,
@@ -59,7 +59,7 @@ export default function NewCompanyPage() {
         throw new Error(result.error || "Failed to save company.");
       }
 
-      router.push("/companies");
+      router.push(organizationId ? `/organizations/${encodeURIComponent(organizationId)}/edit` : "/companies");
     } catch (error: any) {
       setMessage(error.message || "Failed to save company.");
     } finally {

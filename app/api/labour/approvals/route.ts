@@ -10,7 +10,7 @@ import {
   loadEligibleDeployments,
   loadResolvedLabourSitePairs,
   originatingAttendanceSystem,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   resolveSiteAttendanceSystem,
   validateLabourCompanySiteIndependent,
   validateLabourOperationalCompanySite,
@@ -1951,6 +1951,7 @@ async function transitionStandardPeriod(access: any, request: Request, payload: 
   const now = new Date().toISOString();
   if (action === "standard_approve") {
     const { data: result, error } = await access.admin.rpc("finalize_labour_attendance_dates_atomic", {
+      p_organization_id: periods[0]?.organization_id || null,
       p_period_ids: periodIds,
       p_attendance_date: workDate,
       p_actor: { user_id: access.auth.user.id, name: actorName(access), email: access.auth.user.email || null },
@@ -2321,7 +2322,7 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const monthlyMode = text(searchParams.get("view")) === "monthly";
-    const access = await requireLabourPermission(request, "labour_daily_submission", "view");
+    const access = await requireLabourTenantPermission(request, "labour_daily_submission", "view");
     if ("response" in access) return access.response;
     if (monthlyMode) {
       const requestedOrganizationId = text(searchParams.get("organization_id")) || (Array.isArray(access.organizationScope) ? access.organizationScope[0] : null);
@@ -2715,7 +2716,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_daily_submission", "submit");
+    const access = await requireLabourTenantPermission(request, "labour_daily_submission", "submit");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
     const context = await resolveContext(access, payload);
@@ -2776,7 +2777,7 @@ export async function PATCH(request: Request) {
     const payload = await request.json().catch(() => ({}));
     const action = text(payload.action);
     if (action === "standard_approve" || action === "standard_send_back") {
-      const access = await requireLabourPermission(request, "labour_daily_submission", action === "standard_approve" ? "pm_approve" : "pm_send_back");
+      const access = await requireLabourTenantPermission(request, "labour_daily_submission", action === "standard_approve" ? "pm_approve" : "pm_send_back");
       if ("response" in access) return access.response;
       return transitionStandardPeriod(access, request, payload, action);
     }
@@ -2786,7 +2787,7 @@ export async function PATCH(request: Request) {
       : action === "ho_send_back" ? "ho_send_back"
       : null;
     if (!permissionAction) return jsonError("Unsupported Labour approval action.");
-    const access = await requireLabourPermission(request, "labour_daily_submission", permissionAction);
+      const access = await requireLabourTenantPermission(request, "labour_daily_submission", permissionAction);
     if ("response" in access) return access.response;
     const id = text(payload.id);
     if (!id) return jsonError("Labour approval package is required.");
@@ -2855,7 +2856,7 @@ export async function DELETE(request: Request) {
   try {
     const payload = await request.json().catch(() => ({}));
     const mode = text(payload.mode);
-    const access = await requireLabourPermission(request, "labour_daily_submission", "view");
+    const access = await requireLabourTenantPermission(request, "labour_daily_submission", "view");
     if ("response" in access) return access.response;
     if (mode === "standard") return deleteStandardAttendanceRegister(access, request, payload);
     if (mode === "site_in_engineer") return deleteEngineerDailySubmission(access, request, payload);

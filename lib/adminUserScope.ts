@@ -85,14 +85,12 @@ export async function validateSubmittedUserScope(
     siteIds: string[];
   }
 ) {
-  if (actorOrganizationIds === null) return { allowed: true } as const;
-
-  const actorOrgSet = new Set(actorOrganizationIds);
   const organizationIds = input.organizationIds.filter(Boolean);
   const companyIds = input.companyIds.filter(Boolean);
   const siteIds = input.siteIds.filter(Boolean);
+  const actorOrgSet = actorOrganizationIds === null ? null : new Set(actorOrganizationIds);
 
-  if (organizationIds.some((organizationId) => !actorOrgSet.has(organizationId))) {
+  if (actorOrgSet && organizationIds.some((organizationId) => !actorOrgSet.has(organizationId))) {
     return {
       allowed: false,
       error: "You cannot assign users outside your organization.",
@@ -119,7 +117,7 @@ export async function validateSubmittedUserScope(
 
     const invalidCompany = companyIds.some((companyId) => {
       const organizationId = companyOrgById.get(companyId);
-      return !organizationId || !actorOrgSet.has(organizationId);
+      return !organizationId || (actorOrgSet ? !actorOrgSet.has(organizationId) : !organizationIds.includes(organizationId));
     });
 
     if (invalidCompany) {
@@ -150,7 +148,7 @@ export async function validateSubmittedUserScope(
 
     const invalidSite = siteIds.some((siteId) => {
       const organizationId = siteOrgById.get(siteId);
-      return !organizationId || !actorOrgSet.has(organizationId);
+      return !organizationId || (actorOrgSet ? !actorOrgSet.has(organizationId) : !organizationIds.includes(organizationId));
     });
 
     if (invalidSite) {

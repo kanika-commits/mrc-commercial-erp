@@ -12,6 +12,8 @@ import {
   loadActorOrganizationScope,
   loadOrganizationScopeForUser,
 } from "@/lib/serverOrganizationScope";
+import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
+import { trackDisposableProcurementStorageObject } from "@/lib/disposableProcurementCleanup.server";
 
 const DOCUMENT_BUCKET = "invoice-documents";
 const MODULE_CODE = "invoices";
@@ -109,6 +111,52 @@ function documentStoragePath(document: any) {
   return normalizeStoragePath(fileUrl);
 }
 
+async function resolveInvoiceTenant(admin: any, request: Request, user: any) {
+  return resolveTenantContextForRequest(admin, request, user);
+}
+
+function hasInvoiceDocumentOwnership(document: any, invoice: any) {
+  const path = documentStoragePath(document);
+  if (!path) return true;
+  return path.startsWith(`${invoice.organization_id}/pending/${invoice.id}/`);
+}
+
+async function invoiceWithinTenantAssignments(admin: any, tenant: any, invoice: any) {
+  const workOrderResult = await admin
+    .from("work_orders")
+    .select("company_id,site_id,organization_id")
+    .eq("id", invoice.work_order_id)
+    .eq("organization_id", invoice.organization_id)
+    .maybeSingle();
+  if (!workOrderResult.data) return false;
+  const workOrder = workOrderResult.data;
+  // Platform Owners have organization-wide access. Keep the ownership checks
+  // below, but do not let stale company/site assignments block their tenant.
+  const globalOwnerRoles = await admin
+    .from("roles")
+    .select("id")
+    .eq("role_code", "platform_owner")
+    .eq("status", "active")
+    .is("organization_id", null);
+  const globalOwnerRoleIds = (globalOwnerRoles.data || []).map((role: any) => role.id).filter(Boolean);
+  const globalOwnerMembership = globalOwnerRoleIds.length
+    ? await admin
+      .from("user_roles")
+      .select("role_id")
+      .eq("user_id", tenant?.userId)
+      .in("role_id", globalOwnerRoleIds)
+      .maybeSingle()
+    : { data: null };
+  const isPlatformOwner = tenant?.isPlatformOwner === true ||
+    tenant?.roleCodes?.includes?.("platform_owner") ||
+    tenant?.permissions?.some?.((permission: any) => permission?.module_code === "*" && permission?.action_code === "*" && permission?.allowed !== false) ||
+    Boolean(globalOwnerMembership.data);
+  if (!isPlatformOwner && tenant.companyAccess.length > 0 && !tenant.companyAccess.includes(workOrder.company_id)) return false;
+  if (!isPlatformOwner && tenant.siteAccess.length > 0 && !tenant.siteAccess.includes(workOrder.site_id)) return false;
+  const vendorResult = await admin.from("vendors").select("id").eq("id", invoice.vendor_id).eq("organization_id", invoice.organization_id).maybeSingle();
+  return Boolean(vendorResult.data);
+}
+
 function mimeTypeFromFileName(fileName: string) {
   const extension = fileName.split(".").pop()?.toLowerCase();
 
@@ -198,15 +246,22 @@ async function countDirectLinks(
 async function cleanupInvoice(
   admin: ReturnType<typeof adminClient>,
   invoiceId?: string,
-  uploadedPath?: string
+  uploadedPath?: string,
+  organizationId?: string,
 ) {
   if (uploadedPath) {
     await admin.storage.from(DOCUMENT_BUCKET).remove([uploadedPath]);
   }
 
   if (invoiceId) {
-    await admin.from("invoice_documents").delete().eq("invoice_id", invoiceId);
-    await admin.from("invoices").delete().eq("id", invoiceId);
+    let documents = admin.from("invoice_documents").delete().eq("invoice_id", invoiceId);
+    let invoices = admin.from("invoices").delete().eq("id", invoiceId);
+    if (organizationId) {
+      documents = documents.eq("organization_id", organizationId);
+      invoices = invoices.eq("organization_id", organizationId);
+    }
+    await documents;
+    await invoices;
   }
 }
 
@@ -288,6 +343,14 @@ export async function POST(request: Request) {
 
     const admin = adminClient();
 
+    const tenantContext = await resolveTenantContextForRequest(admin, request, auth.user);
+    if (!tenantContext) {
+      return NextResponse.json(
+        { error: "Tenant context could not be verified." },
+        { status: 403 },
+      );
+    }
+
     const { data: workOrder, error: workOrderError } = await admin
       .from("work_orders")
       .select("id, organization_id, company_id, site_id, wo_number, status, approval_status")
@@ -318,12 +381,29 @@ export async function POST(request: Request) {
       );
     }
 
-    const organizationScope = await loadActorOrganizationScope(admin, auth);
+    const organizationScope = await loadActorOrganizationScope(admin, auth as any);
 
     if (!isInOrganizationScope(organizationScope, workOrder.organization_id)) {
       return NextResponse.json(
         { error: "You do not have access to this organization." },
         { status: 403 }
+      );
+    }
+
+    if (tenantContext.organizationId !== workOrder.organization_id) {
+      return NextResponse.json(
+        { error: "Work Order is outside the verified tenant." },
+        { status: 403 },
+      );
+    }
+
+    if (
+      (tenantContext.companyAccess.length > 0 && !tenantContext.companyAccess.includes(workOrder.company_id)) ||
+      (tenantContext.siteAccess.length > 0 && !tenantContext.siteAccess.includes(workOrder.site_id))
+    ) {
+      return NextResponse.json(
+        { error: "Work Order is outside your company/site assignment scope." },
+        { status: 403 },
       );
     }
 
@@ -340,6 +420,20 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: "Selected vendor is not linked to this Work Order." },
         { status: 400 }
+      );
+    }
+
+    const { data: vendor, error: vendorError } = await admin
+      .from("vendors")
+      .select("id, organization_id, status, is_deleted")
+      .eq("id", vendorId)
+      .eq("organization_id", workOrder.organization_id)
+      .maybeSingle();
+    if (vendorError) throw vendorError;
+    if (!vendor || vendor.status === "deleted" || vendor.is_deleted) {
+      return NextResponse.json(
+        { error: "Selected Vendor is outside the verified tenant." },
+        { status: 400 },
       );
     }
 
@@ -430,6 +524,7 @@ export async function POST(request: Request) {
       if (uploadError) throw uploadError;
 
       uploadedPath = filePath;
+      await trackDisposableProcurementStorageObject(admin, workOrder.organization_id, DOCUMENT_BUCKET, filePath);
 
       const { error: documentError } = await admin
         .from("invoice_documents")
@@ -482,7 +577,7 @@ export async function POST(request: Request) {
 
       return NextResponse.json({ id: invoice.id });
     } catch (error) {
-      await cleanupInvoice(admin, invoiceId, uploadedPath);
+      await cleanupInvoice(admin, invoiceId, uploadedPath, workOrder?.organization_id);
       throw error;
     }
   } catch (error: any) {
@@ -519,16 +614,24 @@ export async function PATCH(request: Request) {
   const normalizedAction = action.toLowerCase();
 
   if (["claimed", "itc_claimed"].includes(normalizedAction)) {
-    const auth = await requirePermission(request, "itc_claims", "approve");
-
-    if ("response" in auth) {
-      return auth.response;
-    }
-
     const admin = adminClient();
+    const baseAuth = await requireUser(request);
+    if ("error" in baseAuth) return fail(baseAuth.error || "Authentication failed.", baseAuth.status);
+    const tenantContext = await resolveInvoiceTenant(admin, request, baseAuth.user);
+    if (!tenantContext) return fail("Tenant context could not be verified.", 403);
+    let auth = await requirePermission(request, "itc_claims", "approve");
+    if ("response" in auth) {
+      if (!tenantContext.isPlatformOwner) return auth.response;
+      auth = {
+        user: baseAuth.user,
+        roleCodes: ["platform_owner"],
+        permissions: [{ module_code: "*", action_code: "*", allowed: true }],
+        tenantContext,
+      } as any;
+    }
     const { data: invoice, error: invoiceError } = await admin
       .from("invoices")
-      .select("id, organization_id, work_order_id, invoice_number, itc_status")
+      .select("id, organization_id, work_order_id, vendor_id, invoice_number, itc_status")
       .eq("id", invoiceId)
       .maybeSingle();
 
@@ -539,17 +642,20 @@ export async function PATCH(request: Request) {
     if (!invoice) {
       return fail("Invoice was not found.", 404);
     }
+    if (tenantContext.organizationId !== invoice.organization_id) return fail("Invoice is outside the verified tenant.", 403);
+    if (!(await invoiceWithinTenantAssignments(admin, tenantContext, invoice))) return fail("Invoice is outside your assignment scope.", 403);
 
-    const organizationScope = await loadActorOrganizationScope(admin, auth);
+    const organizationScope = await loadActorOrganizationScope(admin, auth as any);
 
-    if (!isInOrganizationScope(organizationScope, invoice.organization_id)) {
+    if (!tenantContext.isPlatformOwner && !isInOrganizationScope(organizationScope, invoice.organization_id)) {
       return fail("You do not have access to this organization.", 403);
     }
 
-    const userEmail = auth.user.email || "";
+    const authContext = auth as any;
+    const userEmail = authContext.user.email || "";
     const userName =
-      auth.user.user_metadata?.full_name ||
-      auth.user.user_metadata?.name ||
+      authContext.user.user_metadata?.full_name ||
+      authContext.user.user_metadata?.name ||
       userEmail ||
       "HO User";
 
@@ -568,7 +674,7 @@ export async function PATCH(request: Request) {
     }
 
     try {
-      await recordAuditEvent(admin, auth.user, {
+      await recordAuditEvent(admin, authContext.user, {
         organizationId: invoice.organization_id,
         moduleCode: "itc_claims",
         entityType: "invoice",
@@ -616,6 +722,8 @@ export async function PATCH(request: Request) {
   }
 
   const admin = adminClient();
+  const tenantContext = await resolveInvoiceTenant(admin, request, auth.user);
+  if (!tenantContext) return fail("Tenant context could not be verified.", 403);
   const { data: invoice, error: invoiceError } = await admin
     .from("invoices")
     .select("*")
@@ -628,6 +736,18 @@ export async function PATCH(request: Request) {
 
   if (!invoice) {
     return fail("Invoice was not found.", 404);
+  }
+  if (tenantContext.organizationId !== invoice.organization_id) return fail("Invoice is outside the verified tenant.", 403);
+  if (!(await invoiceWithinTenantAssignments(admin, tenantContext, invoice))) return fail("Invoice is outside your assignment scope.", 403);
+
+  if (normalized(String(invoice.approval_status || "")) !== "pending") {
+    return fail("Only Pending invoices can be approved or rejected.", 409);
+  }
+
+  const actorEmail = normalized(auth.user.email || "");
+  const creatorEmail = normalized(invoice.created_by_email || "");
+  if (actorEmail && creatorEmail && actorEmail === creatorEmail) {
+    return fail("The invoice creator cannot approve or reject the same invoice.", 403);
   }
 
   const organizationScope = await loadActorOrganizationScope(admin, auth);
@@ -644,6 +764,9 @@ export async function PATCH(request: Request) {
   if (documentsError) {
     return fail("Failed to load invoice documents.", 500, documentsError);
   }
+  if ((documents || []).some((document: any) => !hasInvoiceDocumentOwnership(document, invoice))) {
+    return fail("Invoice document ownership could not be verified.", 403);
+  }
 
   const userEmail = auth.user.email || "";
   const userName =
@@ -658,6 +781,7 @@ export async function PATCH(request: Request) {
       .from("work_order_drive_folders")
       .select("invoices_folder_id")
       .eq("work_order_id", invoice.work_order_id)
+      .eq("organization_id", invoice.organization_id)
       .maybeSingle();
 
     if (driveFolderError) {
@@ -698,6 +822,7 @@ export async function PATCH(request: Request) {
         fileName
       );
       const driveFile = await uploadDriveFile({
+        organizationId: invoice.organization_id,
         targetFolderId: driveFolder.invoices_folder_id,
         fileName,
         mimeType: optimizedFile.mimeType || mimeTypeFromFileName(fileName),
@@ -710,7 +835,8 @@ export async function PATCH(request: Request) {
           file_name: driveFile.file_name || fileName,
           file_url: driveFile.file_url,
         })
-        .eq("id", document.id);
+        .eq("id", document.id)
+        .eq("organization_id", invoice.organization_id);
 
       if (documentUpdateError) {
         return fail(
@@ -739,7 +865,8 @@ export async function PATCH(request: Request) {
         approval_status: "Approved",
         status: "Approved",
       })
-      .eq("id", invoiceId);
+      .eq("id", invoiceId)
+      .eq("organization_id", invoice.organization_id);
 
     if (approvalError) {
       return fail("Failed to approve invoice.", 500, approvalError);
@@ -792,7 +919,8 @@ export async function PATCH(request: Request) {
       itc_rejected_at: now,
       itc_rejection_reason: rejectionReason,
     })
-    .eq("id", invoiceId);
+    .eq("id", invoiceId)
+    .eq("organization_id", invoice.organization_id);
 
   if (rejectionUpdateError) {
     return fail("Failed to save invoice rejection reason.", 500, rejectionUpdateError);
@@ -825,7 +953,8 @@ export async function PATCH(request: Request) {
   const { error: documentDeleteError } = await admin
     .from("invoice_documents")
     .delete()
-    .eq("invoice_id", invoiceId);
+    .eq("invoice_id", invoiceId)
+    .eq("organization_id", invoice.organization_id);
 
   if (documentDeleteError) {
     return fail("Failed to delete rejected invoice document rows.", 500, documentDeleteError);
@@ -834,7 +963,8 @@ export async function PATCH(request: Request) {
   const { error: invoiceDeleteError } = await admin
     .from("invoices")
     .delete()
-    .eq("id", invoiceId);
+    .eq("id", invoiceId)
+    .eq("organization_id", invoice.organization_id);
 
   if (invoiceDeleteError) {
     return fail("Failed to delete rejected invoice.", 500, invoiceDeleteError);
@@ -900,6 +1030,7 @@ export async function DELETE(request: Request) {
 
     const admin = adminClient();
     let actingUser: any;
+    let tenantContext: Awaited<ReturnType<typeof resolveInvoiceTenant>>;
     let organizationScope: Awaited<ReturnType<typeof loadActorOrganizationScope>>;
 
     if (isItcDelete) {
@@ -910,6 +1041,8 @@ export async function DELETE(request: Request) {
       }
 
       actingUser = auth.user;
+      tenantContext = await resolveInvoiceTenant(admin, request, auth.user);
+      if (!tenantContext) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
       organizationScope = await loadActorOrganizationScope(admin, auth);
     } else {
       const auth = await requireUser(request);
@@ -935,6 +1068,8 @@ export async function DELETE(request: Request) {
       }
 
       actingUser = auth.user;
+      tenantContext = await resolveInvoiceTenant(admin, request, auth.user);
+      if (!tenantContext) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
       organizationScope = await loadOrganizationScopeForUser(
         admin,
         auth.user.id
@@ -962,6 +1097,12 @@ export async function DELETE(request: Request) {
         { status: 403 }
       );
     }
+    if (tenantContext.organizationId !== invoice.organization_id) {
+      return NextResponse.json({ error: "Invoice is outside the verified tenant." }, { status: 403 });
+    }
+    if (!(await invoiceWithinTenantAssignments(admin, tenantContext, invoice))) {
+      return NextResponse.json({ error: "Invoice is outside your assignment scope." }, { status: 403 });
+    }
 
     const paymentCount = await countDirectLinks(
       admin,
@@ -988,6 +1129,9 @@ export async function DELETE(request: Request) {
       .eq("invoice_id", invoiceId);
 
     if (documentsError) throw documentsError;
+    if ((documents || []).some((document: any) => !hasInvoiceDocumentOwnership(document, invoice))) {
+      return NextResponse.json({ error: "Invoice document ownership could not be verified." }, { status: 403 });
+    }
 
     const paths = Array.from(
       new Set(
@@ -1008,14 +1152,16 @@ export async function DELETE(request: Request) {
     const { error: documentDeleteError } = await admin
       .from("invoice_documents")
       .delete()
-      .eq("invoice_id", invoiceId);
+      .eq("invoice_id", invoiceId)
+      .eq("organization_id", invoice.organization_id);
 
     if (documentDeleteError) throw documentDeleteError;
 
     const { error: deleteError } = await admin
       .from("invoices")
       .delete()
-      .eq("id", invoiceId);
+      .eq("id", invoiceId)
+      .eq("organization_id", invoice.organization_id);
 
     if (deleteError) throw deleteError;
 

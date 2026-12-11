@@ -79,7 +79,10 @@ export function normalizeIsoDate(value: unknown) {
 }
 
 export function monthStart(value: unknown) {
-  const date = normalizeIsoDate(value);
+  const text = String(value || "").trim();
+  const monthMatch = text.match(/^(\d{4})-(\d{2})$/);
+  if (monthMatch && Number(monthMatch[2]) >= 1 && Number(monthMatch[2]) <= 12) return `${text}-01`;
+  const date = normalizeIsoDate(text);
   if (!date) return null;
   return `${date.slice(0, 7)}-01`;
 }

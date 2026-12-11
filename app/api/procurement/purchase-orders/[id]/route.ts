@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError, requireProcurementAny, requireProcurementPermission, text } from "@/lib/serverProcurementAccess";
+import { adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError, text } from "@/lib/serverProcurementAccess";
+import { requirePurchaseOrderAny, requirePurchaseOrderPermission } from "@/lib/serverPurchaseOrderAccess";
 import { insertDeleteAudit } from "@/lib/serverDeleteAudit";
 import { createPrivateStorageAdapter } from "@/lib/storage/privateStorage";
 import { loadFrozenSupportingDocuments } from "@/lib/procurement/poSupportingDocumentIntegrity";
@@ -22,8 +23,8 @@ function normalizePurchaseOrderItems(items: any[]) {
 }
 function actor(auth: any) { return { user_id: auth.user.id, name: text(auth.user.user_metadata?.full_name || auth.user.user_metadata?.name || auth.user.email), email: auth.user.email || null }; }
 async function load(request: Request, id: string, action: string) {
-  const auth = action === "view" ? await requireProcurementAny(request, [{ moduleCode: MODULE, actionCode: "view" }, { moduleCode: MODULE, actionCode: "edit" }, { moduleCode: MODULE, actionCode: "approve" }, { moduleCode: MODULE, actionCode: "issue" }]) : await requireProcurementPermission(request, MODULE, action);
-  if ("response" in auth) return { response: auth.response } as const; const admin = adminClient(); let query: any = applyOrganizationAccess(admin.from("procurement_purchase_orders").select("*, site:sites(id,site_name,site_code), items:procurement_purchase_order_items(*), events:procurement_purchase_order_events(*)").eq("id", id).maybeSingle(), auth); query = query && applyCompanySiteAccess(query, auth); if (!query) return { response: jsonError("Purchase Order was not found.", 404) } as const; const { data, error } = await query; if (error) throw error; if (!data) return { response: jsonError("Purchase Order was not found.", 404) } as const;
+  const auth = action === "view" ? await requirePurchaseOrderAny(request, [{ moduleCode: MODULE, actionCode: "view" }, { moduleCode: MODULE, actionCode: "edit" }, { moduleCode: MODULE, actionCode: "approve" }, { moduleCode: MODULE, actionCode: "issue" }]) : await requirePurchaseOrderPermission(request, MODULE, action);
+  if ("response" in auth) return { response: auth.response } as const; const admin = adminClient(); let query: any = applyOrganizationAccess(admin.from("procurement_purchase_orders").select("*, site:sites(id,site_name,site_code), items:procurement_purchase_order_items!procurement_po_items_purchase_order_org_fk(*), events:procurement_purchase_order_events!procurement_po_events_purchase_order_org_fk(*)").eq("id", id), auth); query = query && applyCompanySiteAccess(query, auth); if (!query) return { response: jsonError("Purchase Order was not found.", 404) } as const; const { data, error } = await query.maybeSingle(); if (error) throw error; if (!data) return { response: jsonError("Purchase Order was not found.", 404) } as const;
   const companyResult = await admin.from("companies").select("id,company_name,company_code,organization_id").eq("id", data.company_id).eq("organization_id", data.organization_id).maybeSingle();
   if (companyResult.error) throw companyResult.error;
   if (!companyResult.data) return { response: jsonError("Purchase Order company was not found.", 404) } as const;
@@ -82,19 +83,7 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     if ("response" in result) return result.response;
     if (hardDelete) {
       if (!result.auth.roleCodes?.includes("platform_owner")) return jsonError("Only a Platform Owner can permanently delete an approved Purchase Order.", 403);
-      const rpc = await result.admin.rpc("hard_delete_approved_procurement_purchase_order", { p_purchase_order_id: id, p_organization_id: result.row.organization_id, p_confirmation: text(body.confirmation), p_deletion_reason: text(body.deletion_reason), p_test_data_attestation: body.test_data_attestation === true, p_actor: actor(result.auth) });
-      if (rpc.error) throw rpc.error;
-      if (rpc.data?.deleted !== true) return NextResponse.json({ error: "Purchase Order deletion is blocked by dependent records.", blockers: rpc.data?.blockers || [] }, { status: 409 });
-      const cleanupErrors: string[] = [];
-      for (const document of rpc.data.documents || []) {
-        try { await createPrivateStorageAdapter(result.admin).delete({ bucket: document.storage_bucket, key: document.storage_key }); } catch (error: any) { cleanupErrors.push(`${document.original_file_name || document.storage_key}: ${error.message || "storage deletion failed"}`); }
-      }
-      if (cleanupErrors.length) return NextResponse.json({ deleted: true, cleanup_pending: true, cleanup_errors: cleanupErrors }, { status: 202 });
-      if (rpc.data.audit_id) {
-        const auditUpdate = await result.admin.from("deleted_records_audit").update({ file_snapshot: { storage_cleanup_pending: false, documents: rpc.data.documents || [] } }).eq("id", rpc.data.audit_id).eq("organization_id", result.row.organization_id);
-        if (auditUpdate.error) return NextResponse.json({ deleted: true, cleanup_pending: true, cleanup_errors: [`Deletion audit could not be finalized: ${auditUpdate.error.message}`] }, { status: 202 });
-      }
-      return NextResponse.json({ deleted: true });
+      return jsonError("Permanent Purchase Order deletion is unavailable until its database RPC definition and tenant-safety contract are verified.", 503);
     }
     if (result.row.status !== "draft") return jsonError("Only draft Purchase Orders can be deleted.", 409);
     const documents = await result.admin.from("procurement_purchase_order_documents").select("id,storage_bucket,storage_key,original_file_name,size_bytes").eq("purchase_order_id", id).eq("organization_id", result.row.organization_id);

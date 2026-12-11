@@ -6,7 +6,7 @@ import {
   getActiveMusterConfiguration,
   getDayLock,
   jsonError,
-  requireLabourPermission,
+  requireLabourTenantPermission,
   resolveSiteAttendanceSystem,
   validateLabourCompanySiteIndependent,
   validateContractorProfile,
@@ -51,10 +51,10 @@ function formatIstTime(value: Date) {
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_attendance_approval", "approve");
+    const access = await requireLabourTenantPermission(request, "labour_attendance_approval", "approve");
     if ("response" in access) return access.response;
     const payload = await request.json().catch(() => ({}));
-    const requestedOrganizationId = text(payload.organization_id) || (Array.isArray(access.organizationScope) ? access.organizationScope[0] : null);
+    const requestedOrganizationId = Array.isArray(access.organizationScope) ? access.organizationScope[0] : null;
     const companyId = text(payload.company_id);
     const siteId = text(payload.site_id);
     const attendanceDate = isoDate(payload.attendance_date);
@@ -106,7 +106,7 @@ export async function POST(request: Request) {
       ...actorFields(access.auth, "locked" as any),
     };
     const { error } = existing
-      ? await access.admin.from("labour_attendance_day_locks").update(payloadBase).eq("id", existing.id)
+      ? await access.admin.from("labour_attendance_day_locks").update(payloadBase).eq("id", existing.id).eq("organization_id", organizationId)
       : await access.admin.from("labour_attendance_day_locks").insert(payloadBase);
     if (error) throw error;
     await audit(access, request, {

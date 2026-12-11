@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { jsonError, requireLabourPermission } from "@/app/api/labour/_shared";
+import { jsonError, requireLabourTenantPermission } from "@/app/api/labour/_shared";
 import { applyOrganizationScope } from "@/lib/serverOrganizationScope";
 
 export async function GET(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_contractors", "add");
+    const access = await requireLabourTenantPermission(request, "labour_contractors", "add");
     if ("response" in access) return access.response;
 
     const vendorQuery = applyOrganizationScope(

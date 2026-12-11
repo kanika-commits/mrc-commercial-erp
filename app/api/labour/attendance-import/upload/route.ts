@@ -2,8 +2,7 @@ import { NextResponse } from "next/server";
 import {
   actorFields,
   jsonError,
-  requireLabourPermission,
-  resolveOrganizationId,
+  requireLabourTenantPermission,
   validateLabourCompanySiteIndependent,
   validateContractorProfile,
 } from "@/app/api/labour/_shared";
@@ -27,14 +26,14 @@ function dateFromSelectedMonth(periodMonth: string | null, day: string | undefin
 
 export async function POST(request: Request) {
   try {
-    const access = await requireLabourPermission(request, "labour_attendance_import", "upload");
+    const access = await requireLabourTenantPermission(request, "labour_attendance_import", "upload");
     if ("response" in access) return access.response;
 
     const formData = await request.formData();
     const file = formData.get("file");
     if (!(file instanceof File)) return jsonError("Attendance import workbook is required.");
 
-    const organizationId = await resolveOrganizationId(access, text(formData.get("organization_id")));
+    const organizationId = Array.isArray(access.organizationScope) ? access.organizationScope[0] : null;
     const companyId = text(formData.get("company_id"));
     const siteId = text(formData.get("site_id"));
     const contractorProfileId = text(formData.get("contractor_profile_id"));

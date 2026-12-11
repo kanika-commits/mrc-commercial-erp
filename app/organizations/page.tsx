@@ -1,46 +1,16 @@
+"use client";
+
 import Link from "next/link";
-import { supabase } from "@/lib/supabase";
+import { useEffect, useState } from "react";
+import { getAccessToken, apiFetchWithToken } from "@/components/hr/hrClient";
 import RequirePermission from "@/components/RequirePermission";
 import OrganizationsTable from "@/app/organizations/OrganizationsTable";
 
-export default async function OrganizationsPage() {
-  const { data: organizations, error } = await supabase
-    .from("organizations")
-    .select("id, name, code, status, created_at")
-    .order("created_at", { ascending: false });
-
-  if (error) {
-    return (
-      <div className="rounded-lg border bg-red-50 p-4 text-red-700">
-        Failed to load organizations: {error.message}
-      </div>
-    );
-  }
-
-  const orgIds = (organizations || []).map((org) => org.id);
-
-  const { data: companies } = orgIds.length
-    ? await supabase
-        .from("companies")
-        .select("id, organization_id")
-        .in("organization_id", orgIds)
-    : { data: [] };
-
-  const companyCountMap = new Map<string, number>();
-
-  (companies || []).forEach((company: any) => {
-    const current = companyCountMap.get(company.organization_id) || 0;
-    companyCountMap.set(company.organization_id, current + 1);
-  });
-
-  const rows = (organizations || []).map((org) => ({
-    id: org.id,
-    name: org.name,
-    code: org.code,
-    status: org.status,
-    created_at: org.created_at,
-    company_count: companyCountMap.get(org.id) || 0,
-  }));
+export default function OrganizationsPage() {
+  const [rows, setRows] = useState<any[]>([]);
+  const [error, setError] = useState("");
+  useEffect(() => { void (async () => { try { const token = await getAccessToken(); const data = await apiFetchWithToken("/api/organizations", token); setRows(data.organizations || []); } catch (e: any) { setError(e.message || "Failed to load organizations."); } })(); }, []);
+  if (error) return <div className="rounded-lg border bg-red-50 p-4 text-red-700">{error}</div>;
 
   return (
     <div className="space-y-6">
@@ -48,7 +18,7 @@ export default async function OrganizationsPage() {
         <div>
           <h1 className="text-3xl font-bold">Organizations</h1>
           <p className="text-gray-500">
-            Manage customer organizations using ConstructIQ.
+            Manage SiteQube customer organizations.
           </p>
         </div>
 

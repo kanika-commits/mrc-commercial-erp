@@ -1,11 +1,17 @@
 import { NextResponse } from "next/server";
 import { recordAuditEvent } from "@/lib/auditEvent";
-import { adminClient, actorFields, applyOrganizationAccess, createActorFields, ITEM_MODULE, jsonError, requireProcurementPermission, text } from "@/lib/serverProcurementAccess";
+import { adminClient, actorFields, applyOrganizationAccess, createActorFields, ITEM_MODULE, jsonError, text } from "@/lib/serverProcurementAccess";
+import { requirePurchaseOrderPermission } from "@/lib/serverPurchaseOrderAccess";
 
 async function validateSiteItem(admin: any, auth: any, siteId: string, itemId: string) {
+  const organizationId = auth.tenantContext?.organizationId;
+  if (!organizationId) return { error: "Tenant context could not be verified.", status: 403 } as const;
+  const siteQuery = applyOrganizationAccess(admin.from("sites").select("id, organization_id, site_name, status").eq("id", siteId), auth);
+  const itemQuery = applyOrganizationAccess(admin.from("procurement_items").select("id, organization_id, item_code, item_name, status").eq("id", itemId), auth);
+  if (!siteQuery || !itemQuery) return { error: "Selected Site or Item is outside your access.", status: 403 } as const;
   const [siteResult, itemResult] = await Promise.all([
-    admin.from("sites").select("id, organization_id, site_name, status").eq("id", siteId).maybeSingle(),
-    admin.from("procurement_items").select("id, organization_id, item_code, item_name, status").eq("id", itemId).maybeSingle(),
+    siteQuery.maybeSingle(),
+    itemQuery.maybeSingle(),
   ]);
   if (siteResult.error) throw siteResult.error;
   if (itemResult.error) throw itemResult.error;
@@ -23,7 +29,7 @@ async function validateSiteItem(admin: any, auth: any, siteId: string, itemId: s
 
 export async function GET(request: Request) {
   try {
-    const auth = await requireProcurementPermission(request, ITEM_MODULE, "view");
+    const auth = await requirePurchaseOrderPermission(request, ITEM_MODULE, "view");
     if ("response" in auth) return auth.response;
     const { searchParams } = new URL(request.url);
     const admin = adminClient();
@@ -48,7 +54,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const auth = await requireProcurementPermission(request, ITEM_MODULE, "edit");
+    const auth = await requirePurchaseOrderPermission(request, ITEM_MODULE, "edit");
     if ("response" in auth) return auth.response;
     const payload = await request.json().catch(() => ({}));
     const siteId = text(payload.site_id);
