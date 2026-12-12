@@ -57,6 +57,7 @@ export default function NewWorkOrderPage() {
   const lookupRequestRef = useRef<Promise<any> | null>(null);
   const lookupDataRef = useRef<any | null>(null);
   const errorSummaryRef = useRef<HTMLDivElement | null>(null);
+  const pendingFocusLineRef = useRef<number | null>(null);
   const termsHydrationRef = useRef(false);
   const [supportingDocuments, setSupportingDocuments] = useState<File[]>(() => preservedPreviewDraft?.supportingDocuments || []);
   const [revision, setRevision] = useState<any>(null);
@@ -65,6 +66,33 @@ export default function NewWorkOrderPage() {
   const [revisionSaveState, setRevisionSaveState] = useState<"saved" | "saving" | "">("");
   const [revisionHydration, setRevisionHydration] = useState<"loading" | "ready" | "error">(revisionId && revisionWorkOrderId ? "loading" : "ready");
   const [availability, setAvailability] = useState<{ state: "idle" | "loading" | "available" | "blocked" | "error"; message: string }>({ state: "idle", message: "" });
+
+  useEffect(() => {
+    const onAddLine = (event: MouseEvent) => {
+      const target = event.target instanceof Element ? event.target.closest("button") : null;
+      if (target?.textContent?.trim() === "Add Line") pendingFocusLineRef.current = lines.length;
+    };
+    document.addEventListener("click", onAddLine, true);
+    return () => document.removeEventListener("click", onAddLine, true);
+  }, [lines.length]);
+
+  useEffect(() => {
+    if (pendingFocusLineRef.current === null || pendingFocusLineRef.current >= lines.length) return;
+    const lineIndex = pendingFocusLineRef.current;
+    pendingFocusLineRef.current = null;
+    window.requestAnimationFrame(() => {
+      const section = document.querySelector('[data-testid="daily-wage-items"]') || document.querySelector('section.overflow-x-auto');
+      const row = section?.querySelector(`tbody tr:nth-child(${lineIndex + 1})`);
+      const field = row?.querySelector('select, input') as HTMLSelectElement | HTMLInputElement | null;
+      if (!field) return;
+      field.scrollIntoView({
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+        block: "center",
+        inline: "nearest",
+      });
+      field.focus({ preventScroll: true });
+    });
+  }, [lines.length]);
 
   useEffect(() => {
     if (!revisionId || !revisionWorkOrderId) return;
