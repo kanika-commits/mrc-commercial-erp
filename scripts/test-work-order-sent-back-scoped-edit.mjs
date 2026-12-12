@@ -6,6 +6,8 @@ const page = fs.readFileSync("app/work-orders/page.tsx", "utf8");
 
 assert.match(route, /loadAuthorizedWorkOrderDraft/);
 assert.match(route, /isInOrganizationScope/);
+assert.doesNotMatch(route, /Only the Work Order creator can edit a sent-back Work Order/);
+assert.doesNotMatch(page, /Only the Work Order creator can edit a sent-back Work Order/);
 assert.match(route, /approval_status: action \? "pending" : "draft"/);
 assert.match(page, /Edit and Resubmit/);
 assert.match(page, /workOrderEditHref/);
