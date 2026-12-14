@@ -289,6 +289,10 @@ export default function ModulePage({
       moduleRows.push({ id: "purchase-purchase-order-approvals", module_group: "purchase", module_code: "procurement_purchase_orders", module_name: "Purchase Order Approval", route: "/purchase/purchase-order-approvals", sort_order: 41 });
       moduleRows.sort((first, second) => first.sort_order - second.sort_order);
     }
+    if (groupCode === "purchase" && (globalAccess || (hasEnabledModule(access, "wo_approval") && can(permissions, "wo_approval", "view"))) && !moduleRows.some((page) => page.route === "/approvals/work-orders")) {
+      moduleRows.push({ id: "purchase-work-order-approval", module_group: "purchase", module_code: "wo_approval", module_name: "Work Order Approval", route: "/approvals/work-orders", sort_order: 42 });
+      moduleRows.sort((first, second) => first.sort_order - second.sort_order);
+    }
     if (groupCode === "store_management" && (globalAccess || (hasEnabledModule(access, "procurement_goods_receipts") && can(permissions, "procurement_goods_receipts", "view"))) && !moduleRows.some((page) => page.route === "/store/goods-receipts")) {
       moduleRows.push({ id: "store-goods-receipts", module_group: "store_management", module_code: "procurement_goods_receipts", module_name: "Purchase Order Tracking", route: "/store/goods-receipts", sort_order: 7 });
       moduleRows.sort((first, second) => first.sort_order - second.sort_order);
