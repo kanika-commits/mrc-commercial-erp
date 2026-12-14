@@ -6,7 +6,11 @@ const CANDIDATE_RUNS = ["run_RUNTIME_PAIR_20261202", "run_RUNTIME_E2E_G_20261204
 const PROTECTED_INVOICE_ID = "1ef78f2c-84f3-4b90-bf64-bd2564f32c0a";
 
 /** Read-only recovery evidence. It intentionally never changes markers or manifests. */
+import { requirePreviewTestControls } from "@/lib/previewTestControls";
+
 export async function GET(request: Request) {
+  const previewGuard = requirePreviewTestControls();
+  if (previewGuard) return previewGuard;
   try {
     const access = await requirePlatformOwner(request);
     if ("response" in access) return access.response;

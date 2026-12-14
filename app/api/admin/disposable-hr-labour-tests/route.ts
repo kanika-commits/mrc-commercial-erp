@@ -3,7 +3,11 @@ import { platformAdminClient, requirePlatformOwner } from "@/lib/serverPlatform"
 import { HR_LABOUR_DISPOSABLE_FLAG, startHrLabourTest } from "@/lib/disposableHrLabourCleanup.server";
 import { recordDisposableUserRecords } from "@/lib/disposableHrLabourUserTracking.server";
 
+import { requirePreviewTestControls } from "@/lib/previewTestControls";
+
 export async function POST(request: Request) {
+  const previewGuard = requirePreviewTestControls();
+  if (previewGuard) return previewGuard;
   try {
     const access = await requirePlatformOwner(request);
     if ("response" in access) return access.response;
@@ -46,6 +50,8 @@ export async function POST(request: Request) {
 }
 
 export async function GET(request: Request) {
+  const previewGuard = requirePreviewTestControls();
+  if (previewGuard) return previewGuard;
   try {
     const access = await requirePlatformOwner(request);
     if ("response" in access) return access.response;

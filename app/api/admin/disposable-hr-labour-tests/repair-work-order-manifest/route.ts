@@ -11,7 +11,11 @@ function fail(message: string, status = 409) {
   return NextResponse.json({ error: message }, { status });
 }
 
+import { requirePreviewTestControls } from "@/lib/previewTestControls";
+
 export async function POST(request: Request) {
+  const previewGuard = requirePreviewTestControls();
+  if (previewGuard) return previewGuard;
   try {
     const access = await requirePlatformOwner(request);
     if ("response" in access) return access.response;

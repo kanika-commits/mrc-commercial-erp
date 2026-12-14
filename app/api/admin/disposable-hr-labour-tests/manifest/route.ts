@@ -6,7 +6,11 @@ import { loadDisposableUserRecords } from "@/lib/disposableHrLabourUserTracking.
  * Read-only inspection for the exact disposable HR/Labour run manifest.
  * This intentionally exposes no mutation controls and never changes run state.
  */
+import { requirePreviewTestControls } from "@/lib/previewTestControls";
+
 export async function GET(request: Request) {
+  const previewGuard = requirePreviewTestControls();
+  if (previewGuard) return previewGuard;
   try {
     const access = await requirePlatformOwner(request);
     if ("response" in access) return access.response;

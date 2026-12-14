@@ -14,7 +14,11 @@ const EXPECTED_PROCUREMENT_RECORDS = [
  * Clone-only repair for a stale disposable organization marker. This creates
  * only the missing tracker parent; business rows are never touched here.
  */
+import { requirePreviewTestControls } from "@/lib/previewTestControls";
+
 export async function POST(request: Request) {
+  const previewGuard = requirePreviewTestControls();
+  if (previewGuard) return previewGuard;
   const startedAt = Date.now();
   const stage = (name: string) => console.error(`[g-reconcile] ${name} +${Date.now() - startedAt}ms`);
   try {

@@ -16,6 +16,7 @@ import {
   recordDisposableUserRecords,
 } from "@/lib/disposableHrLabourUserTracking.server";
 import { startHrLabourTest } from "@/lib/disposableHrLabourCleanup.server";
+import { previewTestControlsEnabled } from "@/lib/previewTestControls";
 
 type RoleRow = {
   user_id: string;
@@ -63,6 +64,9 @@ export async function POST(request: Request) {
 
     const disposableRunId = disposable_run_id ? String(disposable_run_id).trim() : null;
     const disposableOrganizationId = disposable_organization_id ? String(disposable_organization_id).trim() : null;
+    if ((disposableRunId || disposableOrganizationId) && !previewTestControlsEnabled()) {
+      return NextResponse.json({ error: "Clone Preview test controls are disabled in this environment." }, { status: 404 });
+    }
     if (Boolean(disposableRunId) !== Boolean(disposableOrganizationId)) {
       return NextResponse.json({ error: "disposable_run_id and disposable_organization_id must be supplied together." }, { status: 400 });
     }

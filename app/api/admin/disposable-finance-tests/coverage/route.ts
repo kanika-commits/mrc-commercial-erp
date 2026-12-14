@@ -8,7 +8,11 @@ const RUNS = [
 
 const FINANCE_TABLES = ["invoices", "invoice_documents", "payments", "payment_documents", "ra_bills", "ra_bill_documents", "ra_bill_rejections", "debit_notes", "debit_note_documents", "debit_note_rejections", "credit_notes", "credit_note_documents", "credit_note_rejections", "credit_note_audit"] as const;
 
+import { requirePreviewTestControls } from "@/lib/previewTestControls";
+
 export async function GET(request: Request) {
+  const previewGuard = requirePreviewTestControls();
+  if (previewGuard) return previewGuard;
   try {
     const access = await requirePlatformOwner(request);
     if ("response" in access) return access.response;

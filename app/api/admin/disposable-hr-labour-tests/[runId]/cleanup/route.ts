@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { platformAdminClient, requirePlatformOwner } from "@/lib/serverPlatform";
 import { executeHrLabourCleanup } from "@/lib/disposableHrLabourCleanup.server";
 
+import { requirePreviewTestControls } from "@/lib/previewTestControls";
+
 export async function POST(request: Request, context: { params: Promise<{ runId: string }> }) {
+  const previewGuard = requirePreviewTestControls();
+  if (previewGuard) return previewGuard;
   try {
     const access = await requirePlatformOwner(request);
     if ("response" in access) return access.response;

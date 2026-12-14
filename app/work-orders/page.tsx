@@ -6,6 +6,7 @@ import {
   Eye,
   ExternalLink,
   FileText,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -95,6 +96,9 @@ function workOrderViewHref(wo: Pick<WorkOrder, "id" | "approval_status" | "creat
   const approvalStatus = String(wo.approval_status || "").trim().toLowerCase();
   if (approvalStatus === "draft" && wo.creation_request_id) return `/work-orders/drafts/${wo.id}`;
   return pilotOnly ? `/work-orders/${wo.id}?from=forms-work-orders` : `/work-orders/${wo.id}`;
+}
+function workOrderEditHref(wo: Pick<WorkOrder, "id">) {
+  return `/work-orders/new/structured?draft=${encodeURIComponent(wo.id)}`;
 }
 type SortDirection = "asc" | "desc";
 
@@ -377,6 +381,7 @@ export function WorkOrdersPage({ pilotOnly = false }: { pilotOnly?: boolean }) {
   const [deleteWorkOrder, setDeleteWorkOrder] = useState<WorkOrder | null>(null);
   const [deletionReason, setDeletionReason] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const canEdit = can(access?.permissions || [], "work_orders", "edit");
   const [pageIndex, setPageIndex] = useState(0);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const hasLoadedRef = useRef(false);
@@ -1158,6 +1163,18 @@ export function WorkOrdersPage({ pilotOnly = false }: { pilotOnly?: boolean }) {
                         >
                           <Eye className="h-4 w-4" />
                         </Link>
+
+                        {pilotOnly && String(wo.approval_status || "").toLowerCase() === "sent_back" && canEdit && (
+                          <Link
+                            href={workOrderEditHref(wo)}
+                            className="inline-flex items-center gap-1 rounded border border-amber-300 px-2.5 py-1.5 text-xs font-semibold text-amber-800 transition hover:bg-amber-50"
+                            title="Edit and Resubmit"
+                            aria-label={`Edit and Resubmit ${wo.wo_number || "Work Order"}`}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            Edit and Resubmit
+                          </Link>
+                        )}
 
                         {canDelete && (
                           <button

@@ -6,7 +6,11 @@ import { loadDisposableProcurementCleanupSnapshot } from "@/lib/disposableProcur
 const ORG = "d680fe7c-091f-4c3a-aa3f-4a1dd6afa145";
 const RUN = "run_RUNTIME_E2E_G_20261204_1045";
 
+import { requirePreviewTestControls } from "@/lib/previewTestControls";
+
 export async function POST(request: Request) {
+  const previewGuard = requirePreviewTestControls();
+  if (previewGuard) return previewGuard;
   try {
     const access = await requirePlatformOwner(request);
     if ("response" in access) return access.response;

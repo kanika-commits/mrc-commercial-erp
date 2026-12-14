@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { requirePlatformOwner, platformAdminClient } from "@/lib/serverPlatform";
 import { executeGRABillRecovery, loadGRABillRecoveryPlan } from "@/lib/disposableGRABillRecovery.server";
 
+import { requirePreviewTestControls } from "@/lib/previewTestControls";
+
 export async function POST(request: Request) {
+  const previewGuard = requirePreviewTestControls();
+  if (previewGuard) return previewGuard;
   try {
     const access = await requirePlatformOwner(request);
     if ("response" in access) return access.response;

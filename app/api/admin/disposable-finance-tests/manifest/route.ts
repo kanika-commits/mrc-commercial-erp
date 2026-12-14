@@ -11,7 +11,11 @@ const RUNS = new Map([
   ["run_RUNTIME_PAIR_H_20261202:ce071cb0-ccb4-434b-9c56-6009b4945365", "H"],
 ]);
 
+import { requirePreviewTestControls } from "@/lib/previewTestControls";
+
 export async function GET(request: Request) {
+  const previewGuard = requirePreviewTestControls();
+  if (previewGuard) return previewGuard;
   try {
     const access = await requirePlatformOwner(request);
     if ("response" in access) return access.response;
