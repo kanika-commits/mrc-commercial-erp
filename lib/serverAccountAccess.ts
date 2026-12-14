@@ -283,6 +283,22 @@ export async function loadActiveAccountContext(
     });
   });
 
+  // A tenant Super Admin inherits the established action policy for every
+  // module currently enabled for this organization. This is derived on every
+  // access response, so later Platform Owner changes take effect immediately
+  // without a one-time permission grant or a wildcard/global permission.
+  if (organizationId && isOrganizationAdmin) {
+    for (const moduleCode of enabledModules) {
+      for (const actionCode of availableActionsForModule(moduleCode)) {
+        permissionMap.set(`${moduleCode}:${actionCode}`, {
+          module_code: moduleCode,
+          action_code: actionCode,
+          allowed: true,
+        });
+      }
+    }
+  }
+
   // Selected-organization Platform Owner access is derived from the active
   // entitlement, not persisted as tenant permissions. Keep the account
   // organization-scoped so downstream queries still receive organization

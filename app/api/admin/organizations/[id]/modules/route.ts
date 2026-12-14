@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { platformAdminClient, requirePlatformOwner } from "@/lib/serverPlatform";
 import { CANONICAL_CUSTOMER_MODULE_CODES, CLONE_RUNTIME_TEST_MODULES, CLONE_RUNTIME_TEST_ORGANIZATION_CODE, CLONE_RUNTIME_TEST_PROCUREMENT_ORGANIZATION_CODE, CLONE_RUNTIME_TEST_PROCUREMENT_MODULES, MODULE_PARENT_CODES, PLATFORM_CONTROL_PLANE_MODULES, REPOSITORY_MODULE_PAGES, SHARED_MASTER_PARENT_CODES, platformModuleReadiness } from "@/lib/platformModuleReadiness";
 import { DEFAULT_MODULE_NAVIGATION } from "@/lib/defaultModuleNavigation";
-import { ensureOrganizationSuperAdminModulePermissions } from "@/lib/organizationSuperAdminPermissions";
+import { previewTestControlsEnabled } from "@/lib/previewTestControls";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -112,8 +112,8 @@ export async function GET(request: Request, { params }: Params) {
         enabled: assigned.get(module.module_code) === true,
         ...readiness,
         assignmentSupported: isActiveCatalogModule || isControlPlaneModule || isSourceBackedCloneModule,
-        testOnlyAssignable,
-        testOnlyAssignment: testOnlyAssignable && assigned.get(module.module_code) === true,
+        testOnlyAssignable: previewTestControlsEnabled() && testOnlyAssignable,
+        testOnlyAssignment: previewTestControlsEnabled() && testOnlyAssignable && assigned.get(module.module_code) === true,
       };
     });
     return NextResponse.json({ organization: organizationResult.data, modules });
@@ -129,12 +129,16 @@ export async function PUT(request: Request, { params }: Params) {
 
     const { id: organizationId } = await params;
     const payload = await request.json().catch(() => ({}));
+    if (payload.runtime_test === true && !previewTestControlsEnabled()) {
+      return NextResponse.json({ error: "Clone Preview test controls are disabled in this environment." }, { status: 404 });
+    }
     const moduleCode = String(payload.module_code || "").trim();
     const enabled = payload.enabled === true;
     if (!moduleCode || typeof payload.enabled !== "boolean") {
       return NextResponse.json({ error: "module_code and enabled are required." }, { status: 400 });
     }
-    if (!CANONICAL_CUSTOMER_MODULE_CODES.has(moduleCode) && !MODULE_PARENT_CODES[moduleCode]) {
+    const isControlPlaneModule = PLATFORM_CONTROL_PLANE_MODULES.some((module) => module.module_code === moduleCode);
+    if (!CANONICAL_CUSTOMER_MODULE_CODES.has(moduleCode) && !MODULE_PARENT_CODES[moduleCode] && !isControlPlaneModule) {
       return NextResponse.json({ error: `Module is outside the canonical customer-module inventory: ${moduleCode}.` }, { status: 409 });
     }
     const requestedActions = payload.action_codes === undefined
@@ -156,7 +160,6 @@ export async function PUT(request: Request, { params }: Params) {
     // These tenant-control-plane modules are source-backed and intentionally
     // available even when an older TEST catalog seed predates their catalog
     // rows. Business modules still require an active erp_modules row.
-    const isControlPlaneModule = PLATFORM_CONTROL_PLANE_MODULES.some((module) => module.module_code === moduleCode);
     const isSourceBackedDisposableModule = moduleCode === "procurement_site_contact_master";
     const isSourceBackedAssignableModule = SOURCE_BACKED_ASSIGNABLE_MODULES.has(moduleCode);
     const isSourceBackedCloneModule = moduleCode === "labour_wages"
@@ -178,9 +181,6 @@ export async function PUT(request: Request, { params }: Params) {
       { onConflict: "organization_id,module_code" },
     ).select("module_code,enabled").single();
     if (result.error) throw result.error;
-    if (enabled) {
-      await ensureOrganizationSuperAdminModulePermissions(admin, organizationId, moduleCode, requestedActions);
-    }
     return NextResponse.json({ module: result.data, ready: readiness.ready, testOnly: isCloneRuntimeTestAssignment || isDisposableTestAssignment });
   } catch (error: any) {
     return NextResponse.json({ error: error?.message || "Could not update organization module." }, { status: 500 });
