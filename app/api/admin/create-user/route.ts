@@ -220,7 +220,6 @@ export async function POST(request: Request) {
         authUserId: user.id,
       });
     }
-
     const { error: profileError } = await adminSupabase
       .from("profiles")
       .upsert({

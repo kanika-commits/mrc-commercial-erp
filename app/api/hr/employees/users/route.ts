@@ -23,7 +23,7 @@ export async function GET(request: Request) {
 
     const { data: employee, error: employeeError } = await admin
       .from("hr_employees")
-      .select("id, organization_id, company_id, site_id")
+      .select("id, organization_id, company_id, site_id, user_id")
       .eq("id", employeeId)
       .eq("organization_id", tenant.organizationId)
       .neq("status", "deleted")
@@ -53,17 +53,27 @@ export async function GET(request: Request) {
       new Set((accessRows || []).map((row) => row.user_id).filter(Boolean)),
     ) as string[];
 
+    if (employee.user_id && !userIds.includes(employee.user_id)) {
+      userIds.push(employee.user_id);
+    }
+
     if (userIds.length === 0) {
       return NextResponse.json({ users: [] });
     }
 
-    const [profiles, userRoles, roles] = await Promise.all([
+    const [profiles, linkedEmployees, userRoles, roles] = await Promise.all([
       admin
         .from("profiles")
         .select("id, email, full_name, status")
         .in("id", userIds)
-        .eq("status", "active")
+        .or(`status.eq.active,id.eq.${employee.user_id || "00000000-0000-0000-0000-000000000000"}`)
         .order("email", { ascending: true }),
+      admin
+        .from("hr_employees")
+        .select("id, user_id")
+        .eq("organization_id", employee.organization_id)
+        .neq("status", "deleted")
+        .not("user_id", "is", null),
       admin
         .from("user_roles")
         .select("user_id, role_id")
@@ -75,9 +85,15 @@ export async function GET(request: Request) {
     ]);
 
     if (profiles.error) throw profiles.error;
+    if (linkedEmployees.error) throw linkedEmployees.error;
     if (userRoles.error) throw userRoles.error;
     if (roles.error) throw roles.error;
 
+    const linkedEmployeeByUserId = new Map(
+      (linkedEmployees.data || [])
+        .filter((row) => row.user_id)
+        .map((row) => [row.user_id as string, row.id as string]),
+    );
     const roleSummaryByUserId = new Map<string, string>();
     const roleById = new Map(
       (roles.data || []).map((role: any) => [role.id, role]),
@@ -93,7 +109,7 @@ export async function GET(request: Request) {
     return NextResponse.json({
       users: (profiles.data || []).map((profile) => ({
         ...profile,
-        linked_employee_id: null,
+        linked_employee_id: linkedEmployeeByUserId.get(profile.id) || null,
         role_summary: roleSummaryByUserId.get(profile.id) || null,
       })),
     });

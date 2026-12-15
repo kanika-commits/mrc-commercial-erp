@@ -286,7 +286,6 @@ export default function NewUserPage() {
         onChange={setLinkedEmployeeId}
         search={employeeSearch}
         onSearchChange={setEmployeeSearch}
-        required={false}
         disabled={saving}
       />
 
