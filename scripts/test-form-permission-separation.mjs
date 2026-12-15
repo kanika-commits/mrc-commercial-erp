@@ -33,6 +33,11 @@ assert.doesNotMatch(migration, /office@mrcgroup\.in/i);
 assert.ok(supporting.some((source) => source.includes('"work_order_forms"')));
 assert.ok(supporting.some((source) => source.includes('"ra_bill_forms"')));
 assert.match(read("app/work-orders/new/structured/page.tsx"), /x-form-surface.*work_order_forms/);
+assert.match(read("app/work-orders/page.tsx"), /accessLoading/);
+assert.match(read("app/work-orders/page.tsx"), /canAddForm/);
+assert.match(read("app/work-orders/new/structured/page.tsx"), /Checking access/);
+assert.match(read("app/work-orders/new/structured/page.tsx"), /!draftId && !revisionId && !canAddForm/);
+assert.match(read("app/work-orders/new/structured/page.tsx"), /accessLoading \|\| !access/);
 assert.match(read("app/forms/pilot/ra-bills/new/page.tsx"), /x-form-surface.*ra_bill_forms/);
 
 console.log("Form permission resources and scoped migration wiring are present.");

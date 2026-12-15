@@ -6,6 +6,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiFetch } from "@/components/hr/hrClient";
+import { useAccessContext } from "@/components/AccessContext";
+import { can } from "@/lib/accessControl";
 import { supabase } from "@/lib/supabase";
 import { getWorkOrderPilotDraft, setWorkOrderPilotDraft } from "@/lib/workOrderPilotDraft.client";
 import { matchSavedTermsTemplateId, mergeWorkOrderDraftLookupOptions, readSavedTermsClauses, readWorkOrderDraftSelections } from "@/lib/workOrderDraftSelections";
@@ -32,6 +34,8 @@ export default function NewWorkOrderPage() {
   const draftId = searchParams.get("draft");
   const revisionId = searchParams.get("revision");
   const revisionWorkOrderId = searchParams.get("work_order");
+  const { access, loading: accessLoading } = useAccessContext();
+  const canAddForm = Boolean(access) && can(access?.permissions || [], "work_order_forms", "add");
   const returningFromPreview = searchParams.get("from") === "preview";
   const preservedPreviewDraft = returningFromPreview ? getWorkOrderPilotDraft() : null;
   const [lookups, setLookups] = useState<any>({ companies: [], sites: [], vendors: [], items: [], letterheads: [], terms_templates: [], gst_billing_masters: [], billing_addresses: [], delivery_locations: [], site_contacts: [] });
@@ -115,6 +119,7 @@ export default function NewWorkOrderPage() {
   }, [revisionId, revisionWorkOrderId]);
 
   useEffect(() => {
+    if (accessLoading || !access || (!draftId && !revisionId && !canAddForm)) return;
     let cancelled = false;
     if (lookupRetry > 0) {
       lookupDataRef.current = null;
@@ -140,7 +145,7 @@ export default function NewWorkOrderPage() {
       if (!cancelled) setLookupLoading(false);
     });
     return () => { cancelled = true; };
-  }, [lookupRetry]);
+  }, [accessLoading, access, canAddForm, draftId, revisionId, lookupRetry]);
 
   useEffect(() => {
     if (!draftId) return;
@@ -462,6 +467,8 @@ export default function NewWorkOrderPage() {
     }
   }
 
+  if (accessLoading) return <section className="mx-auto max-w-3xl rounded-2xl border bg-white p-6"><p className="text-xs font-semibold uppercase tracking-widest text-sky-700">Work Order Forms</p><h1 className="mt-2 text-2xl font-bold">Checking access</h1><p className="mt-2 text-sm text-slate-600">Checking your Work Order Forms permissions…</p></section>;
+  if (!access || (!draftId && !revisionId && !canAddForm)) return <section className="mx-auto max-w-3xl rounded-2xl border border-red-200 bg-red-50 p-6"><p className="text-xs font-semibold uppercase tracking-widest text-red-700">Work Order Forms</p><h1 className="mt-2 text-2xl font-bold text-red-950">Access Denied</h1><p className="mt-2 text-sm text-red-800">You need Work Order Forms add permission to create a new Work Order.</p><Link href="/forms/work-orders" className="mt-4 inline-block rounded-xl border border-red-300 bg-white px-4 py-2 text-sm font-semibold">Back to Work Order Forms</Link></section>;
   if (revisionId && revisionHydration !== "ready") return <section className="mx-auto max-w-3xl space-y-6"><header className="rounded-2xl border bg-white p-6"><p className="text-xs font-semibold uppercase tracking-widest text-sky-700">Work Orders</p><h1 className="mt-2 text-2xl font-bold">{revisionHydration === "error" ? "Unable to load revision" : "Loading revision"}</h1><p className="mt-2 text-sm text-slate-600">{revisionMessage || "Loading the saved revision before enabling the form…"}</p><Link href={revisionWorkOrderId ? `/work-orders/${revisionWorkOrderId}` : "/work-orders"} className="mt-4 inline-block rounded-xl border px-4 py-2 text-sm font-semibold">Back to Work Order</Link></header></section>;
   if (draftId && (draftError || draftSelectionError)) return <section className="mx-auto max-w-3xl space-y-6"><header ref={errorSummaryRef} tabIndex={-1} data-testid="work-order-draft-error-summary" className="rounded-2xl border border-red-200 bg-red-50 p-6 outline-none"><p className="text-xs font-semibold uppercase tracking-widest text-red-700">Work Orders</p><h1 className="mt-2 text-2xl font-bold text-red-950">Unable to load saved draft</h1><p role="alert" className="mt-2 text-sm text-red-800">{draftError || draftSelectionError}</p><p className="mt-2 text-sm text-red-800">Your saved values were not cleared. Return to the Forms register or ask an authorized administrator to review the draft’s organization, company, and site scope.</p><Link href="/forms/work-orders" className="mt-4 inline-block rounded-xl border border-red-300 bg-white px-4 py-2 text-sm font-semibold">Back to Work Order Forms</Link></header></section>;
   if (draftId && lookupError) return <section className="mx-auto max-w-3xl space-y-6"><header ref={errorSummaryRef} tabIndex={-1} data-testid="work-order-draft-error-summary" className="rounded-2xl border border-red-200 bg-red-50 p-6 outline-none"><p className="text-xs font-semibold uppercase tracking-widest text-red-700">Work Orders</p><h1 className="mt-2 text-2xl font-bold text-red-950">Authorized lookup data could not be loaded</h1><p role="alert" className="mt-2 text-sm text-red-800">{lookupError}</p><p className="mt-2 text-sm text-red-800">The saved draft is unchanged. Retry the authorized lookups or return to the Forms register; no selection has been cleared.</p><button type="button" className="mt-4 rounded-xl border border-red-300 bg-white px-4 py-2 text-sm font-semibold" onClick={() => setLookupRetry((value) => value + 1)}>Retry authorized lookups</button><Link href="/forms/work-orders" className="ml-3 inline-block rounded-xl border border-red-300 bg-white px-4 py-2 text-sm font-semibold">Back to Work Order Forms</Link></header></section>;
