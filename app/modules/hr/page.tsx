@@ -45,8 +45,10 @@ export default function HrLauncherPage() {
     if (!global && !hasEnabledModule(access, card.moduleCode)) return false;
     if (card.moduleCode === "labour_daily_submission" && !global && !can(permissions, "labour_daily_submission", "view")) return false;
     if (card.moduleCode !== "labour_daily_submission" && !global && !can(permissions, card.moduleCode, "view")) return false;
-    if (!isLabourRouteAllowedForAttendanceSystem(card.moduleCode, labourWorkflow)) return false;
-    if (!isLabourRouteAllowedForAttendanceSystem(card.href, labourWorkflow)) return false;
+    // Keep the authorized Attendance entry visible even before a site has a
+    // workflow selection; the page provides the configuration/read-only state.
+    if (card.moduleCode !== "labour_attendance" && !isLabourRouteAllowedForAttendanceSystem(card.moduleCode, labourWorkflow)) return false;
+    if (card.moduleCode !== "labour_attendance" && !isLabourRouteAllowedForAttendanceSystem(card.href, labourWorkflow)) return false;
     return true;
   });
   const directHrModules = visiblePrimaryModules.filter((card) => directHrModuleCodes.has(card.moduleCode));

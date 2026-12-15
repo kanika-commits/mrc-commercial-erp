@@ -82,17 +82,17 @@ describe("Stage 4F-9 read APIs", () => {
     expect(body.organizations).toEqual([]);
   });
 
-  it("keeps Platform Owner browser access in the global control plane on a tenant hostname", async () => {
+  it("resolves Platform Owner browser access into the explicit tenant context on a tenant hostname", async () => {
     const route = await import("../../app/api/admin/current-access/route.ts");
     state.roleCodes = ["platform_owner"];
     tables.roles = [{ id: "role-super", role_code: "platform_owner", status: "active" }];
     const response = await route.GET(request("/api/admin/current-access", "mrc.local"));
     const body = await response.json();
     expect(response.status).toBe(200);
-    expect(body.tenantContext.scope).toBe("platform");
-    expect(body.organizations).toEqual([]);
-    expect(body.enabledModules).toEqual([]);
-    expect(body.tenantContext.organizationId).toBeNull();
+    expect(body.tenantContext.scope).toBe("organization");
+    expect(body.organizations).toEqual(["org-a"]);
+    expect(body.enabledModules).toEqual(["companies", "sites"]);
+    expect(body.tenantContext.organizationId).toBe("org-a");
   });
 
   it("returns a professional denial for a true non-member", async () => {

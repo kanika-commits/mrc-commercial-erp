@@ -36,7 +36,11 @@ export async function assertRenderedWorkOrderPdf(pdfBytes: Buffer) {
     throw new Error("Work Order PDF generation returned an invalid PDF artifact.");
   }
   const pdf = await PDFDocument.load(pdfBytes);
-  if (pdf.getPageCount() < 1 || !pdfBytes.includes(Buffer.from("/Contents"))) {
+  const hasPageContent = pdf.getPages().some((page) => {
+    const contents = page.node.normalizedEntries().Contents;
+    return Boolean(contents && contents.size() > 0);
+  });
+  if (pdf.getPageCount() < 1 || !hasPageContent) {
     throw new Error("Work Order PDF generation returned an empty document.");
   }
   return pdfBytes;

@@ -1159,7 +1159,8 @@ export function WorkOrdersPage({ pilotOnly = false }: { pilotOnly?: boolean }) {
                         <Link
                           href={workOrderViewHref(wo, pilotOnly)}
                           className="inline-flex h-9 w-9 items-center justify-center border border-slate-200 text-slate-500 transition hover:bg-[#f6f3f5] hover:text-slate-950"
-                          title="View"
+                          title={String(wo.approval_status || "").toLowerCase() === "draft" && wo.creation_request_id ? "View draft" : "View"}
+                          aria-label={String(wo.approval_status || "").toLowerCase() === "draft" && wo.creation_request_id ? "View draft" : "View"}
                         >
                           <Eye className="h-4 w-4" />
                         </Link>

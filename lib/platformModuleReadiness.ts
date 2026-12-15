@@ -81,6 +81,7 @@ export const REPOSITORY_MODULE_PAGES = [
 // control plane and are deliberately not counted as additional modules.
 export const CANONICAL_CUSTOMER_MODULE_CODES = new Set([
   "dashboard", "reports", "companies", "sites", "users", "tenant_branding",
+  "roles", "permissions",
   "hr_employees", "hr_employee_document_import", "hr_audit", "reimbursements",
   "hr_attendance", "hr_attendance_register", "hr_attendance_approval", "hr_salary",
   "labour_workspace", "labour_workers", "labour_attendance", "labour_daily_submission",

@@ -73,7 +73,15 @@ export default function WorkOrderDraftDetailPage() {
   }, [loadDraft]);
 
   useEffect(() => loadPage(), [loadPage]);
-  useEffect(() => { void loadPdf(); return () => { pdfRequestRef.current?.abort(); if (pdfUrlRef.current) URL.revokeObjectURL(pdfUrlRef.current); }; }, [loadPdf]);
+  useEffect(() => {
+    void loadPdf();
+    return () => {
+      const activeRequest = pdfRequestRef.current;
+      pdfRequestRef.current = null;
+      activeRequest?.abort();
+      if (pdfUrlRef.current) URL.revokeObjectURL(pdfUrlRef.current);
+    };
+  }, [loadPdf]);
 
   const title = displayValue(draft?.wo_number, draft?.work_order_number) || "Work Order Draft";
   const vendor = displayValue(draft?.vendor_snapshot?.vendor_name, draft?.vendor_name, draft?.vendors?.vendor_name);

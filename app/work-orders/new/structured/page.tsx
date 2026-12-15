@@ -231,7 +231,14 @@ export default function NewWorkOrderPage() {
   }, [draftId, form.company_id, form.site_id, numberEdited]);
 
   useEffect(() => {
-    if (revisionId || !form.vendor_id || !form.company_id || !form.site_id || !form.wo_type) {
+    // Availability prevents duplicate new Work Orders. A saved draft already
+    // owns its creation request and must not be blocked by a second lookup
+    // while it is being edited or previewed.
+    if (revisionId || draftId) {
+      setAvailability({ state: draftId && !revisionId ? "available" : "idle", message: "" });
+      return;
+    }
+    if (!form.vendor_id || !form.company_id || !form.site_id || !form.wo_type) {
       setAvailability({ state: "idle", message: "" });
       return;
     }

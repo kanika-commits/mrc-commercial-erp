@@ -10,8 +10,11 @@ assert.match(route, /from\("organization_modules"\)\.upsert/);
 assert.match(route, /eq\("organization_id", organizationId\)/);
 assert.match(route, /select\("module_code,enabled"\)\.single/);
 assert.match(route, /organizationId/);
+assert.match(route, /CANONICAL_CUSTOMER_MODULE_CODES\.has\(moduleCode\)/);
+assert.match(fs.readFileSync("lib/platformModuleReadiness.ts", "utf8"), /"roles", "permissions"/);
 assert.match(page, /method: "PUT"/);
-assert.match(page, /result\?\.module\?\.enabled === true/);
+assert.match(page, /const refreshed = await apiFetch\(`\/api\/admin\/organizations\/\$\{organizationId\}\/modules`\)/);
+assert.match(page, /refreshed\?\.modules\?\.some/);
 assert.match(page, /setModuleMessage\(reason\?\.message/);
 
 const accountAccess = fs.readFileSync("lib/serverAccountAccess.ts", "utf8");

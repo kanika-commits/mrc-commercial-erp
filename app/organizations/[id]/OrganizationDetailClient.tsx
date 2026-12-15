@@ -79,12 +79,16 @@ export default function OrganizationDetailClient({ organizationId }: { organizat
           ...(["ra_bills", "labour_wages"].includes(module.module_code) && !module.enabled ? { action_codes: ["view"] } : {}),
         }),
       });
-      setModuleData((current: any) => current ? {
-        ...current,
-        modules: current.modules.map((item: any) => item.module_code === module.module_code
-          ? { ...item, enabled: result?.module?.enabled === true, testOnlyAssignment: result?.testOnly === true }
-          : item),
-      } : current);
+      // Re-read the authoritative inventory after the write. The PUT response
+      // confirms the saved row, while the GET also refreshes readiness and
+      // assignment presentation so the button cannot remain stale after an
+      // enable/disable round trip.
+      const refreshed = await apiFetch(`/api/admin/organizations/${organizationId}/modules`);
+      setModuleData(refreshed);
+      if (refreshed?.modules?.some((item: any) =>
+        item.module_code === module.module_code && item.enabled === (result?.module?.enabled === true))) {
+        setModuleMessage("");
+      }
     } catch (reason: any) {
       setModuleMessage(reason?.message || "Could not update module availability.");
     } finally {

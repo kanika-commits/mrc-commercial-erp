@@ -87,7 +87,8 @@ describe("tenant module visibility contract", () => {
     expect(administration).toContain('const isGlobalPlatformOwner = isPlatformOwner && access?.tenantContext?.scope !== "organization";');
     expect(administration).toContain("isGlobalPlatformOwner");
     expect(administration).toContain("visibleCards.length === 0 && !isPlatformOwner");
-    expect(shell).toContain('access?.tenantContext?.scope !== "organization"');
+    expect(shell).toContain('const tenantScoped = access?.tenantContext?.scope === "organization";');
+    expect(shell).toContain('const globalAccess = hasGlobalAccess(access) && !tenantScoped;');
     expect(shell).toContain("PLATFORM_OWNER_DESTINATIONS");
     expect(administration).toContain("PLATFORM_OWNER_DESTINATIONS");
     expect(branding).toContain('access?.roleCodes?.includes("platform_owner") === true');

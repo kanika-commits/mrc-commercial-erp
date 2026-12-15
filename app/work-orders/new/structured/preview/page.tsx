@@ -37,7 +37,14 @@ export default function WorkOrderPilotPreviewPage() {
   }, [draft?.previewUrl]);
 
   useEffect(() => {
-    if (revisionId || !draft?.payload?.vendor_id || !draft?.payload?.wo_type) {
+    // The availability guard applies to new Work Orders. A saved draft has
+    // already reserved its creation request, so avoid a duplicate network
+    // check while previewing or submitting that draft.
+    if (revisionId || draftId) {
+      setAvailability({ state: draftId && !revisionId ? "available" : "idle", message: "" });
+      return;
+    }
+    if (!draft?.payload?.vendor_id || !draft?.payload?.wo_type) {
       setAvailability({ state: "idle", message: "" });
       return;
     }

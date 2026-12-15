@@ -196,8 +196,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const navLeaf = useCallback(
     (label: string, moduleCode: string, fallbackHref: string): SidebarLeaf | null => {
       if (!canViewModule(moduleCode)) return null;
-      if (!isLabourRouteAllowedForAttendanceSystem(moduleCode, labourWorkflow)) return null;
-      if (!isLabourRouteAllowedForAttendanceSystem(fallbackHref, labourWorkflow)) return null;
+      // Labour Attendance is the entry point that explains/configures the
+      // selected site's attendance workflow. Do not hide it merely because a
+      // site is unconfigured or currently uses the alternate Site-In flow;
+      // authorization and the organization entitlement still gate access.
+      if (moduleCode !== "labour_attendance" && !isLabourRouteAllowedForAttendanceSystem(moduleCode, labourWorkflow)) return null;
+      if (moduleCode !== "labour_attendance" && !isLabourRouteAllowedForAttendanceSystem(fallbackHref, labourWorkflow)) return null;
       return {
         type: "leaf",
         label,
