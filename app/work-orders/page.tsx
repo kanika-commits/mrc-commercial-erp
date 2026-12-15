@@ -346,7 +346,7 @@ function FilterGroup({
 }
 
 export function WorkOrdersPage({ pilotOnly = false }: { pilotOnly?: boolean }) {
-  const { access } = useAccessContext();
+  const { access, loading: accessLoading } = useAccessContext();
   const [workOrders, setWorkOrders] = useState<WorkOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -382,6 +382,7 @@ export function WorkOrdersPage({ pilotOnly = false }: { pilotOnly?: boolean }) {
   const [deletionReason, setDeletionReason] = useState("");
   const [deleting, setDeleting] = useState(false);
   const canEdit = can(access?.permissions || [], "work_orders", "edit");
+  const canAddForm = !pilotOnly || (!accessLoading && Boolean(access) && can(access?.permissions || [], "work_order_forms", "add"));
   const [pageIndex, setPageIndex] = useState(0);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const hasLoadedRef = useRef(false);
@@ -777,13 +778,13 @@ export function WorkOrdersPage({ pilotOnly = false }: { pilotOnly?: boolean }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-4">
-          <Link
+          {canAddForm && <Link
             href={pilotOnly ? "/work-orders/new/structured" : "/work-orders/new"}
             className="inline-flex items-center gap-2 bg-[#00658b] px-6 py-3 text-sm font-bold text-white transition hover:bg-[#005174]"
           >
             <Plus className="h-4 w-4" />
             {pilotOnly ? "New Work Order PDF Pilot" : "New Work Order"}
-          </Link>
+          </Link>}
         </div>
       </section>
 
