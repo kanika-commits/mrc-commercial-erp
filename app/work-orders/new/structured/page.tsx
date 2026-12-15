@@ -20,7 +20,7 @@ const REQUEST_TIMEOUT_MS = 30_000;
 function requestWithTimeout(path: string, label: string, init: RequestInit = {}) {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-  return apiFetch(path, { ...init, signal: controller.signal }).catch((error: any) => {
+  return apiFetch(path, { ...init, headers: { ...(init.headers || {}), "x-form-surface": "work_order_forms" }, signal: controller.signal }).catch((error: any) => {
     if (error?.name === "AbortError") throw new Error(`${label} timed out. Please try again.`);
     throw error;
   }).finally(() => window.clearTimeout(timer));

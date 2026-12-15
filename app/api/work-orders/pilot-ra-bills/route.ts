@@ -58,7 +58,7 @@ async function pilotOrder(admin: any, id: string, scope: string[] | null) {
 
 export async function GET(request: Request) {
   try {
-    const auth = await requirePermission(request, "work_orders", "view"); if ("response" in auth) return auth.response;
+    const auth = await requirePermission(request, request.headers.get("x-form-surface") === "ra_bill_forms" ? "ra_bill_forms" : "work_orders", "view"); if ("response" in auth) return auth.response;
     const admin = db(); const scope = await loadActorOrganizationScope(admin, auth);
     const view = new URL(request.url).searchParams.get("view");
     if (view === "deletion_pending") {
@@ -138,7 +138,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const auth = await requirePermission(request, "work_orders", "edit"); if ("response" in auth) return auth.response;
+    const auth = await requirePermission(request, request.headers.get("x-form-surface") === "ra_bill_forms" ? "ra_bill_forms" : "work_orders", "edit"); if ("response" in auth) return auth.response;
     const body = await request.json(); const admin = db(); const scope = await loadActorOrganizationScope(admin, auth); const order = await pilotOrder(admin, String(body.work_order_id || ""), scope);
     if (!order) return NextResponse.json({ error: "Only an approved Pilot Work Order in your authorized scope may be billed." }, { status: 404 });
     const priorQuery = admin.from("work_order_pilot_ra_bills").select("calculation_snapshot,revision_snapshot,work_order_pilot_ra_bill_items(*)").eq("work_order_id", order.id).eq("status", "approved").is("deleted_at", null).order("created_at", { ascending: false }).limit(1).maybeSingle(); const prior = await priorQuery; if (prior.error) throw prior.error;

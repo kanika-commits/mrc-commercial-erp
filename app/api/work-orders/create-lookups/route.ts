@@ -32,7 +32,7 @@ async function loadVendorContacts(admin: any, vendorIds: string[]) {
 
 export async function GET(request: Request) {
   try {
-    const auth = await requirePermission(request, "work_orders", "add");
+    const auth = await requirePermission(request, request.headers.get("x-form-surface") === "work_order_forms" ? "work_order_forms" : "work_orders", "add");
     if ("response" in auth) return auth.response;
     const admin = adminClient();
     const scoped = (query: any) => applyOrganizationAccess(query, auth);

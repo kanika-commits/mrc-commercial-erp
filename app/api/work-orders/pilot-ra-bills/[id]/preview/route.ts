@@ -10,7 +10,7 @@ const db = () => createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const auth = await requirePermission(request, "work_orders", "view");
+    const auth = await requirePermission(request, request.headers.get("x-form-surface") === "ra_bill_forms" ? "ra_bill_forms" : "work_orders", "view");
     if ("response" in auth) return auth.response;
     const admin = db();
     const scope = await loadActorOrganizationScope(admin, auth);

@@ -96,6 +96,7 @@ const MODULE_ACTIONS: Record<string, PermissionAction[]> = {
   procurement_purchase_queue: ["view", "take_up"],
 
   work_orders: ["view", "add", "edit", "delete", "export"],
+  work_order_forms: ["view", "add", "edit", "submit", "delete", "export"],
   wo_approval: ["view", "edit", "approve", "reject", "upload"],
   purchase_requisitions: ["view", "add", "edit", "delete", "submit", "export"],
   purchase_requisition_approval: ["view", "approve", "reject"],
@@ -110,6 +111,7 @@ const MODULE_ACTIONS: Record<string, PermissionAction[]> = {
   procurement_inventory: ["view", "add", "edit", "approve", "export"],
   procurement_material_approvals: ["view", "add", "edit", "delete", "upload"],
   ra_bills: ["view", "add", "delete"],
+  ra_bill_forms: ["view", "add", "edit", "submit", "delete", "export"],
   ra_approval: ["view", "approve", "reject"],
   invoices: ["view", "add", "delete"],
   itc_claims: ["view", "approve", "delete"],

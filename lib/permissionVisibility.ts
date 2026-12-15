@@ -83,6 +83,7 @@ const PERMISSION_PRESENTATION: Record<string, VisiblePermissionPresentation> = {
   dashboard: { visible_group: "Dashboard", visible_name: "Dashboard", visible_sort_order: 1 },
 
   ra_bills: { visible_group: "Project Management", visible_name: "RA Bills", visible_sort_order: 10 },
+  ra_bill_forms: { visible_group: "Project Management", visible_name: "RA Bill Forms", visible_sort_order: 11, permission_note: "Controls RA Bill Forms separately from RA Bills and approvals." },
   debit_notes: { visible_group: "Project Management", visible_name: "Debit Notes", visible_sort_order: 20 },
   credit_notes: { visible_group: "Project Management", visible_name: "Credit Notes", visible_sort_order: 21 },
   ra_approval: { visible_group: "Project Management", visible_name: "RA Bills / Debit Note Approvals", visible_sort_order: 30 },
@@ -100,6 +101,7 @@ const PERMISSION_PRESENTATION: Record<string, VisiblePermissionPresentation> = {
   procurement_letterhead_master: { visible_group: "Settings", visible_name: "Masters - Letterheads", visible_sort_order: 62, visible_actions: ["view", "add", "edit", "delete"] },
   procurement_po_terms_master: { visible_group: "Settings", visible_name: "Masters - PO Terms & Conditions", visible_sort_order: 63, visible_actions: ["view", "add", "edit"] },
   work_orders: { visible_group: "Purchase", visible_name: "Work Orders", visible_sort_order: 10 },
+  work_order_forms: { visible_group: "Purchase", visible_name: "Work Order Forms", visible_sort_order: 11, permission_note: "Controls Work Order Forms separately from Work Orders." },
   wo_approval: { visible_group: "Purchase", visible_name: "Work Order Approval", visible_sort_order: 20 },
 
   invoices: { visible_group: "Accounts / Finance", visible_name: "Invoices", visible_sort_order: 10 },

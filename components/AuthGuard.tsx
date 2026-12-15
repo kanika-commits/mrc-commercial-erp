@@ -288,6 +288,9 @@ function hasRouteAccess(
     return can(access.permissions, "procurement_items", "view");
   }
 
+  if (pathname === "/forms/work-orders" || pathname.startsWith("/forms/work-orders/")) return can(access.permissions, "work_order_forms", actionForPath(pathname));
+  if (pathname === "/forms/pilot/ra-bills" || pathname.startsWith("/forms/pilot/ra-bills/")) return can(access.permissions, "ra_bill_forms", actionForPath(pathname));
+
   if (pathname.startsWith("/settings")) {
     return settingsRouteAccess(pathname, access) ?? hasSettingsViewAccess(access);
   }

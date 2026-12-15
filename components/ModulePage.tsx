@@ -270,7 +270,7 @@ export default function ModulePage({
       });
       moduleRows.sort((first, second) => first.sort_order - second.sort_order);
     }
-    if (groupCode === "purchase" && (globalAccess || can(permissions, "work_orders", "add")) && !moduleRows.some((page) => page.route === "/forms/work-orders")) {
+    if (groupCode === "purchase" && (globalAccess || can(permissions, "work_order_forms", "view")) && !moduleRows.some((page) => page.route === "/forms/work-orders")) {
       moduleRows.push({
         id: "purchase-work-order-forms",
         module_group: "purchase",
@@ -299,7 +299,7 @@ export default function ModulePage({
     if (groupCode === "project_management") {
       moduleRows = moduleRows.filter((page) => page.route !== "/forms/pilot/ra-bills" && page.module_name !== "RA Bills (Pilot)");
     }
-    if (groupCode === "project_management" && (globalAccess || can(permissions, "ra_bills", "add")) && !moduleRows.some((page) => page.route === "/forms/pilot/ra-bills")) {
+    if (groupCode === "project_management" && (globalAccess || can(permissions, "ra_bill_forms", "view")) && !moduleRows.some((page) => page.route === "/forms/pilot/ra-bills")) {
       moduleRows.push({ id: "project-ra-bill-create", module_group: "project_management", module_code: "ra_bills", module_name: "RA Bills Form", route: "/forms/pilot/ra-bills", sort_order: 3.5 });
       moduleRows.sort((first, second) => first.sort_order - second.sort_order);
     }

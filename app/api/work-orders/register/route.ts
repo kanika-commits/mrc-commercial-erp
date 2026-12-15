@@ -799,7 +799,8 @@ async function loadPageRows({
 
 export async function GET(request: Request) {
   try {
-    const auth = await requirePermission(request, "work_orders", "view");
+    const formsView = new URL(request.url).searchParams.get("forms_view") === "1";
+    const auth = await requirePermission(request, formsView ? "work_order_forms" : "work_orders", "view");
 
     if ("response" in auth) {
       return auth.response;

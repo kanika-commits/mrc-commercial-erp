@@ -97,7 +97,7 @@ async function loadAccessibleWorkOrders(
 
 export async function GET(request: Request) {
   try {
-    const auth = await requirePermission(request, "work_orders", "view");
+    const auth = await requirePermission(request, request.headers.get("x-form-surface") === "work_order_forms" ? "work_order_forms" : "work_orders", "view");
 
     if ("response" in auth) {
       return auth.response;
@@ -238,7 +238,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const auth = await requirePermission(request, "work_orders", "edit");
+    const auth = await requirePermission(request, request.headers.get("x-form-surface") === "work_order_forms" ? "work_order_forms" : "work_orders", "edit");
 
     if ("response" in auth) {
       return auth.response;
@@ -366,7 +366,7 @@ export async function POST(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    const auth = await requirePermission(request, "work_orders", "edit");
+    const auth = await requirePermission(request, request.headers.get("x-form-surface") === "work_order_forms" ? "work_order_forms" : "work_orders", "edit");
 
     if ("response" in auth) {
       return auth.response;

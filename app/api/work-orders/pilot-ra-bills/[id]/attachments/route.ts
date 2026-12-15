@@ -17,7 +17,7 @@ async function bill(admin: any, id: string, scope: string[] | null) {
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const auth = await requirePermission(request, "work_orders", "view"); if ("response" in auth) return auth.response;
+    const auth = await requirePermission(request, request.headers.get("x-form-surface") === "ra_bill_forms" ? "ra_bill_forms" : "work_orders", "view"); if ("response" in auth) return auth.response;
     const admin = db(); const scope = await loadActorOrganizationScope(admin, auth); const record = await bill(admin, (await params).id, scope);
     if (!record) return NextResponse.json({ error: "Pilot RA Bill not found." }, { status: 404 });
     const result = await admin.from("work_order_pilot_ra_bill_attachments").select("id,original_file_name,mime_type,size_bytes,sha256,status,created_at,submitted_at").eq("ra_bill_id", record.id).neq("status", "removed").order("created_at");
@@ -28,7 +28,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   let uploadedKey = "";
   try {
-    const auth = await requirePermission(request, "work_orders", "edit"); if ("response" in auth) return auth.response;
+    const auth = await requirePermission(request, request.headers.get("x-form-surface") === "ra_bill_forms" ? "ra_bill_forms" : "work_orders", "edit"); if ("response" in auth) return auth.response;
     const admin = db(); const scope = await loadActorOrganizationScope(admin, auth); const record = await bill(admin, (await params).id, scope);
     if (!record) return NextResponse.json({ error: "Pilot RA Bill not found." }, { status: 404 });
     if (!["draft", "sent_back"].includes(record.status)) return NextResponse.json({ error: "Attachments can only be changed while the Pilot RA Bill is editable." }, { status: 409 });
@@ -49,7 +49,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const auth = await requirePermission(request, "work_orders", "edit"); if ("response" in auth) return auth.response;
+    const auth = await requirePermission(request, request.headers.get("x-form-surface") === "ra_bill_forms" ? "ra_bill_forms" : "work_orders", "edit"); if ("response" in auth) return auth.response;
     const admin = db(); const scope = await loadActorOrganizationScope(admin, auth); const record = await bill(admin, (await params).id, scope); if (!record) return NextResponse.json({ error: "Pilot RA Bill not found." }, { status: 404 });
     if (record.status !== "draft" && record.status !== "sent_back") return NextResponse.json({ error: "Submitted Pilot attachments cannot be removed." }, { status: 409 });
     const body = await request.json(); const attachment = await admin.from("work_order_pilot_ra_bill_attachments").select("id,storage_bucket,storage_key").eq("id", String(body.attachment_id || "")).eq("ra_bill_id", record.id).eq("status", "draft").maybeSingle(); if (attachment.error) throw attachment.error; if (!attachment.data) return NextResponse.json({ error: "Attachment not found." }, { status: 404 });

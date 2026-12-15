@@ -6,7 +6,7 @@ import { isInOrganizationScope, loadActorOrganizationScope, resolveWriteOrganiza
 const text = (value: unknown) => String(value ?? "").trim();
 
 export async function GET(request: Request) {
-  const auth = await requirePermission(request, "work_orders", "add");
+  const auth = await requirePermission(request, request.headers.get("x-form-surface") === "work_order_forms" ? "work_order_forms" : "work_orders", "add");
   if ("response" in auth) return auth.response;
   const url = new URL(request.url);
   const companyId = text(url.searchParams.get("company_id"));

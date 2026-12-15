@@ -87,7 +87,7 @@ async function loadAuthorizedPreviewData(admin: any, auth: any, request: Request
 
 export async function POST(request: Request) {
   try {
-    const auth = await requirePermission(request, "work_orders", "add");
+    const auth = await requirePermission(request, request.headers.get("x-form-surface") === "work_order_forms" ? "work_order_forms" : "work_orders", "add");
     if ("response" in auth) return auth.response;
     let body: any = {};
     let supportingFiles: File[] = [];

@@ -27,7 +27,7 @@ async function currentPilotAdjustments(admin: any, workOrderId: string, organiza
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const auth = await requirePermission(request, "work_orders", "view");
+    const auth = await requirePermission(request, request.headers.get("x-form-surface") === "ra_bill_forms" ? "ra_bill_forms" : "work_orders", "view");
     if ("response" in auth) return auth.response;
     const admin = db();
     const scope = await loadActorOrganizationScope(admin, auth);
@@ -44,7 +44,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const auth = await requirePermission(request, "work_orders", "edit");
+    const auth = await requirePermission(request, request.headers.get("x-form-surface") === "ra_bill_forms" ? "ra_bill_forms" : "work_orders", "edit");
     if ("response" in auth) return auth.response;
     const admin = db();
     const scope = await loadActorOrganizationScope(admin, auth);
@@ -108,7 +108,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const auth = await requirePermission(request, "work_orders", "edit");
+    const auth = await requirePermission(request, request.headers.get("x-form-surface") === "ra_bill_forms" ? "ra_bill_forms" : "work_orders", "edit");
     if ("response" in auth) return auth.response;
     const admin = db();
     const scope = await loadActorOrganizationScope(admin, auth);
