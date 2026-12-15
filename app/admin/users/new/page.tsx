@@ -190,10 +190,6 @@ export default function NewUserPage() {
         throw new Error("Your session expired. Please log in again.");
       }
 
-      if (!linkedEmployeeId) {
-        throw new Error("Select a linked employee.");
-      }
-
       const response = await fetch("/api/admin/create-user", {
         method: "POST",
         headers: {
@@ -255,7 +251,6 @@ export default function NewUserPage() {
         onChange={setLinkedEmployeeId}
         search={employeeSearch}
         onSearchChange={setEmployeeSearch}
-        required
         disabled={saving}
       />
 

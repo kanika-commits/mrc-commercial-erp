@@ -9,7 +9,6 @@ import {
 } from "@/lib/adminUserScope";
 import {
   setUserEmployeeLink,
-  validateEmployeeCanLinkToUser,
 } from "@/app/api/admin/users/_employeeLinking";
 
 type RoleRow = {
@@ -70,13 +69,6 @@ export async function POST(request: Request) {
     if (!organization_ids?.length) {
       return NextResponse.json(
         { error: "Select at least one organization." },
-        { status: 400 }
-      );
-    }
-
-    if (!linked_employee_id) {
-      return NextResponse.json(
-        { error: "Linked Employee is required." },
         { status: 400 }
       );
     }
@@ -169,19 +161,6 @@ export async function POST(request: Request) {
 
     if (!user) {
       throw new Error("User was not created.");
-    }
-
-    const employeeValidation = await validateEmployeeCanLinkToUser(adminSupabase, {
-      employeeId: linked_employee_id,
-      userId: user.id,
-      actorOrganizationIds,
-    });
-
-    if ("error" in employeeValidation) {
-      return NextResponse.json(
-        { error: employeeValidation.error },
-        { status: employeeValidation.status }
-      );
     }
 
     const { error: profileError } = await adminSupabase
@@ -293,21 +272,23 @@ export async function POST(request: Request) {
       if (accessError) throw accessError;
     }
 
-    const linkResult = await setUserEmployeeLink(adminSupabase, request, permission, {
-      userId: user.id,
-      employeeId: linked_employee_id,
-      actorOrganizationIds,
-      requireEmployee: true,
-    });
+    let savedLink: { linked_employee_id: string | null } = { linked_employee_id: null };
+    if (linked_employee_id) {
+      const linkResult = await setUserEmployeeLink(adminSupabase, request, permission, {
+        userId: user.id,
+        employeeId: linked_employee_id,
+        actorOrganizationIds,
+      });
 
-    if ("error" in linkResult) {
-      return NextResponse.json(
-        { error: linkResult.error },
-        { status: linkResult.status }
-      );
+      if ("error" in linkResult) {
+        return NextResponse.json(
+          { error: linkResult.error },
+          { status: linkResult.status }
+        );
+      }
+
+      savedLink = linkResult as { linked_employee_id: string | null };
     }
-
-    const savedLink = linkResult as { linked_employee_id: string | null };
 
     try {
       await recordAuditEvent(adminSupabase, permission.user, {

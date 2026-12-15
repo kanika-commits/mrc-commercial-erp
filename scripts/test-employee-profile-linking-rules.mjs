@@ -22,15 +22,16 @@ assert.match(editPage, /user_id: values\.user_id \|\| null/, "Employee edit save
 
 assert.match(adminAccessOptionsApi, /loadEmployeeLinkOptions/, "Admin access options include active employee link candidates");
 assert.match(adminCreateUserApi, /linked_employee_id/, "Create User accepts a linked employee id");
-assert.match(adminCreateUserApi, /Linked Employee is required\./, "Create User requires Linked Employee");
-assert.match(adminCreateUserApi, /validateEmployeeCanLinkToUser/, "Create User validates the one-to-one employee link before saving");
+assert.doesNotMatch(adminCreateUserApi, /if \(!linked_employee_id\)[\s\S]+Linked Employee is required\./, "Create User allows no employee link");
+assert.match(adminCreateUserApi, /if \(linked_employee_id\)[\s\S]+setUserEmployeeLink/, "Create User validates and links only when an employee is selected");
+assert.match(adminCreateUserApi, /linked_employee_id: null/, "Create User records no placeholder employee link when omitted");
 assert.match(adminCreateUserApi, /setUserEmployeeLink/, "Create User links hr_employees.user_id during the same save flow");
 assert.match(adminUserApi, /linkedEmployee/, "Edit User GET returns the current linked employee");
 assert.match(adminUserApi, /employeeOptions/, "Edit User GET returns employee link candidates");
 assert.match(adminUserApi, /hasLinkUpdate/, "Edit User supports link-only saves without resaving permissions");
 assert.match(adminUserApi, /setUserEmployeeLink/, "Edit User reuses the server-side link helper");
 assert.match(adminNewUserPage, /LinkedEmployeeSelector/, "Create User page renders the shared Linked Employee selector");
-assert.match(adminNewUserPage, /required/, "Create User marks Linked Employee as mandatory");
+assert.doesNotMatch(adminNewUserPage, /<LinkedEmployeeSelector[\s\S]+required/, "Create User makes employee linking optional");
 assert.match(adminNewUserPage, /linked_employee_id: linkedEmployeeId/, "Create User sends the selected employee with the create request");
 assert.match(adminEditUserPage, /LinkedEmployeeSelector/, "Edit User page renders the shared Linked Employee selector");
 assert.match(adminEditUserPage, /allowUnlink/, "Edit User allows unlinking through the same selector");
