@@ -24,7 +24,7 @@ const isLiveWorkOrder = (row: WorkOrderLike) => !["rejected", "cancelled", "canc
 export async function GET(request: Request) {
   let stage = "authorization";
   try {
-    const auth = await requirePermission(request, "work_orders", "add");
+    const auth = await requirePermission(request, request.headers.get("x-form-surface") === "work_order_forms" ? "work_order_forms" : "work_orders", "add");
     if ("response" in auth) return auth.response;
     stage = "request_validation";
     const params = new URL(request.url).searchParams;

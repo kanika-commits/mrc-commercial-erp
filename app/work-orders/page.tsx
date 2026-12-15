@@ -479,6 +479,7 @@ export function WorkOrdersPage({ pilotOnly = false }: { pilotOnly?: boolean }) {
         {
           headers: {
             Authorization: `Bearer ${session.access_token}`,
+            ...(pilotOnly ? { "x-form-surface": "work_order_forms" } : {}),
           },
         },
       );
@@ -519,6 +520,7 @@ export function WorkOrdersPage({ pilotOnly = false }: { pilotOnly?: boolean }) {
       include_documents: "count",
     });
     if (pilotOnly) params.set("pilot_only", "1");
+    if (pilotOnly) params.set("forms_view", "1");
 
     if (debouncedWoSearch) params.set("wo_search", debouncedWoSearch);
     if (debouncedContractorSearch) {
