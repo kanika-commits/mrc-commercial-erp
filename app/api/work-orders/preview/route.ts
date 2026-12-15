@@ -3,7 +3,7 @@ import { requireExactPermission } from "@/lib/serverPermissions";
 import { adminClient, hasGlobalProcurementAccess } from "@/lib/serverProcurementAccess";
 import { isInOrganizationScope, loadActorOrganizationScope, resolveWriteOrganizationId } from "@/lib/serverOrganizationScope";
 import { loadWorkOrderLetterheadAssets, renderWorkOrderPdf } from "@/lib/workOrderPdfRenderer.server";
-import { addWorkOrderDraftWatermark, addWorkOrderPackagePageNumbers } from "@/lib/workOrderPdfPackage.server";
+import { addWorkOrderDraftWatermark, addWorkOrderPackagePageNumbers, assertRenderedWorkOrderPdf } from "@/lib/workOrderPdfPackage.server";
 import { appendWorkOrderSupportingPdfs, validateWorkOrderSupportingFiles } from "@/lib/workOrderSupportingDocuments.server";
 import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
@@ -139,7 +139,7 @@ export async function POST(request: Request) {
       work_order_key_terms: body.work_order_key_terms, standard_terms_snapshot: authorized.terms.map((clause: any) => ({ ...clause, heading: String(clause.heading || "").replace(/Purchase Order/g, "Work Order").replace(/\bPO\b/g, "WO"), clause_body: String(clause.clause_body || "").replace(/Purchase Order/g, "Work Order").replace(/\bPO\b/g, "WO") })), standard_terms_clauses: authorized.terms,
     }, await loadWorkOrderLetterheadAssets(authorized.letterheadSnapshot, authorized.letterheadSnapshot.id, authorized.company.id));
     const merged = supportingFiles.length ? await appendWorkOrderSupportingPdfs(rendered, supportingFiles) : rendered;
-    const combined = await addWorkOrderPackagePageNumbers(await addWorkOrderDraftWatermark(merged), { plain: true });
+    const combined = await assertRenderedWorkOrderPdf(await addWorkOrderPackagePageNumbers(await addWorkOrderDraftWatermark(merged), { plain: true }));
     return NextResponse.json({ pdf_base64: combined.toString("base64"), wo_number: text(body.wo_number), persisted: false, supporting_documents: supportingFiles.map((file) => file.name) });
   } catch (error: any) { return NextResponse.json({ error: error.message || "Could not generate Work Order preview." }, { status: 500 }); }
 }

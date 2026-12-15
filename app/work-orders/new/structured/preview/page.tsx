@@ -17,6 +17,24 @@ export default function WorkOrderPilotPreviewPage() {
   const revisionWorkOrderId = searchParams.get("work_order");
   const draftId = searchParams.get("draft") || draft?.draftId || "";
   const [revisionPreviewUrl, setRevisionPreviewUrl] = useState("");
+  const [draftPreviewUrl, setDraftPreviewUrl] = useState("");
+
+  useEffect(() => {
+    const source = draft?.previewUrl || "";
+    if (!source) { setDraftPreviewUrl(""); return; }
+    try {
+      const match = source.match(/^data:application\/pdf;base64,(.+)$/);
+      if (!match?.[1]) throw new Error("The Work Order PDF preview is missing or malformed.");
+      const bytes = Uint8Array.from(atob(match[1]), (character) => character.charCodeAt(0));
+      if (bytes.length < 512 || new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") throw new Error("The Work Order PDF preview is invalid or empty.");
+      const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+      setDraftPreviewUrl(url);
+      return () => URL.revokeObjectURL(url);
+    } catch (error: any) {
+      setDraftPreviewUrl("");
+      setMessage(error?.message || "The Work Order PDF preview could not be displayed.");
+    }
+  }, [draft?.previewUrl]);
 
   useEffect(() => {
     if (revisionId || !draft?.payload?.vendor_id || !draft?.payload?.wo_type) {
@@ -92,7 +110,7 @@ export default function WorkOrderPilotPreviewPage() {
       <button type="button" onClick={() => router.push(draftId ? `/work-orders/new/structured?draft=${encodeURIComponent(draftId)}&from=preview` : "/work-orders/new/structured?from=preview")} className="rounded-xl border px-4 py-2 text-sm font-semibold">Back to Edit</button>
     </header>
     <section className="space-y-4 rounded-2xl border bg-white p-5">
-      <iframe title="Work Order PDF preview" src={revisionPreviewUrl || draft?.previewUrl || "about:blank"} className="h-[82vh] w-full rounded-lg border" />
+      <iframe title="Work Order PDF preview" src={revisionPreviewUrl || draftPreviewUrl || "about:blank"} className="h-[82vh] w-full rounded-lg border" />
       {!revisionId && availability.state === "loading" && <p role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">Checking Work Order availability…</p>}
       {!revisionId && (availability.state === "blocked" || availability.state === "error") && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{availability.message || "Availability could not be verified. Try again before continuing."}</p>}
       {message && <p role="alert" className={`rounded-lg border p-3 text-sm ${message.toLowerCase().includes("submitted") ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-red-200 bg-red-50 text-red-700"}`}>{message}</p>}

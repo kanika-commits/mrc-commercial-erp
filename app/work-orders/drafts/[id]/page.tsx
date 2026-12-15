@@ -2,15 +2,24 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 
-const REQUEST_TIMEOUT_MS = 20000;
+// Letterhead/storage-backed PDF generation can legitimately take longer than
+// the draft metadata request. Match the working MRC detail-page budget so a
+// slow but valid preview is not reported as a generation failure.
+const REQUEST_TIMEOUT_MS = 30000;
 const displayValue = (...values: unknown[]) => values.map((value) => String(value ?? "").trim()).find(Boolean) || "";
-function requestWithTimeout(path: string, headers: HeadersInit) {
-  const controller = new AbortController();
+async function requestWithTimeout(path: string, headers: HeadersInit, label: string, controller: AbortController) {
   const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-  return fetch(path, { headers, signal: controller.signal }).finally(() => window.clearTimeout(timer));
+  try {
+    return await fetch(path, { headers, signal: controller.signal });
+  } catch (reason: any) {
+    if (reason?.name === "AbortError") throw new Error(`${label} timed out. Please retry.`);
+    throw reason;
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 export default function WorkOrderDraftDetailPage() {
@@ -22,43 +31,49 @@ export default function WorkOrderDraftDetailPage() {
   const [pdfLoading, setPdfLoading] = useState(true);
   const [error, setError] = useState("");
   const [pdfError, setPdfError] = useState("");
+  const pdfRequestRef = useRef<AbortController | null>(null);
+  const pdfUrlRef = useRef("");
 
   const loadDraft = useCallback(async (cancelled: { current: boolean }) => {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session?.access_token) throw new Error("Your session expired. Please log in again.");
-    const response = await requestWithTimeout(`/api/work-orders/drafts/${encodeURIComponent(draftId)}`, { Authorization: `Bearer ${session.access_token}` });
+    const response = await requestWithTimeout(`/api/work-orders/drafts/${encodeURIComponent(draftId)}`, { Authorization: `Bearer ${session.access_token}` }, "Work Order draft details", new AbortController());
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.error || "The Work Order draft could not be loaded.");
     if (!cancelled.current) setDraft(payload);
   }, [draftId]);
 
-  const loadPdf = useCallback(async (cancelled: { current: boolean } = { current: false }) => {
+  const loadPdf = useCallback(async () => {
+    if (pdfRequestRef.current) return;
+    const controller = new AbortController();
+    pdfRequestRef.current = controller;
     setPdfLoading(true); setPdfError("");
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session?.access_token) throw new Error("Your session expired. Please log in again.");
-      const response = await requestWithTimeout(`/api/work-orders/drafts/${encodeURIComponent(draftId)}/preview`, { Authorization: `Bearer ${session.access_token}` });
+      const response = await requestWithTimeout(`/api/work-orders/drafts/${encodeURIComponent(draftId)}/preview`, { Authorization: `Bearer ${session.access_token}` }, "Work Order draft PDF", controller);
       const contentType = response.headers.get("content-type") || "";
       if (!response.ok) { const payload = await response.json().catch(() => ({})); throw new Error(payload.error || "The Work Order draft PDF could not be loaded."); }
       if (!contentType.toLowerCase().includes("application/pdf")) throw new Error("The Work Order draft preview did not return a PDF.");
       const url = URL.createObjectURL(await response.blob());
-      if (cancelled.current) return URL.revokeObjectURL(url);
-      setPdfUrl((previous) => { if (previous) URL.revokeObjectURL(previous); return url; });
+      setPdfUrl((previous) => { if (previous) URL.revokeObjectURL(previous); pdfUrlRef.current = url; return url; });
     } catch (reason: any) {
-      if (!cancelled.current) setPdfError(reason?.name === "AbortError" ? "The saved PDF took too long to load. Retry when ready." : reason.message || "The Work Order draft PDF could not be loaded.");
-    } finally { if (!cancelled.current) setPdfLoading(false); }
+      if (!controller.signal.aborted) setPdfError(reason?.message || "The Work Order draft PDF could not be loaded.");
+    } finally {
+      if (pdfRequestRef.current === controller) pdfRequestRef.current = null;
+      setPdfLoading(false);
+    }
   }, [draftId]);
 
   const loadPage = useCallback(() => {
-    const cancelled = { current: false };
+    let cancelled = false;
     setDraftLoading(true); setError("");
-    void loadDraft(cancelled).catch((reason: any) => { if (!cancelled.current) setError(reason.message || "The Work Order draft could not be loaded."); }).finally(() => { if (!cancelled.current) setDraftLoading(false); });
-    void loadPdf(cancelled);
-    return () => { cancelled.current = true; };
-  }, [loadDraft, loadPdf]);
+    void loadDraft({ current: cancelled }).catch((reason: any) => { if (!cancelled) setError(reason.message || "The Work Order draft could not be loaded."); }).finally(() => { if (!cancelled) setDraftLoading(false); });
+    return () => { cancelled = true; };
+  }, [loadDraft]);
 
   useEffect(() => loadPage(), [loadPage]);
-  useEffect(() => () => { if (pdfUrl) URL.revokeObjectURL(pdfUrl); }, [pdfUrl]);
+  useEffect(() => { void loadPdf(); return () => { pdfRequestRef.current?.abort(); if (pdfUrlRef.current) URL.revokeObjectURL(pdfUrlRef.current); }; }, [loadPdf]);
 
   const title = displayValue(draft?.wo_number, draft?.work_order_number) || "Work Order Draft";
   const vendor = displayValue(draft?.vendor_snapshot?.vendor_name, draft?.vendor_name, draft?.vendors?.vendor_name);

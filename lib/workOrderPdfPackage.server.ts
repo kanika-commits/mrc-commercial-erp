@@ -30,3 +30,14 @@ export async function addWorkOrderPackagePageNumbers(pdfBytes: Buffer, options: 
   });
   return Buffer.from(await pdf.save());
 }
+
+export async function assertRenderedWorkOrderPdf(pdfBytes: Buffer) {
+  if (pdfBytes.length < 512 || pdfBytes.subarray(0, 5).toString("ascii") !== "%PDF-") {
+    throw new Error("Work Order PDF generation returned an invalid PDF artifact.");
+  }
+  const pdf = await PDFDocument.load(pdfBytes);
+  if (pdf.getPageCount() < 1 || !pdfBytes.includes(Buffer.from("/Contents"))) {
+    throw new Error("Work Order PDF generation returned an empty document.");
+  }
+  return pdfBytes;
+}
