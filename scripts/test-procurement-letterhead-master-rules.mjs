@@ -9,6 +9,10 @@ const assert = (condition, message) => { if (!condition) throw new Error(message
 assert(route.includes("createHash(\"sha256\")"), "PNG content hashing missing");
 assert(route.includes("89504e470d0a1a0a"), "PNG signature validation missing");
 assert(route.includes("version_status === \"ready\""), "Ready lifecycle missing");
+assert(route.includes('version_status: "ready"'), "Saving valid assets must mark the version Ready");
+assert(route.includes("Both Header and Footer are required to mark the version Ready."), "Incomplete asset error missing");
+assert(page.includes("Letterhead saved and marked Ready."), "Save must report the atomic Ready transition");
+assert(!page.includes('action(version.id, "ready")'), "The separate Mark Ready action must be removed");
 assert(route.includes("Ready Letterhead versions are immutable"), "Ready immutability missing");
 assert(route.includes("make_procurement_company_letterhead_default_atomic"), "Atomic default RPC missing");
 assert(route.includes("Choose another default Letterhead before deactivating this one."), "Default deactivation guard missing");

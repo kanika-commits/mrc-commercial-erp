@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
-import { requirePermission } from "@/lib/serverPermissions";
+import { requireExactPermission } from "@/lib/serverPermissions";
 import { applyOrganizationScope, loadActorOrganizationScope } from "@/lib/serverOrganizationScope";
 import { calculatePilotRaBill, validatePilotRaBill } from "@/lib/workOrderPilotRaBill";
 import { getPilotOverQuantityPolicy, pilotQuantityLimit, pilotQuantityUsage } from "@/lib/pilotRaBillOverQuantity.server";
@@ -59,7 +59,7 @@ async function pilotOrder(admin: any, id: string, scope: string[] | null) {
 
 export async function GET(request: Request) {
   try {
-    const auth = await requirePermission(request, "work_orders", "view"); if ("response" in auth) return auth.response;
+    const auth = await requireExactPermission(request, "ra_bill_forms", "view"); if ("response" in auth) return auth.response;
     const admin = db(); const tenant = await resolveTenantContextForRequest(admin, request, auth.user); if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 }); const scope = tenant.organizationId ? [tenant.organizationId] : await loadActorOrganizationScope(admin, auth);
     const view = new URL(request.url).searchParams.get("view");
     if (view === "deletion_pending") {
@@ -139,7 +139,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const auth = await requirePermission(request, "work_orders", "edit"); if ("response" in auth) return auth.response;
+    const auth = await requireExactPermission(request, "ra_bill_forms", "edit"); if ("response" in auth) return auth.response;
     const body = await request.json(); const admin = db(); const tenant = await resolveTenantContextForRequest(admin, request, auth.user); if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 }); const scope = tenant.organizationId ? [tenant.organizationId] : await loadActorOrganizationScope(admin, auth); const order = await pilotOrder(admin, String(body.work_order_id || ""), scope);
     if (order && !auth.isGlobalAccess && ((auth.companies?.length && !auth.companies.some((value: any) => (typeof value === "string" ? value : value?.id) === order.company_id)) || (auth.sites?.length && !auth.sites.some((value: any) => (typeof value === "string" ? value : value?.id) === order.site_id)))) return NextResponse.json({ error: "The Work Order is outside your assignment scope." }, { status: 403 });
     if (!order) return NextResponse.json({ error: "Only an approved Pilot Work Order in your authorized scope may be billed." }, { status: 404 });

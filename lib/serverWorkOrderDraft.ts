@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { requirePermission } from "@/lib/serverPermissions";
+import { requireExactPermission } from "@/lib/serverPermissions";
 import { adminClient } from "@/lib/serverProcurementAccess";
 import { applyOrganizationScope, isInOrganizationScope, loadActorOrganizationScope } from "@/lib/serverOrganizationScope";
 import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 export async function loadAuthorizedWorkOrderDraft(request: Request, id: string) {
-  const auth = await requirePermission(request, "work_orders", "edit");
+  const auth = await requireExactPermission(request, "work_order_forms", "edit");
   if ("response" in auth) return { response: auth.response } as const;
   const admin = adminClient();
   const tenant = await resolveTenantContextForRequest(admin, request, auth.user);

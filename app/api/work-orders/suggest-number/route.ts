@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requirePermission } from "@/lib/serverPermissions";
+import { requireExactPermission } from "@/lib/serverPermissions";
 import { adminClient, hasGlobalProcurementAccess } from "@/lib/serverProcurementAccess";
 import { isInOrganizationScope, loadActorOrganizationScope, resolveWriteOrganizationId } from "@/lib/serverOrganizationScope";
 import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
@@ -7,7 +7,7 @@ import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 const text = (value: unknown) => String(value ?? "").trim();
 
 export async function GET(request: Request) {
-  const auth = await requirePermission(request, "work_orders", "add");
+  const auth = await requireExactPermission(request, "work_order_forms", "add");
   if ("response" in auth) return auth.response;
   const url = new URL(request.url);
   const companyId = text(url.searchParams.get("company_id"));

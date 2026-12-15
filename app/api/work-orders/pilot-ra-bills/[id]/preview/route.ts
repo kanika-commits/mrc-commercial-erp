@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
-import { requirePermission } from "@/lib/serverPermissions";
+import { requireExactPermission } from "@/lib/serverPermissions";
 import { applyOrganizationScope, loadActorOrganizationScope } from "@/lib/serverOrganizationScope";
 import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 import { renderPilotRaBillPdf } from "@/lib/workOrderPilotRaBillPdf.server";
@@ -11,7 +11,7 @@ const db = () => createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const auth = await requirePermission(request, "work_orders", "view");
+    const auth = await requireExactPermission(request, "ra_bill_forms", "view");
     if ("response" in auth) return auth.response;
     const admin = db();
     const tenant = await resolveTenantContextForRequest(admin, request, auth.user);

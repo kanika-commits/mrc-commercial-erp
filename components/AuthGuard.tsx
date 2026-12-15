@@ -300,6 +300,8 @@ function hasRouteAccess(
   }
 
   if (pathname === "/settings/password") return true;
+  if (pathname === "/forms/work-orders" || pathname.startsWith("/forms/work-orders/")) return canViewModule(access, "work_order_forms");
+  if (pathname === "/forms/pilot/ra-bills" || pathname.startsWith("/forms/pilot/ra-bills/")) return canViewModule(access, "ra_bill_forms");
 
   if (pathname === "/work-orders/item-masters") {
     return canViewModule(access, "procurement_items");

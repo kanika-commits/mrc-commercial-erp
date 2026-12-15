@@ -262,7 +262,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         "Project Management",
         [
           navLeaf("RA Bills", "ra_bills", "/ra-bills"),
-          navActionLeaf("RA Bills Form", "ra_bills", "add", "/forms/pilot/ra-bills"),
+          navActionLeaf("RA Bills Form", "ra_bill_forms", "add", "/forms/pilot/ra-bills"),
           navLeaf("Debit Notes", "debit_notes", "/debit-notes"),
           navLeaf("Credit Notes", "credit_notes", "/credit-notes"),
           navLeaf("Approvals", "ra_approval", "/approvals"),
@@ -307,7 +307,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           navLeaf("Purchase Orders", "procurement_purchase_orders", "/purchase/purchase-orders"),
           navActionLeaf("Purchase Order Approval", "procurement_purchase_orders", "approve", "/purchase/purchase-order-approvals"),
           navLeaf("Work Orders", "work_orders", "/work-orders"),
-          navActionLeaf("Work Order Forms", "work_orders", "add", "/forms/work-orders"),
+          navActionLeaf("Work Order Forms", "work_order_forms", "add", "/forms/work-orders"),
           navLeaf("Work Order Approval", "wo_approval", "/approvals/work-orders"),
         ],
         "/modules/purchase",

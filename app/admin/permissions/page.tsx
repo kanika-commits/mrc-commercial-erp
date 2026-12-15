@@ -329,7 +329,7 @@ export default function PermissionsPage() {
           <option value="">Select Role</option>
           {roles.map((role) => (
             <option key={role.id} value={role.id}>
-              {role.role_name}
+              {role.role_name}{role.organization_id ? ` — ${role.organization_id}` : ""}
             </option>
           ))}
         </select>

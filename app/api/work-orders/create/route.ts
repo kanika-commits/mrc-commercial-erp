@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requirePermission } from "@/lib/serverPermissions";
+import { requireExactPermission } from "@/lib/serverPermissions";
 import { adminClient, hasGlobalProcurementAccess } from "@/lib/serverProcurementAccess";
 import { isInOrganizationScope, loadActorOrganizationScope, resolveWriteOrganizationId } from "@/lib/serverOrganizationScope";
 import { validateWorkOrderSupportingFiles } from "@/lib/workOrderSupportingDocuments.server";
@@ -22,7 +22,7 @@ export async function POST(request: Request) {
   const uploadedSupportingPaths: string[] = [];
   let createdWorkOrderId = "";
   try {
-    const auth = await requirePermission(request, "work_orders", "add");
+    const auth = await requireExactPermission(request, "work_order_forms", "add");
     if ("response" in auth) return auth.response;
     let body: any = {};
     let supportingFiles: File[] = [];

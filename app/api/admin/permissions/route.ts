@@ -56,7 +56,11 @@ export async function GET(request: Request) {
       scopedPermissionsQuery,
     ]);
     for (const result of [roles, modules, permissions]) if (result.error) throw result.error;
-    return NextResponse.json({ roles: roles.data || [], modules: modules.data || [], permissions: permissions.data || [] });
+    const visibleRoles = (roles.data || []).filter((role: any) =>
+      role.role_code !== "platform_owner" && role.is_system_role !== true ||
+      role.role_code === "super_admin"
+    );
+    return NextResponse.json({ roles: visibleRoles, modules: modules.data || [], permissions: permissions.data || [] });
   } catch (error: any) {
     return NextResponse.json({ error: error.message || "Failed to load permissions." }, { status: 500 });
   }

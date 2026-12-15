@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
+import { normalizeRoleName } from "@/lib/roleManagementRules";
 
 export default function NewRolePage() {
   const router = useRouter();
@@ -28,6 +29,11 @@ export default function NewRolePage() {
       setMessage("Role Name is required.");
       return;
     }
+    const normalizedName = normalizeRoleName(roleName);
+    if (normalizedName === "platform owner" || roleCode.trim().toLowerCase() === "platform_owner") {
+      setMessage("Platform Owner is a protected system role and cannot be created.");
+      return;
+    }
 
     try {
       setSaving(true);
@@ -41,6 +47,12 @@ export default function NewRolePage() {
 
       if (!session?.access_token) {
         throw new Error("Your session expired. Please log in again.");
+      }
+
+      const existingResponse = await fetch("/api/admin/roles", { headers: { Authorization: `Bearer ${session.access_token}` } });
+      const existingResult = await existingResponse.json().catch(() => ({}));
+      if (existingResponse.ok && (existingResult.roles || []).some((role: any) => normalizeRoleName(role.role_name) === normalizedName)) {
+        throw new Error("A role with this name already exists in this organization.");
       }
 
       const response = await fetch("/api/admin/roles", {

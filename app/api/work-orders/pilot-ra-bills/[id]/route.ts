@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { requirePermission } from "@/lib/serverPermissions";
+import { requireExactPermission } from "@/lib/serverPermissions";
 import { applyOrganizationScope, loadActorOrganizationScope } from "@/lib/serverOrganizationScope";
 import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 import { calculatePilotRaBill } from "@/lib/workOrderPilotRaBill";
@@ -28,7 +28,7 @@ async function currentPilotAdjustments(admin: any, workOrderId: string, organiza
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const auth = await requirePermission(request, "work_orders", "view");
+    const auth = await requireExactPermission(request, "ra_bill_forms", "view");
     if ("response" in auth) return auth.response;
     const admin = db();
     const tenant = await resolveTenantContextForRequest(admin, request, auth.user); if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
@@ -46,7 +46,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const auth = await requirePermission(request, "work_orders", "edit");
+    const auth = await requireExactPermission(request, "ra_bill_forms", "edit");
     if ("response" in auth) return auth.response;
     const admin = db();
     const tenant = await resolveTenantContextForRequest(admin, request, auth.user); if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });
@@ -111,7 +111,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const auth = await requirePermission(request, "work_orders", "edit");
+    const auth = await requireExactPermission(request, "ra_bill_forms", "edit");
     if ("response" in auth) return auth.response;
     const admin = db();
     const tenant = await resolveTenantContextForRequest(admin, request, auth.user); if (!tenant) return NextResponse.json({ error: "Tenant context could not be verified." }, { status: 403 });

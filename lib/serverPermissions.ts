@@ -33,6 +33,14 @@ function hasPermission(
   );
 }
 
+export function hasExactPermission(permissions: ServerPermission[], moduleCode: string, actionCode: string) {
+  return permissions.some((permission) =>
+    permission.allowed === true &&
+    ((permission.module_code === "*" && permission.action_code === "*") ||
+      (permission.module_code === moduleCode && permission.action_code === actionCode))
+  );
+}
+
 function isTenantSuperAdmin(context: Pick<ServerPermissionContext, "roleCodes" | "tenantContext">) {
   return context.tenantContext?.scope === "organization" && context.roleCodes.includes("super_admin");
 }
@@ -206,4 +214,13 @@ async function enforceOrganizationModule(
   }
 
   return failure("Tenant context could not be verified.", 403);
+}
+
+export async function requireExactPermission(request: Request, moduleCode: string, actionCode: string) {
+  const context = await loadPermissionContext(request);
+  if ("response" in context) return context;
+  const tenant = await enforceOrganizationModule(request, context, moduleCode);
+  if ("response" in tenant) return tenant;
+  if (isTenantSuperAdmin(context) || hasExactPermission(context.permissions, moduleCode, actionCode)) return tenant;
+  return failure("You do not have permission to perform this action.", 403);
 }

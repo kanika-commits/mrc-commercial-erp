@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { requirePermission } from "@/lib/serverPermissions";
+import { requireExactPermission, requirePermission } from "@/lib/serverPermissions";
 import {
   applyOrganizationScope,
   type OrganizationScope,
@@ -825,7 +825,10 @@ export async function GET(request: Request) {
   const startedAt = Date.now();
   console.info("[G-runtime] work-orders-register GET start");
   try {
-    const auth = await requirePermission(request, "work_orders", "view");
+    const { searchParams: requestParams } = new URL(request.url);
+    const auth = requestParams.get("pilot_only") === "1"
+      ? await requireExactPermission(request, "work_order_forms", "view")
+      : await requirePermission(request, "work_orders", "view");
     console.info(`[G-runtime] work-orders-register auth ${Date.now() - startedAt}ms`);
 
     if ("response" in auth) {

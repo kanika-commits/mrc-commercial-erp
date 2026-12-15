@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { recordAuditEvent } from "@/lib/auditEvent";
 import { requirePlatformOwner } from "@/lib/serverPlatform";
 import { requirePermission } from "@/lib/serverPermissions";
+import { isDuplicateRoleName, normalizeRoleName } from "@/lib/roleManagementRules";
 
 async function authorize(request: Request, action: "view" | "add") {
   const platform = await requirePlatformOwner(request);
@@ -57,7 +58,7 @@ export async function POST(request: Request) {
     }
 
     const payload = await request.json().catch(() => ({}));
-    const roleName = String(payload.role_name || "").trim();
+    const roleName = String(payload.role_name || "").trim().replace(/\s+/g, " ");
     const roleCode = String(payload.role_code || "").trim();
 
     if (!roleName) {
@@ -72,6 +73,9 @@ export async function POST(request: Request) {
         { error: "Role Code is required." },
         { status: 400 }
       );
+    }
+    if (normalizeRoleName(roleName) === "platform owner" || roleCode.toLowerCase() === "platform_owner") {
+      return NextResponse.json({ error: "Platform Owner is a protected system role and cannot be created." }, { status: 409 });
     }
 
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -89,6 +93,18 @@ export async function POST(request: Request) {
     const organizationId = (permission as any).tenantContext?.organizationId || null;
     if (!permission.roleCodes.includes("platform_owner") && !organizationId) {
       return NextResponse.json({ error: "Tenant organization context is required." }, { status: 403 });
+    }
+    let duplicateQuery = supabase
+      .from("roles")
+      .select("id, role_name")
+      .eq("status", "active");
+    duplicateQuery = organizationId
+      ? duplicateQuery.eq("organization_id", organizationId)
+      : duplicateQuery.is("organization_id", null);
+    const { data: existingRoles, error: existingRolesError } = await duplicateQuery;
+    if (existingRolesError) throw existingRolesError;
+    if (isDuplicateRoleName(roleName, existingRoles || [])) {
+      return NextResponse.json({ error: "A role with this name already exists in this organization." }, { status: 409 });
     }
     const { data, error } = await supabase
       .from("roles")

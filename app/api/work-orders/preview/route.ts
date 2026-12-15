@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requirePermission } from "@/lib/serverPermissions";
+import { requireExactPermission } from "@/lib/serverPermissions";
 import { adminClient, hasGlobalProcurementAccess } from "@/lib/serverProcurementAccess";
 import { isInOrganizationScope, loadActorOrganizationScope, resolveWriteOrganizationId } from "@/lib/serverOrganizationScope";
 import { loadWorkOrderLetterheadAssets, renderWorkOrderPdf } from "@/lib/workOrderPdfRenderer.server";
@@ -88,7 +88,7 @@ async function loadAuthorizedPreviewData(admin: any, auth: any, request: Request
 
 export async function POST(request: Request) {
   try {
-    const auth = await requirePermission(request, "work_orders", "add");
+    const auth = await requireExactPermission(request, "work_order_forms", "add");
     if ("response" in auth) return auth.response;
     let body: any = {};
     let supportingFiles: File[] = [];

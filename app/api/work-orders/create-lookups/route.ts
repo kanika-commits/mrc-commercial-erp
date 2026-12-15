@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { adminClient, hasGlobalProcurementAccess } from "@/lib/serverProcurementAccess";
-import { requirePermission } from "@/lib/serverPermissions";
+import { requireExactPermission } from "@/lib/serverPermissions";
 import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
 
 const VENDOR_CONTACT_BATCH_SIZE = 100;
@@ -34,7 +34,7 @@ async function loadVendorContacts(admin: any, vendorIds: string[], organizationI
 
 export async function GET(request: Request) {
   try {
-    const auth = await requirePermission(request, "work_orders", "add");
+    const auth = await requireExactPermission(request, "work_order_forms", "add");
     if ("response" in auth) return auth.response;
     const admin = adminClient();
     const tenant = await resolveTenantContextForRequest(admin, request, auth.user);
@@ -46,7 +46,7 @@ export async function GET(request: Request) {
     let sites: any = scoped(admin.from("sites").select("id,organization_id,company_id,site_name,site_code,status").eq("status", "active").order("site_name"));
     const vendors: any = scoped(admin.from("vendors").select("id,organization_id,vendor_name,address,gstin,pan,status").eq("status", "active").order("vendor_name"));
     const items: any = scoped(admin.from("work_order_item_masters").select("id,organization_id,item_header,description,unit,mode_of_measurement,status").eq("status", "active").order("item_header"));
-    const letterheadQuery: any = scoped(admin.from("procurement_company_letterheads").select("id,organization_id,company_id,letterhead_name,is_default,status,versions:procurement_company_letterhead_versions(id,version_number,version_status,header_content_hash,footer_content_hash,header_storage_provider,header_storage_bucket,header_storage_key,footer_storage_provider,footer_storage_bucket,footer_storage_key,header_height_points,footer_height_points)").eq("status", "active").eq("is_default", true));
+    const letterheadQuery: any = scoped(admin.from("procurement_company_letterheads").select("id,organization_id,company_id,letterhead_name,is_default,status,versions:procurement_company_letterhead_versions(id,version_number,version_status,header_content_hash,footer_content_hash,header_storage_provider,header_storage_bucket,header_storage_key,footer_storage_provider,footer_storage_bucket,footer_storage_key,header_height_points,footer_height_points)").eq("status", "active").order("is_default", { ascending: false }).order("letterhead_name"));
     const terms: any = scoped(admin.from("company_po_terms_templates").select("id,organization_id,company_id,template_name,is_default,status,sections:company_po_terms_sections(id,heading,clause_body,sort_order,status)").eq("status", "active").order("is_default", { ascending: false }).order("template_name"));
     const gst_billing_masters: any = scoped(admin.from("company_gst_registrations").select("id,organization_id,company_id,gstin,legal_name,trade_name,state,state_code,registration_type,is_default,status").eq("status", "active").order("is_default", { ascending: false }));
     const billing_addresses: any = scoped(admin.from("company_billing_addresses").select("id,organization_id,company_id,gst_registration_id,label,address_line1,address_line2,city,state,pincode,gstin,contact_name,mobile,email,is_default,status").eq("status", "active"));
