@@ -168,14 +168,17 @@ export default function UserAccessPage() {
   }, [companies, selectedOrganizationIds]);
 
   const filteredSites = useMemo(() => {
-    return sites.filter((site) => selectedCompanyIds.includes(site.company_id));
-  }, [sites, selectedCompanyIds]);
+    return sites.filter((site) =>
+      selectedOrganizationIds.includes(site.organization_id) &&
+      selectedCompanyIds.includes(site.company_id)
+    );
+  }, [sites, selectedCompanyIds, selectedOrganizationIds]);
 
   const unassignedSites = useMemo(() => {
     if (selectedCompanyIds.length === 0) return [];
 
-    return sites.filter((site) => !site.company_id);
-  }, [sites, selectedCompanyIds]);
+    return sites.filter((site) => !site.company_id && selectedOrganizationIds.includes(site.organization_id));
+  }, [sites, selectedCompanyIds, selectedOrganizationIds]);
 
   const visibleRoles = useMemo(
     () => selectedOrganizationIds.length
@@ -239,7 +242,7 @@ export default function UserAccessPage() {
         setSelectedSiteIds((sitePrev) =>
           sitePrev.filter((siteId) => {
             const site = sites.find((s) => s.id === siteId);
-            return site && !removedCompanyIds.includes(site.company_id);
+            return site && site.organization_id !== orgId && !removedCompanyIds.includes(site.company_id);
           })
         );
       }

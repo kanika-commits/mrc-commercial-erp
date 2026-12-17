@@ -131,24 +131,28 @@ export async function validateSubmittedUserScope(
   if (siteIds.length > 0) {
     const { data: sites, error } = await admin
       .from("sites")
-      .select("id, organization_id")
+      .select("id, organization_id, company_id")
       .in("id", siteIds);
 
     if (error) throw error;
 
-    const siteOrgById = new Map<string, string>(
+    const siteById = new Map<string, { organization_id: string; company_id?: string | null }>(
       (sites || [])
         .filter(
           (site: any) =>
             typeof site.id === "string" &&
             typeof site.organization_id === "string"
         )
-        .map((site: any) => [site.id, site.organization_id])
+        .map((site: any) => [site.id, { organization_id: site.organization_id, company_id: site.company_id || null }])
     );
 
     const invalidSite = siteIds.some((siteId) => {
-      const organizationId = siteOrgById.get(siteId);
-      return !organizationId || (actorOrgSet ? !actorOrgSet.has(organizationId) : !organizationIds.includes(organizationId));
+      const site = siteById.get(siteId);
+      const organizationId = site?.organization_id;
+      if (!site || !organizationId) return true;
+
+      return (actorOrgSet ? !actorOrgSet.has(organizationId) : !organizationIds.includes(organizationId)) ||
+        Boolean(site.company_id && !companyIds.includes(site.company_id));
     });
 
     if (invalidSite) {
