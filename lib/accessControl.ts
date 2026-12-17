@@ -17,6 +17,7 @@ export type CurrentUserAccess = {
   sites: string[];
   enabledModules: string[];
   isGlobalAccess?: boolean;
+  canAccessControlPlane?: boolean;
   tenantContext?: { scope?: "organization" | "platform"; organizationId?: string | null } | null;
 };
 
@@ -106,6 +107,7 @@ export function hasGlobalAccess(access: CurrentUserAccess | null | undefined) {
 
   return (
     access.isGlobalAccess === true ||
+    access.canAccessControlPlane === true ||
     (Array.isArray(access.roleCodes) && access.roleCodes.includes("platform_owner")) ||
     (Array.isArray(access.permissions) && access.permissions.some(
       (permission) =>

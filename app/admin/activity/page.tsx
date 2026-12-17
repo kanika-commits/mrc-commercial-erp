@@ -142,7 +142,7 @@ function ChangeList({ changes }: { changes: any[] }) {
 
 export default function SystemActivityPage() {
   const { access, loading: accessLoading } = useAccessContext();
-  const allowed = access?.isGlobalAccess === true || access?.roleCodes?.includes("platform_owner") === true;
+  const allowed = access?.canAccessControlPlane === true;
   const [organizations, setOrganizations] = useState<any[]>([]);
   const [organizationId, setOrganizationId] = useState("");
   const [users, setUsers] = useState<ActivityUser[]>([]);

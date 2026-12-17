@@ -18,6 +18,8 @@ export type ActiveAccountContext = {
   sites: string[];
   enabledModules: string[];
   isGlobalAccess: boolean;
+  /** Server-verified control-plane capability; remains true in a selected tenant context. */
+  canAccessControlPlane: boolean;
 };
 
 type SupabaseAdminClient = {
@@ -215,7 +217,8 @@ export async function loadActiveAccountContext(
     organizationRoles.map((role: { role_code: string | null }) => role.role_code),
   );
   if (activeGlobalPlatformOwner) roleCodes.push("platform_owner");
-  const isGlobalAccess = !organizationId && roleCodes.includes("platform_owner");
+  const canAccessControlPlane = roleCodes.includes("platform_owner");
+  const isGlobalAccess = !organizationId && canAccessControlPlane;
   const isOrganizationAdmin = roleCodes.includes("super_admin");
 
   // Employee linking is optional and belongs to the full HR schema. The
@@ -233,6 +236,7 @@ export async function loadActiveAccountContext(
       sites: [],
       enabledModules: [],
       isGlobalAccess: true,
+      canAccessControlPlane: true,
     } satisfies ActiveAccountContext;
   }
 
@@ -324,5 +328,6 @@ export async function loadActiveAccountContext(
     sites,
     enabledModules,
     isGlobalAccess: false,
+    canAccessControlPlane,
   } satisfies ActiveAccountContext;
 }

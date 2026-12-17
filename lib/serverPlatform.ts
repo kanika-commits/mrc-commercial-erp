@@ -12,7 +12,7 @@ export function platformAdminClient() {
 export async function requirePlatformOwner(request: Request) {
   const context = await loadPermissionContext(request);
   if ("response" in context) return context;
-  if (context.isGlobalAccess !== true && !context.roleCodes.includes("platform_owner")) {
+  if (context.canAccessControlPlane !== true) {
     return { response: NextResponse.json({ error: "Platform Owner access required." }, { status: 403 }) } as const;
   }
   return context;

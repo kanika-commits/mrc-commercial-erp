@@ -989,7 +989,7 @@ export async function GET(request: Request) {
 
     const account = await loadActiveAccountContext(admin, user);
     if ("response" in account) return account.response;
-    if (account.isGlobalAccess !== true && !account.roleCodes.includes("platform_owner")) return jsonError("Only Platform Owner can view system activity.", 403);
+    if (account.canAccessControlPlane !== true) return jsonError("Only Platform Owner can view system activity.", 403);
 
     const { searchParams } = new URL(request.url);
     const page = numberParam(searchParams.get("page"), 1);
