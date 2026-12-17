@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { Activity, ArrowRight, Landmark, Settings, ShieldCheck, Users } from "lucide-react";
+import type { ComponentType } from "react";
 import { useMemo } from "react";
 import { useAccessContext } from "@/components/AccessContext";
 import { can, hasEnabledModule } from "@/lib/accessControl";
@@ -14,6 +15,16 @@ type ModuleRow = {
   module_name: string;
   route: string;
   sort_order: number;
+};
+
+type DirectoryCard = {
+  key: string;
+  title: string;
+  description: string;
+  href: string;
+  icon: ComponentType<{ className?: string }>;
+  className: string;
+  moduleCode?: string;
 };
 
 const adminModules = [
@@ -78,6 +89,7 @@ function findModule(modules: ModuleRow[], item: (typeof adminModules)[number]) {
 function buildCard(item: (typeof adminModules)[number], module: ModuleRow) {
   return {
     ...item,
+    key: module.module_code,
     title: module.module_name || item.title,
     href: module.route,
     moduleCode: module.module_code,
@@ -104,7 +116,7 @@ export default function AdministrationPage() {
     [moduleNavigation.modules],
   );
 
-  const visibleCards = useMemo(
+  const visibleCards = useMemo<DirectoryCard[]>(
     () =>
       adminModules
         .map((item) => {
@@ -127,6 +139,18 @@ export default function AdministrationPage() {
         .filter(isVisibleCard),
     [access, modules, permissions, canViewSystemActivity, isGlobalPlatformOwner],
   );
+
+  const directoryCards: DirectoryCard[] = isPlatformOwner
+    ? PLATFORM_OWNER_DESTINATIONS.map((destination) => ({
+        key: destination.key,
+        title: destination.label,
+        description: destination.description,
+        href: destination.route,
+        icon: destination.icon,
+        className: destination.className,
+        moduleCode: destination.moduleCode,
+      }))
+    : visibleCards;
 
   if (loading) {
     return (
@@ -153,19 +177,19 @@ export default function AdministrationPage() {
             Administration Directory
           </h2>
 
-          {visibleCards.length === 0 && !isPlatformOwner ? (
+          {directoryCards.length === 0 ? (
             <div className="rounded-lg border border-slate-200 bg-white p-6 text-sm text-slate-500 shadow-sm">
               No administration pages are available in this workspace yet.
             </div>
           ) : (
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-              {(isPlatformOwner ? PLATFORM_OWNER_DESTINATIONS : visibleCards).map((entry) => {
+              {directoryCards.map((entry) => {
                 const Icon = entry.icon;
 
                 return (
-                  <Link key={"key" in entry ? entry.key : entry.moduleCode} href={"route" in entry ? entry.route : entry.href}>
+                  <Link key={entry.key} href={entry.href}>
                     <div
-                      className={`group rounded-xl border bg-gradient-to-br p-4 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md ${module.className}`}
+                      className={`group rounded-xl border bg-gradient-to-br p-4 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md ${entry.className}`}
                     >
                       <div className="flex items-start gap-3">
                         <div className="rounded-xl bg-white/80 p-2 shadow-sm">
@@ -174,7 +198,7 @@ export default function AdministrationPage() {
                         <div className="min-w-0 flex-1">
                           <div className="flex items-start justify-between gap-2">
                             <h2 className="text-sm font-bold leading-5 text-slate-950">
-                              {"title" in entry ? entry.title : entry.label}
+                              {entry.title}
                             </h2>
                             <ArrowRight className="mt-0.5 h-4 w-4 shrink-0 opacity-40 transition group-hover:translate-x-1 group-hover:opacity-100" />
                           </div>
