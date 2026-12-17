@@ -21,7 +21,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     if (!role) return NextResponse.json({ error: "Role was not found." }, { status: 404 });
     if (isProtectedPlatformOwner(role)) return NextResponse.json({ error: "Protected system roles cannot be edited." }, { status: 409 });
     const tenantId = (access as any).tenantContext?.organizationId;
-    if (role.organization_id && tenantId && role.organization_id !== tenantId) return NextResponse.json({ error: "Role is outside the active organization." }, { status: 403 });
+    if (!role.organization_id || !tenantId || role.organization_id !== tenantId) return NextResponse.json({ error: "Role is outside the active organization." }, { status: 403 });
     const body = await request.json().catch(() => ({}));
     const roleName = String(body.role_name || "").trim().replace(/\s+/g, " ");
     if (!roleName) return NextResponse.json({ error: "Role Name is required." }, { status: 400 });

@@ -41,15 +41,12 @@ export async function GET(request: Request) {
 
     const admin = adminClient();
     const roleQuery = admin.from("roles").select("id, organization_id, role_name, role_code, is_system_role").eq("status", "active").order("role_name");
-    const scopedRoleQuery = permission.roleCodes.includes("platform_owner")
-      ? roleQuery
-      : roleQuery.eq("organization_id", (permission as any).tenantContext?.organizationId || "");
+    const selectedOrganizationId = (permission as any).tenantContext?.organizationId || "";
+    const scopedRoleQuery = roleQuery.eq("organization_id", selectedOrganizationId);
     const permissionsQuery = admin
       .from("role_permissions")
       .select("id, organization_id, role_id, module_code, action_code, allowed");
-    const scopedPermissionsQuery = permission.roleCodes.includes("platform_owner")
-      ? permissionsQuery
-      : permissionsQuery.eq("organization_id", (permission as any).tenantContext?.organizationId || "");
+    const scopedPermissionsQuery = permissionsQuery.eq("organization_id", selectedOrganizationId);
     const [roles, modules, permissions] = await Promise.all([
       scopedRoleQuery,
       admin.from("erp_modules").select("id, module_group, module_code, module_name, sort_order, status").eq("status", "active"),
@@ -57,8 +54,9 @@ export async function GET(request: Request) {
     ]);
     for (const result of [roles, modules, permissions]) if (result.error) throw result.error;
     const visibleRoles = (roles.data || []).filter((role: any) =>
-      role.role_code !== "platform_owner" && role.is_system_role !== true ||
-      role.role_code === "super_admin"
+      role.organization_id === selectedOrganizationId &&
+      role.role_code !== "platform_owner" &&
+      role.is_system_role !== true
     );
     return NextResponse.json({ roles: visibleRoles, modules: modules.data || [], permissions: permissions.data || [] });
   } catch (error: any) {
@@ -155,10 +153,8 @@ export async function PUT(request: Request) {
     }
 
     const admin = adminClient();
-    const organizationId = permission.roleCodes.includes("platform_owner")
-      ? null
-      : (permission as any).tenantContext?.organizationId || null;
-    if (!permission.roleCodes.includes("platform_owner") && !organizationId) {
+    const organizationId = (permission as any).tenantContext?.organizationId || null;
+    if (!organizationId) {
       return NextResponse.json({ error: "Tenant organization context is required." }, { status: 403 });
     }
     let roleQuery = admin
@@ -169,7 +165,7 @@ export async function PUT(request: Request) {
     const { data: role, error: roleError } = await roleQuery.maybeSingle();
 
     if (roleError) throw roleError;
-    if (!role) {
+    if (!role || role.organization_id !== organizationId || role.role_code === "platform_owner") {
       return NextResponse.json({ error: "Role is outside the authenticated organization." }, { status: 404 });
     }
 

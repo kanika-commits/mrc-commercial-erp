@@ -33,9 +33,10 @@ export async function GET(request: Request) {
       .select("id, organization_id, role_name, role_code, status, is_system_role, created_at")
       .order("created_at", { ascending: true });
 
-    const scopedQuery = permission.roleCodes.includes("platform_owner")
-      ? query
-      : query.eq("organization_id", (permission as any).tenantContext?.organizationId || "");
+    const selectedOrganizationId = (permission as any).tenantContext?.organizationId || "";
+    // Platform Owners may use this page, but the tenant Roles directory must
+    // never expose global control-plane roles or another organization's roles.
+    const scopedQuery = query.eq("organization_id", selectedOrganizationId);
     const { data, error } = await scopedQuery;
 
     if (error) throw error;
@@ -91,7 +92,7 @@ export async function POST(request: Request) {
     // selected for that organization's users; only a host without tenant
     // context creates a global platform role.
     const organizationId = (permission as any).tenantContext?.organizationId || null;
-    if (!permission.roleCodes.includes("platform_owner") && !organizationId) {
+    if (!organizationId) {
       return NextResponse.json({ error: "Tenant organization context is required." }, { status: 403 });
     }
     let duplicateQuery = supabase

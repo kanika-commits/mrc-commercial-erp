@@ -392,9 +392,14 @@ export async function GET(
 
     if (rolePermissions.error) throw rolePermissions.error;
 
+    const visibleRoles = (roles.data || []).filter((role: any) =>
+      role.role_code !== "platform_owner" && role.organization_id !== null
+    );
+    const visibleRoleIdSet = new Set(visibleRoles.map((role: any) => role.id));
+
     return NextResponse.json({
       profile: profile.data,
-      roles: roles.data || [],
+      roles: visibleRoles,
       organizations: organizations.data || [],
       companies: sortCompanies(companies.data || []),
       sites: sites.data || [],
@@ -402,7 +407,7 @@ export async function GET(
       userRoles: userRoles.data || [],
       accessRows: accessRows.data || [],
       userPermissions: userPermissions.data || [],
-      rolePermissions: rolePermissions.data || [],
+      rolePermissions: (rolePermissions.data || []).filter((row: any) => visibleRoleIdSet.has(row.role_id)),
       linkedEmployee,
       employeeOptions,
     });
@@ -558,6 +563,11 @@ export async function PUT(
       roleOrganizationById = new Map(
         (roleRowsForValidation || []).map((role: any) => [role.id, role.organization_id || null]),
       );
+      if ((roleRowsForValidation || []).some((role: any) =>
+        role.role_code === "platform_owner" || !role.organization_id || !(organization_ids || []).includes(role.organization_id)
+      )) {
+        return NextResponse.json({ error: "Only organization-owned roles may be assigned within the selected organization(s)." }, { status: 403 });
+      }
       if (actorOrganizationIds !== null && (roleRowsForValidation || []).some((role: any) =>
         role.organization_id && !actorOrganizationIds.includes(role.organization_id)
       )) {

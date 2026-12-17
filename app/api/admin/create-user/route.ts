@@ -125,6 +125,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Disposable provisioning must target exactly its named organization." }, { status: 400 });
     }
     const selectedRoleById = new Map((selectedRoles || []).map((role) => [role.id, role]));
+    if ((selectedRoles || []).some((role) =>
+      !role.organization_id || !requestedOrganizationIds.includes(role.organization_id)
+    )) {
+      return NextResponse.json({ error: "Only organization-owned roles may be assigned within the selected organization(s)." }, { status: 403 });
+    }
     const roleRowsByOrganization = new Map<string, RoleRow>();
     for (const roleId of role_ids as string[]) {
       const role = selectedRoleById.get(roleId);

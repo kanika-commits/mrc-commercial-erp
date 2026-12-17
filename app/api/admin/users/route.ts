@@ -145,9 +145,13 @@ export async function GET(request: Request) {
       if (result.error) throw result.error;
     }
 
+    const visibleRoles = (roles.data || []).filter((role: any) =>
+      role.role_code !== "platform_owner" && role.organization_id !== null
+    );
+
     return NextResponse.json({
       profiles: profiles.data || [],
-      roles: roles.data || [],
+      roles: visibleRoles,
       userRoles: userRoles.data || [],
       accessRows: accessRows.data || [],
       organizations: organizations.data || [],
