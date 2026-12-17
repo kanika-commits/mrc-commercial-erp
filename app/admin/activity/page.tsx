@@ -182,7 +182,7 @@ export default function SystemActivityPage() {
     const accessToken = await token();
     if (!accessToken) return;
     const userIds = activityUsers.map((user) => user.user_id).filter(Boolean).join(",");
-    const params = new URLSearchParams({ mode: "presence" });
+    const params = new URLSearchParams({ mode: "presence", organization_id: organizationId });
     if (userIds) params.set("user_ids", userIds);
     const response = await fetch(`/api/admin/activity?${params}`, { headers: { Authorization: `Bearer ${accessToken}` } });
     const payload = await response.json().catch(() => ({}));
@@ -195,7 +195,7 @@ export default function SystemActivityPage() {
         ? presenceByUser[user.user_id]
         : { status: "offline", login_time: null, active_since: null, logout_time: null, last_seen_at: null, browser: null, device_type: null }),
     })));
-  }, [allowed, users]);
+  }, [allowed, users, organizationId]);
 
   const loadActivity = useCallback(async (nextPage = page, overrideFilters = filters) => {
     setLoading(true);

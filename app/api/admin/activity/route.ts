@@ -776,6 +776,10 @@ function onlineCutoffIso() {
   return new Date(Date.now() - ONLINE_THRESHOLD_MS).toISOString();
 }
 
+export function isMissingDeletedRecordsAudit(error: any) {
+  return error?.code === "42P01" || error?.code === "PGRST205" || /deleted_records_audit.*(does not exist|not found)/i.test(String(error?.message || ""));
+}
+
 function sessionIsOnline(session: any) {
   if (!session.last_seen_at) return false;
   return new Date(session.last_seen_at).getTime() >= Date.now() - ONLINE_THRESHOLD_MS;
@@ -1057,12 +1061,13 @@ export async function GET(request: Request) {
     pilotReviewQuery = pilotReviewQuery.eq("organization_id", organizationId);
 
     const [auditResult, deletedResult, pilotReviewResult] = await Promise.all([auditQuery, deletedQuery, pilotReviewQuery]);
+    const deletedRecordsAuditMissing = isMissingDeletedRecordsAudit(deletedResult.error);
     const failedSources = [
       auditResult.error ? "audit records" : null,
-      deletedResult.error ? "deleted-record activity" : null,
+      deletedResult.error && !deletedRecordsAuditMissing ? "deleted-record activity" : null,
       pilotReviewResult.error ? "Pilot RA Bill review activity" : null,
     ].filter(Boolean) as string[];
-    const coreSourceFailure = Boolean(auditResult.error && deletedResult.error);
+    const coreSourceFailure = Boolean(auditResult.error && deletedResult.error && !deletedRecordsAuditMissing);
     if (coreSourceFailure) {
       const presence = await loadPresence(admin, account, [], userFilter, organizationId);
       return NextResponse.json({
