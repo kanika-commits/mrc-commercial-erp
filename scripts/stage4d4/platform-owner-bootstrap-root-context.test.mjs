@@ -36,6 +36,7 @@ vi.mock("@/lib/serverAccountAccess", () => ({
     sites: [],
     enabledModules: [],
     isGlobalAccess: true,
+    canAccessControlPlane: true,
   })),
 }));
 vi.mock("@/lib/serverTenantContext", () => ({
@@ -63,6 +64,7 @@ describe("Platform Owner bootstrap root context", () => {
     expect(body.access.tenantContext.scope).toBe("platform");
     expect(body.access.tenantContext.organizationId).toBeNull();
     expect(body.access.organizations).toEqual([]);
+    expect(body.access.canAccessControlPlane).toBe(true);
     expect(state.tenantResolverCalls).toBe(1);
     expect(body.moduleNavigation.modules.some((module) => module.module_code === "organizations")).toBe(true);
   });
@@ -77,5 +79,6 @@ describe("Platform Owner bootstrap root context", () => {
     expect(body.access.tenantContext.scope).toBe("organization");
     expect(body.access.tenantContext.organizationId).toBe("org-runtime");
     expect(body.access.organizations).toEqual(["org-runtime"]);
+    expect(body.access.canAccessControlPlane).toBe(true);
   });
 });

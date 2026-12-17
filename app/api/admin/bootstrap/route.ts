@@ -142,6 +142,7 @@ export async function GET(request: Request) {
       sites: tenantScoped ? tenantContext.siteAccess : accountContext.sites,
       enabledModules: tenantScoped ? tenantContext.enabledModules : accountContext.enabledModules,
       isGlobalAccess: accountContext.isGlobalAccess,
+      canAccessControlPlane: accountContext.canAccessControlPlane,
       tenantContext,
     };
 
