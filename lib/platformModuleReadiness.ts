@@ -92,7 +92,7 @@ export const CANONICAL_CUSTOMER_MODULE_CODES = new Set([
   "procurement_purchase_orders", "procurement_purchase_order_approval",
   "procurement_goods_receipts", "procurement_inventory", "procurement_items", "vendors",
   "company_bank_accounts", "ra_bills", "debit_notes", "credit_notes", "ra_approval",
-  "invoices", "itc_claims", "payments", "work_orders",
+  "invoices", "itc_claims", "payments", "work_orders", "wo_approval",
 ]);
 
 // These surfaces are safe to assign per organization. The server routes still
