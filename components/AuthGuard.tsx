@@ -276,7 +276,7 @@ function hasRouteAccess(
 
   const tenantScoped = access.tenantContext?.scope === "organization";
   const globalAccess = hasGlobalAccess(access) && !tenantScoped;
-  const platformOwner = access.roleCodes.includes("platform_owner");
+  const platformOwner = access.canAccessControlPlane === true;
 
   // The clone's localhost mapping is a tenant hostname, so Platform Owners
   // need an explicit, server-authorized control-plane path even while viewing
@@ -288,7 +288,7 @@ function hasRouteAccess(
   if (globalAccess) return true;
 
   if (pathname === "/admin/activity") {
-    return access.roleCodes.includes("super_admin") || can(access.permissions, "system_activity", "view");
+    return access.canAccessControlPlane === true;
   }
 
   if (pathname === "/") {

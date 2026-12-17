@@ -168,6 +168,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const permissions = access?.permissions || [];
   const tenantScoped = access?.tenantContext?.scope === "organization";
   const globalAccess = hasGlobalAccess(access) && !tenantScoped;
+  const controlPlaneAccess = access?.canAccessControlPlane === true;
   const effectiveNavigation =
     (moduleNavigation.modules || []).length === 0
       ? DEFAULT_MODULE_NAVIGATION
@@ -189,8 +190,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const canViewModule = useCallback(
     (moduleCode: string) =>
       (moduleCode === "settings_password" || hasEnabledModule(access, moduleCode)) &&
-      (moduleCode === "settings_password" || (globalAccess && isPlatformOwnerControlPlaneModule(moduleCode)) || can(permissions, moduleCode, "view")),
-    [access, globalAccess, permissions],
+      (moduleCode === "settings_password" || ((globalAccess || controlPlaneAccess) && isPlatformOwnerControlPlaneModule(moduleCode)) || can(permissions, moduleCode, "view")),
+    [access, controlPlaneAccess, globalAccess, permissions],
   );
 
   const navLeaf = useCallback(

@@ -139,8 +139,7 @@ export function hasEnabledModule(access: CurrentUserAccess | null | undefined, m
   return Boolean(
     access &&
       (moduleCode === "settings_password" ||
-        (access.tenantContext?.scope === "platform" &&
-          hasGlobalAccess(access) &&
+        (access.canAccessControlPlane === true &&
           isPlatformOwnerControlPlaneModule(moduleCode)) ||
         enabledModules.includes(moduleCode)),
   );

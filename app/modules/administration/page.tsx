@@ -105,9 +105,9 @@ function isVisibleCard(
 export default function AdministrationPage() {
   const { access, moduleNavigation, loading } = useAccessContext();
   const permissions = access?.permissions || [];
-  const isPlatformOwner = access?.roleCodes?.includes("platform_owner") === true;
-  const isGlobalPlatformOwner = isPlatformOwner && access?.tenantContext?.scope !== "organization";
-  const canViewSystemActivity = isGlobalPlatformOwner;
+  const isPlatformOwner = access?.canAccessControlPlane === true;
+  const isGlobalPlatformOwner = isPlatformOwner;
+  const canViewSystemActivity = isPlatformOwner;
   const modules = useMemo(
     () =>
       ((moduleNavigation.modules || []) as ModuleRow[]).filter(
