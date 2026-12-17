@@ -108,21 +108,21 @@ export default function AdministrationPage() {
     () =>
       adminModules
         .map((item) => {
-          const module = findModule(modules, item);
-          if (!module) {
+          const matchedModule = findModule(modules, item);
+          if (!matchedModule) {
             return null;
           }
-          if (module.module_code === "system_activity") {
-            return canViewSystemActivity ? buildCard(item, module) : null;
+          if (matchedModule.module_code === "system_activity") {
+            return canViewSystemActivity ? buildCard(item, matchedModule) : null;
           }
-          if (!isGlobalPlatformOwner && !hasEnabledModule(access, module.module_code)) {
+          if (!isGlobalPlatformOwner && !hasEnabledModule(access, matchedModule.module_code)) {
             return null;
           }
-          if (!can(permissions, module.module_code, "view")) {
+          if (!can(permissions, matchedModule.module_code, "view")) {
             return null;
           }
 
-          return buildCard(item, module);
+          return buildCard(item, matchedModule);
         })
         .filter(isVisibleCard),
     [access, modules, permissions, canViewSystemActivity, isGlobalPlatformOwner],
@@ -159,11 +159,11 @@ export default function AdministrationPage() {
             </div>
           ) : (
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-              {(isGlobalPlatformOwner ? PLATFORM_OWNER_DESTINATIONS : visibleCards).map((module) => {
-                const Icon = module.icon;
+              {(isPlatformOwner ? PLATFORM_OWNER_DESTINATIONS : visibleCards).map((entry) => {
+                const Icon = entry.icon;
 
                 return (
-                  <Link key={"key" in module ? module.key : module.moduleCode} href={"route" in module ? module.route : module.href}>
+                  <Link key={"key" in entry ? entry.key : entry.moduleCode} href={"route" in entry ? entry.route : entry.href}>
                     <div
                       className={`group rounded-xl border bg-gradient-to-br p-4 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md ${module.className}`}
                     >
@@ -174,12 +174,12 @@ export default function AdministrationPage() {
                         <div className="min-w-0 flex-1">
                           <div className="flex items-start justify-between gap-2">
                             <h2 className="text-sm font-bold leading-5 text-slate-950">
-                              {"title" in module ? module.title : module.label}
+                              {"title" in entry ? entry.title : entry.label}
                             </h2>
                             <ArrowRight className="mt-0.5 h-4 w-4 shrink-0 opacity-40 transition group-hover:translate-x-1 group-hover:opacity-100" />
                           </div>
                           <p className="mt-1 line-clamp-2 text-xs leading-5 text-slate-500">
-                            {module.description}
+                            {entry.description}
                           </p>
                         </div>
                       </div>
