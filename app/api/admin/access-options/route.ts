@@ -48,6 +48,7 @@ export async function GET(request: Request) {
         .from("roles")
         .select("id, organization_id, role_name, role_code")
         .eq("status", "active")
+        .not("organization_id", "is", null)
         .order("role_name"),
       actorOrganizationIds ? organizationsQuery.in("id", actorOrganizationIds) : organizationsQuery,
       actorOrganizationIds ? companiesQuery.in("organization_id", actorOrganizationIds) : companiesQuery,
@@ -60,7 +61,7 @@ export async function GET(request: Request) {
     }
 
     return NextResponse.json({
-      roles: (roles.data || []).filter((role) => role.role_code !== "platform_owner"),
+      roles: (roles.data || []).filter((role) => role.role_code !== "platform_owner" && Boolean(role.organization_id)),
       organizations: organizations.data || [],
       companies: sortCompanies(companies.data || []),
       sites: sites.data || [],

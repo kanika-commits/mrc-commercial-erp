@@ -111,6 +111,7 @@ export default function NewUserPage() {
         : [...prev, orgId];
 
       if (exists) {
+        setSelectedRoleIds((rolePrev) => rolePrev.filter((roleId) => roles.find((role) => role.id === roleId)?.organization_id !== orgId));
         const removedCompanyIds = companies
           .filter((company) => company.organization_id === orgId)
           .map((company) => company.id);
@@ -173,8 +174,16 @@ export default function NewUserPage() {
   const visibleRoles = useMemo(
     () => selectedOrganizationIds.length
       ? roles.filter((role) => selectedOrganizationIds.includes(role.organization_id))
-      : roles,
+      : [],
     [roles, selectedOrganizationIds],
+  );
+
+  const roleGroups = useMemo(
+    () => organizations.filter((organization) => selectedOrganizationIds.includes(organization.id)).map((organization) => ({
+      organization,
+      roles: visibleRoles.filter((role) => role.organization_id === organization.id),
+    })),
+    [organizations, selectedOrganizationIds, visibleRoles],
   );
 
   function selectVisibleSites() {
@@ -324,18 +333,19 @@ export default function NewUserPage() {
       <section className="rounded-lg border bg-white p-6">
         <h2 className="mb-4 text-xl font-semibold">Roles</h2>
 
-        <div className="grid gap-3 md:grid-cols-2">
-          {visibleRoles.map((role) => (
-            <label key={role.id} className="flex items-center gap-2 rounded border p-3">
-              <input
-                type="checkbox"
-                checked={selectedRoleIds.includes(role.id)}
-                onChange={() => toggleRole(role.id)}
-              />
-              <span>{role.role_name}</span>
-            </label>
-          ))}
-        </div>
+        {selectedOrganizationIds.length === 0 ? <p className="text-gray-500">Select organization first.</p> : roleGroups.map(({ organization, roles: organizationRoles }) => (
+          <div key={organization.id} className="mb-4 last:mb-0">
+            <h3 className="mb-2 text-sm font-semibold text-slate-700">{organization.name} - {organization.code}</h3>
+            <div className="grid gap-3 md:grid-cols-2">
+              {organizationRoles.map((role) => (
+                <label key={role.id} className="flex items-center gap-2 rounded border p-3">
+                  <input type="checkbox" checked={selectedRoleIds.includes(role.id)} onChange={() => toggleRole(role.id)} />
+                  <span>{role.role_name}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        ))}
       </section>
 
       <section className="rounded-lg border bg-white p-6">
