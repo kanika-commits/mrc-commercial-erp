@@ -43,6 +43,8 @@ DB="${SITEQUBE_PGDATABASE:-postgres}"
 CA="${SITEQUBE_CA:-}"
 PASSFILE="${PGPASSFILE:-}"
 DISPOSABLE="${SITEQUBE_DISPOSABLE:-0}"
+ROLLBACK_001="$ROOT_DIR/docs/production-migration-package/rollback-202612180001-company-assignment-compat.sql"
+APPLIED_001=0
 
 psql_run(){
   if [[ "$DISPOSABLE" == 1 ]]; then
@@ -72,8 +74,22 @@ if [[ "${SITEQUBE_APPLY:-0}" != "1" ]]; then
 fi
 [[ "${SITEQUBE_PRODUCTION_APPROVED:-}" == "YES" ]] || fail "explicit Production approval required"
 preflight
+cleanup(){
+  rc=$?
+  set +e
+  if (( rc != 0 )) && (( APPLIED_001 == 1 )) && [[ "${SITEQUBE_AUTO_ROLLBACK:-0}" == "1" ]]; then
+    echo "ROLLBACK: restoring scoped 001 RPC artifact" >&2
+    psql_run -f "$ROLLBACK_001" >/dev/null || echo "ROLLBACK_FAILED=1" >&2
+  fi
+  exit "$rc"
+}
+trap cleanup EXIT INT TERM
 for i in 0 1 2 3; do
   echo "APPLY: ${FILES[$i]}"
   psql_run -f "${FILES[$i]}"
+  if [[ "$i" == 3 ]]; then APPLIED_001=1; fi
+  if [[ "$DISPOSABLE" == 1 && "${SITEQUBE_TEST_FAIL_AFTER:-}" == "$((i + 1))" ]]; then
+    fail "disposable failure hook after migration $((i + 1))"
+  fi
 done
 echo "PASS: approved four-migration sequence completed"
