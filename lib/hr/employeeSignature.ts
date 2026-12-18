@@ -47,8 +47,7 @@ export async function getEmployeeSignatureBlock(
     .from("hr_employees")
     .select("id, email, employee_code, employee_name, organization_id, company:companies!hr_employees_company_organization_fkey(company_name), site:sites!hr_employees_site_organization_fkey(site_name), department:hr_departments!hr_employees_department_organization_fkey(department_name), designation:hr_designations!hr_employees_designation_organization_fkey(designation_name)")
     .neq("status", "deleted")
-    .limit(1)
-    .maybeSingle();
+    .limit(1);
 
   if (resolvedEmployeeId) {
     query = query.eq("id", resolvedEmployeeId);
@@ -59,7 +58,7 @@ export async function getEmployeeSignatureBlock(
   }
   if (input.organizationId) query = query.eq("organization_id", input.organizationId);
 
-  const { data: employee, error: employeeError } = await query;
+  const { data: employee, error: employeeError } = await query.maybeSingle();
   if (employeeError) throw employeeError;
   if (!employee) return null;
 
