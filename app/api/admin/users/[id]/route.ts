@@ -16,6 +16,7 @@ import {
 } from "@/app/api/admin/users/_employeeLinking";
 import { recordDisposableUserRecords } from "@/lib/disposableHrLabourUserTracking.server";
 import { loadDisposableUserRecords } from "@/lib/disposableHrLabourUserTracking.server";
+import { previewTestControlsEnabled } from "@/lib/previewTestControls";
 
 function adminClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -111,11 +112,13 @@ async function loadActiveDisposablePermissionRun(
     // during a coordinated clone lifecycle. Resolve ownership through the
     // organization's authoritative active marker before refusing the save.
     // If the marker cannot identify exactly one run, remain fail-closed.
-    const markers = await supabase
-      .from("organizations")
-      .select("id, is_disposable_test, disposable_test_run_id, disposable_test_status")
-      .in("id", organizationIds);
-    if (markers.error) throw markers.error;
+    const markers = previewTestControlsEnabled()
+      ? await supabase
+        .from("organizations")
+        .select("id, is_disposable_test, disposable_test_run_id, disposable_test_status")
+        .in("id", organizationIds)
+      : { data: [], error: null };
+    if (markers.error && !["42703", "42P01", "PGRST204", "PGRST205"].includes(markers.error.code || "")) throw markers.error;
     const markerByOrganization = new Map(
       (markers.data || []).map((row: any) => [row.id, row]),
     );

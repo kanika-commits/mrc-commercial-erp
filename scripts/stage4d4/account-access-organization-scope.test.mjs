@@ -138,20 +138,29 @@ describe("organization-scoped account access", () => {
     expect(context.permissions).toEqual([{ module_code: "*", action_code: "*", allowed: true }]);
   });
 
-  it("fails closed when the organization-scoped role columns are unavailable", async () => {
+  it("uses the legacy role adapter only within an explicit organization assignment", async () => {
+    let userRoleCalls = 0;
     const missingSchemaAdmin = {
       from(table) {
         const builder = query(table);
         if (table === "user_roles") {
-          builder.then = (resolve) => Promise.resolve({ data: null, error: { code: "42703" } }).then(resolve);
+          userRoleCalls += 1;
+          if (userRoleCalls === 1) {
+            builder.then = (resolve) => Promise.resolve({ data: null, error: { code: "42703" } }).then(resolve);
+          }
         }
         return builder;
       },
     };
 
     const context = await loadActiveAccountContext(missingSchemaAdmin, user, { organizationId: "org-a" });
-    expect(context.response.status).toBe(503);
-    expect(await context.response.json()).toMatchObject({ code: "ORG_ROLE_SCHEMA_UNAVAILABLE" });
+    expect(context).not.toHaveProperty("response");
+    expect(context.organizations).toEqual(["org-a"]);
+    expect(context.permissions).toContainEqual({ module_code: "companies", action_code: "view", allowed: true });
+    expect(context.permissions).not.toContainEqual({ module_code: "*", action_code: "*", allowed: true });
+    const foreign = await loadActiveAccountContext(missingSchemaAdmin, user, { organizationId: "org-c" });
+    expect(foreign).toHaveProperty("response");
+    expect(foreign.response.status).toBe(403);
   });
 
   it("fails closed for an organization that is not in the account scope", async () => {

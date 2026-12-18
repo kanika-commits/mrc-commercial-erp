@@ -216,8 +216,6 @@ export async function loadActiveAccountContext(
   if (activeGlobalPlatformOwner) roleCodes.push("platform_owner");
   const canAccessControlPlane = roleCodes.includes("platform_owner");
   const isGlobalAccess = !organizationId && canAccessControlPlane;
-  const isOrganizationAdmin = roleCodes.includes("super_admin");
-
   // Employee linking is optional and belongs to the full HR schema. The
   // Phase 1 control plane does not define hr_employees.user_id, so account
   // authentication must not depend on that optional column. HR-specific
@@ -282,22 +280,6 @@ export async function loadActiveAccountContext(
       allowed: permission.allowed,
     });
   });
-
-  // A tenant Super Admin inherits the established action policy for every
-  // module currently enabled for this organization. This is derived on every
-  // access response, so later Platform Owner changes take effect immediately
-  // without a one-time permission grant or a wildcard/global permission.
-  if (organizationId && isOrganizationAdmin) {
-    for (const moduleCode of enabledModules) {
-      for (const actionCode of availableActionsForModule(moduleCode)) {
-        permissionMap.set(`${moduleCode}:${actionCode}`, {
-          module_code: moduleCode,
-          action_code: actionCode,
-          allowed: true,
-        });
-      }
-    }
-  }
 
   // Selected-organization Platform Owner access is derived from the active
   // entitlement, not persisted as tenant permissions. Keep the account

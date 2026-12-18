@@ -63,6 +63,7 @@ vi.mock("@/lib/serverPlatform", () => ({
 process.env.NEXT_PUBLIC_SUPABASE_URL = "https://synthetic.invalid";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "synthetic";
 process.env.SITEQUBE_DISPOSABLE_TESTS_ENABLED = "true";
+process.env.SITEQUBE_PREVIEW_TEST_CONTROLS_ENABLED = "true";
 const requestFor = (organizationId, method = "GET", body) => new Request(`http://localhost/api/admin/organizations/${organizationId}/modules`, {
   method,
   headers: { authorization: "Bearer synthetic", "content-type": "application/json" },
