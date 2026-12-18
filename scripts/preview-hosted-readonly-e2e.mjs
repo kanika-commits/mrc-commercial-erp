@@ -40,8 +40,13 @@ async function pdfCheck(label, token, path) {
 async function denied(label, token, path) { const result = await request(token, path); if (![403, 404].includes(result.response.status)) throw new Error(`${label}: expected 403/404, got HTTP ${result.response.status}`); console.log(`PASS: ${label} HTTP ${result.response.status}`); }
 const tokenA = await login(process.env.E2E_PREVIEW_ORG_A_EMAIL, process.env.E2E_PREVIEW_ORG_A_PASSWORD);
 const tokenB = await login(process.env.E2E_PREVIEW_ORG_B_EMAIL, process.env.E2E_PREVIEW_ORG_B_PASSWORD);
-await pdfCheck("MRC Work Order PDF", tokenA, `/api/work-orders/${ids.workOrder}/generated-pdf`);
-await pdfCheck("MRC Purchase Order PDF", tokenA, `/api/procurement/purchase-orders/${ids.purchaseOrder}/pdf`);
-await denied("Runtime G Work Order denial", tokenB, `/api/work-orders/${ids.workOrder}/generated-pdf`);
-await denied("Runtime G Purchase Order denial", tokenB, `/api/procurement/purchase-orders/${ids.purchaseOrder}/pdf`);
-console.log("PASS: hosted read-only Preview PDF and tenant-boundary checks");
+const checks = [
+  ["MRC Work Order PDF", () => pdfCheck("MRC Work Order PDF", tokenA, `/api/work-orders/${ids.workOrder}/generated-pdf`)],
+  ["MRC Purchase Order PDF", () => pdfCheck("MRC Purchase Order PDF", tokenA, `/api/procurement/purchase-orders/${ids.purchaseOrder}/pdf`)],
+  ["Runtime G Work Order denial", () => denied("Runtime G Work Order denial", tokenB, `/api/work-orders/${ids.workOrder}/generated-pdf`)],
+  ["Runtime G Purchase Order denial", () => denied("Runtime G Purchase Order denial", tokenB, `/api/procurement/purchase-orders/${ids.purchaseOrder}/pdf`)],
+];
+let failures = 0;
+for (const [label, check] of checks) { try { await check(); } catch (error) { failures += 1; console.error(`FAIL: ${label}: ${error instanceof Error ? error.message : "sanitized check failure"}`); } }
+if (failures) process.exitCode = 1;
+else console.log("PASS: hosted read-only Preview PDF and tenant-boundary checks");

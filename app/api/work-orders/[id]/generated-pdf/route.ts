@@ -53,6 +53,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     }
     return new NextResponse(await renderApprovedWorkOrderPdfById(admin, id, tenant.organizationId), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${value(order.wo_number) || "work-order"}.pdf"` } });
   } catch (error: any) {
+    if (String(error?.message || "").includes("approver has no configured usable signature asset")) {
+      return NextResponse.json({
+        code: "WORK_ORDER_APPROVER_SIGNATURE_MISSING",
+        error: "The approved Work Order approver has no configured usable signature asset.",
+      }, { status: 409 });
+    }
     return NextResponse.json({ error: error.message || "Could not generate Work Order PDF." }, { status: 500 });
   }
 }
