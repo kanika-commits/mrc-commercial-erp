@@ -23,8 +23,9 @@ assert.match(migration, /storage_bucket[\s\S]+length\(trim\(storage_bucket\)\) >
 assert.match(migration, /storage_key[\s\S]+length\(trim\(storage_key\)\) > 0/, "Migration must reject empty storage keys");
 
 assert.match(helper, /export async function getEmployeeSignatureBlock/, "Reusable server helper must expose getEmployeeSignatureBlock");
-assert.match(helper, /\.eq\("id", input\.employeeId\)/, "Helper must resolve by employeeId");
-assert.match(helper, /\.eq\("user_id", input\.userId\)/, "Helper must resolve linked userId through hr_employees.user_id");
+assert.match(helper, /\.eq\("id", resolvedEmployeeId\)/, "Helper must resolve by employeeId");
+assert.match(helper, /hr_employee_user_links/, "Helper must resolve linked users through the supported mapping table");
+assert.match(helper, /\.eq\("organization_id", input\.organizationId\)/, "Helper must scope user-to-employee resolution to the selected organization");
 assert.match(helper, /employee_name/, "Helper must derive employee name from employee master");
 assert.match(helper, /employee_code/, "Helper must derive employee code from employee master");
 assert.match(helper, /department:hr_departments!hr_employees_department_organization_fkey\(department_name\)/, "Helper must use the explicit employee/department organization foreign key");
@@ -37,11 +38,11 @@ assert.match(helper, /input\.includeSignedUrl !== false/, "Signed preview URL cr
 assert.doesNotMatch(helper, /publicUrl|getPublicUrl|storage\/v1\/object\/public/, "Helper must not expose public signature URLs");
 
 assert.match(route, /export async function GET/, "Signature API must support GET");
-assert.match(route, /requirePermission\(request, HR_EMPLOYEES_MODULE_CODE, "view"\)/, "GET must require hr_employees:view");
+assert.match(route, /requireHrTenantPermission\(request, HR_EMPLOYEES_MODULE_CODE, "view"\)/, "GET must require tenant-scoped hr_employees:view");
 assert.match(route, /export async function POST/, "Signature API must support upload/replace");
 assert.match(route, /export async function PUT[\s\S]+return POST\(request, context\)/, "Signature API must support PUT via the upload/replace path");
-assert.match(route, /requirePermission\(request, HR_EMPLOYEES_MODULE_CODE, "edit"\)/, "Upload and delete must require hr_employees:edit");
-assert.match(route, /canAccessHrEmployee\(admin, auth, employee\)/, "API must enforce existing employee scope");
+assert.match(route, /requireHrTenantPermission\(request, HR_EMPLOYEES_MODULE_CODE, "edit"\)/, "Upload and delete must require tenant-scoped hr_employees:edit");
+assert.match(route, /canAccessHrEmployee\(admin, auth, employee, trustedOrganizationId\)/, "API must enforce tenant-scoped employee access");
 assert.match(route, /const SIGNATURE_BUCKET = "employee-signatures"/, "API must use the employee-signatures bucket");
 assert.match(route, /const MAX_SIGNATURE_SIZE = 2 \* 1024 \* 1024/, "API must enforce a 2 MB max signature size");
 assert.match(route, /\["image\/png", "png"\]/, "API must accept PNG signatures");

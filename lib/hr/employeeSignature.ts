@@ -57,6 +57,7 @@ export async function getEmployeeSignatureBlock(
   } else {
     return null;
   }
+  if (input.organizationId) query = query.eq("organization_id", input.organizationId);
 
   const { data: employee, error: employeeError } = await query;
   if (employeeError) throw employeeError;
