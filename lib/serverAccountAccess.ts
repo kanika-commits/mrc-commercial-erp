@@ -82,7 +82,7 @@ export async function loadActiveAccountContext(
   options: AccountContextOptions = {},
 ) {
   const organizationId = String(options.organizationId || "").trim() || null;
-  const [
+  let [
     profileResult,
     userRolesResult,
     userPermissionsResult,
@@ -112,12 +112,10 @@ export async function loadActiveAccountContext(
   ]);
 
   if (profileResult.error) throw profileResult.error;
+  let legacyRoleSchema = false;
   if (organizationId && organizationRoleSchemaUnavailable(userRolesResult.error)) {
-    return failure(
-      "Organization-scoped role access is unavailable until the tenant role schema is installed.",
-      503,
-      "ORG_ROLE_SCHEMA_UNAVAILABLE",
-    );
+    legacyRoleSchema = true;
+    userRolesResult = await admin.from("user_roles").select("role_id").eq("user_id", user.id);
   }
   if (userRolesResult.error) throw userRolesResult.error;
   if (userPermissionsResult.error) throw userPermissionsResult.error;
@@ -142,16 +140,13 @@ export async function loadActiveAccountContext(
     return inactiveAccountResponse();
   }
 
-  const rolesResult = organizationId
+  let rolesResult = organizationId
     ? await admin.from("roles").select("id, role_code, status, organization_id").in("id", roleIds)
     : await admin.from("roles").select("id, role_code, status").in("id", roleIds);
 
   if (organizationId && organizationRoleSchemaUnavailable(rolesResult.error)) {
-    return failure(
-      "Organization-scoped role access is unavailable until the tenant role schema is installed.",
-      503,
-      "ORG_ROLE_SCHEMA_UNAVAILABLE",
-    );
+    legacyRoleSchema = true;
+    rolesResult = await admin.from("roles").select("id, role_code, status").in("id", roleIds);
   }
   if (rolesResult.error) throw rolesResult.error;
 
@@ -170,9 +165,13 @@ export async function loadActiveAccountContext(
     return assignments.length > 0 && assignments.every((row) => row.organization_id == null);
   };
 
+  const accessRows = accessRowsResult.data || [];
+  const hasScopedAssignment = organizationId && accessRows.some((row: { organization_id?: string | null }) => row.organization_id === organizationId);
   const organizationRoles = organizationId
-    ? roles.filter((role: { id: string; organization_id?: string | null }) =>
-      role.organization_id === organizationId && isAssignedToOrganization(role.id, organizationId))
+    ? legacyRoleSchema && hasScopedAssignment
+      ? roles
+      : roles.filter((role: { id: string; organization_id?: string | null }) =>
+        role.organization_id === organizationId && isAssignedToOrganization(role.id, organizationId))
     : roles;
   const organizationRoleIds = organizationRoles.map((role: { id: string }) => role.id);
   const globalRoleIds = organizationId
@@ -181,7 +180,7 @@ export async function loadActiveAccountContext(
       .filter((role: { id: string }) => (roleAssignmentRows.get(role.id) || []).every((row) => row.organization_id == null))
       .map((role: { id: string }) => role.id)
     : [];
-  const rolePermissionsResult = organizationId
+  let rolePermissionsResult = organizationId && !legacyRoleSchema
     ? await admin
       .from("role_permissions")
       .select("module_code, action_code, allowed, organization_id")
@@ -193,16 +192,16 @@ export async function loadActiveAccountContext(
       .in("role_id", roleIds);
 
   if (organizationId && organizationRoleSchemaUnavailable(rolePermissionsResult.error)) {
-    return failure(
-      "Organization-scoped role access is unavailable until the tenant role schema is installed.",
-      503,
-      "ORG_ROLE_SCHEMA_UNAVAILABLE",
-    );
+    legacyRoleSchema = true;
+    rolePermissionsResult = await admin
+      .from("role_permissions")
+      .select("module_code, action_code, allowed")
+      .in("role_id", organizationRoleIds);
   }
   if (rolePermissionsResult.error) throw rolePermissionsResult.error;
   const activeGlobalPlatformOwner = organizationId && roles.some(
     (role: { organization_id?: string | null; role_code?: string | null; status?: string | null }) =>
-      role.organization_id == null && role.role_code === "platform_owner" && isActiveStatus(role.status),
+      (!legacyRoleSchema && role.organization_id == null || legacyRoleSchema) && role.role_code === "platform_owner" && isActiveStatus(role.status),
   );
 
   if (organizationId && globalRoleIds.length > 0 && roles.length < roleIds.length) {
@@ -240,7 +239,6 @@ export async function loadActiveAccountContext(
     } satisfies ActiveAccountContext;
   }
 
-  const accessRows = accessRowsResult.data || [];
   const organizations = organizationId
     ? [organizationId]
     : uniqueValues(accessRows.map((row: { organization_id: string | null }) => row.organization_id));
