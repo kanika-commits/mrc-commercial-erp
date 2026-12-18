@@ -37,18 +37,27 @@ if rg -n '202612010020|202609100016|100_|99_|38cdbfc1' "${FILES[@]}" >/dev/null;
 fi
 
 HOST="${SITEQUBE_PGHOST:-}"
+PORT="${SITEQUBE_PGPORT:-5432}"
 USER="${SITEQUBE_PGUSER:-}"
 DB="${SITEQUBE_PGDATABASE:-postgres}"
 CA="${SITEQUBE_CA:-}"
 PASSFILE="${PGPASSFILE:-}"
+DISPOSABLE="${SITEQUBE_DISPOSABLE:-0}"
 
 psql_run(){
-  PGSSLMODE=verify-full PGSSLROOTCERT="$CA" PGPASSFILE="$PASSFILE" \
-    psql -X -v ON_ERROR_STOP=1 -h "$HOST" -U "$USER" -d "$DB" "$@"
+  if [[ "$DISPOSABLE" == 1 ]]; then
+    PGPASSFILE="$PASSFILE" psql -X -v ON_ERROR_STOP=1 -h "$HOST" -p "$PORT" -U "$USER" -d "$DB" "$@"
+  else
+    PGSSLMODE=verify-full PGSSLROOTCERT="$CA" PGPASSFILE="$PASSFILE" \
+      psql -X -v ON_ERROR_STOP=1 -h "$HOST" -p "$PORT" -U "$USER" -d "$DB" "$@"
+  fi
 }
 
 preflight(){
-  [[ "$HOST" != "" && "$USER" != "" && -f "$CA" && -f "$PASSFILE" ]] || fail "database connection variables or protected files missing"
+  [[ "$HOST" != "" && "$USER" != "" ]] || fail "database connection variables missing"
+  if [[ "$DISPOSABLE" != 1 ]]; then
+    [[ -f "$CA" && -f "$PASSFILE" ]] || fail "protected CA or password file missing"
+  fi
   psql_run -Atqc "begin read only; select current_setting('transaction_read_only')='on'; rollback;" | grep -qx t || fail "target is not read-only preflightable"
   psql_run -Atqc "select to_regclass('public.organization_memberships') is not null and to_regclass('public.user_access_assignments') is not null and to_regclass('public.hr_employee_company_assignments') is not null" | grep -qx t || fail "required prerequisites missing"
 }
