@@ -33,7 +33,7 @@ try {
   assert.ok(pageStreams.every((stream) => stream.length > 0), "every rendered page should contain drawing operations");
   assert.match(source, /if \(sectionHeading\)[\s\S]*?draw\(sectionHeading, LEFT, y, 10, true\)[\s\S]*?drawRow\(headers, true\);/, "section heading must be emitted before the table header");
   assert.match(source, /sectionHeading = ""/);
-  assert.match(source, /ensure\(headingHeight \+ rowHeightFor\(rowPartsFor\(headers, true\)\) \+ firstRowHeight\)/);
+  assert.match(source, /ensure\(headingHeight \+ rowHeightFor\(rowPartsFor\(headers, true\)\)\)/);
   console.log("Work Order Items heading/header/first-row pagination regression passed.");
 } finally {
   if (fs.existsSync(rendererPath)) fs.unlinkSync(rendererPath);

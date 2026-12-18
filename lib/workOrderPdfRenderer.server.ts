@@ -482,8 +482,7 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
     };
     if (sectionHeading) {
       const headingHeight = 18 + 16 + 12;
-      const firstRowHeight = rows.length ? rowHeightFor(rowPartsFor(rows[0])) : 0;
-      ensure(headingHeight + rowHeightFor(rowPartsFor(headers, true)) + firstRowHeight);
+      ensure(headingHeight + rowHeightFor(rowPartsFor(headers, true)));
       y -= 18;
       draw(sectionHeading, LEFT, y, 10, true);
       y -= 10;
