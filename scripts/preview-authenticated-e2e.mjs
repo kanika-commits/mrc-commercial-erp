@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { createClient } from "@supabase/supabase-js";
 import fs from "node:fs";
+import { responseError } from "./preview-e2e-diagnostics.mjs";
 
 // Load protected local configuration without ever printing values. Shell/CI
 // variables remain authoritative when already present.
@@ -50,11 +51,6 @@ async function api(token, path, init = {}) {
 }
 function record(name, state, evidence) { results.push({ name, state, evidence }); console.log(`${state}: ${name}${evidence ? ` (${evidence})` : ""}`); }
 async function check(name, fn) { try { await fn(); } catch (error) { record(name, "FAIL", error instanceof Error ? error.message : "request failed"); } }
-function responseError(result) {
-  return result.body && typeof result.body === "object" && !ArrayBuffer.isView(result.body)
-    ? String(result.body.error || `HTTP ${result.response.status}`)
-    : `HTTP ${result.response.status}`;
-}
 function required(name) { const value = process.env[name]; if (!value) throw new Error(`missing ${name}`); return value; }
 function json(name) { return JSON.parse(required(name)); }
 
