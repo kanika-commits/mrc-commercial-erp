@@ -158,13 +158,17 @@ export async function loadLinkedEmployeeForUser(
   userId: string,
   actorOrganizationIds: string[] | null,
 ): Promise<any> {
-  // The currently applied HR foundation has no hr_employees.user_id column.
-  // Keep account/user administration usable and fail closed for the optional
-  // employee-link feature until its dedicated schema exists.
-  void admin;
-  void userId;
-  void actorOrganizationIds;
-  return null;
+  const profile = await loadProfileForAudit(admin, userId);
+  if (!profile?.email) return null;
+  let query = admin
+    .from("hr_employees")
+    .select("id, organization_id, company_id, site_id, employee_code, employee_name, email, status")
+    .eq("email", profile.email)
+    .eq("status", "active");
+  if (actorOrganizationIds?.length) query = query.in("organization_id", actorOrganizationIds);
+  const { data, error } = await query.maybeSingle();
+  if (error) throw error;
+  return data || null;
 }
 
 export async function setUserEmployeeLink(
@@ -193,40 +197,8 @@ export async function setUserEmployeeLink(
 
   if (!nextEmployeeId) {
     if (!currentEmployee) return { linked_employee_id: null, link_changed: false } as const;
+    return { error: "Email-backed employee links cannot be removed without a dedicated link column; no employee data was changed.", status: 409 } as const;
 
-    const previousProfile = await loadProfileForAudit(admin, input.userId);
-    const { error: unlinkError } = await admin
-      .from("hr_employees")
-      .update({ user_id: null, updated_by: auth.user.id, updated_at: new Date().toISOString() })
-      .eq("id", currentEmployee.id);
-
-    if (unlinkError) throw unlinkError;
-
-    await insertErpAuditLog(admin, auth.user, {
-      organizationId: currentEmployee.organization_id,
-      companyId: currentEmployee.company_id,
-      siteId: currentEmployee.site_id,
-      moduleCode: "hr_employees",
-      entityType: "hr_employee",
-      recordId: currentEmployee.id,
-      action: "erp_profile_unlinked",
-      description: `Employee ${currentEmployee.employee_code} unlinked from ERP profile ${profileLabel(previousProfile, input.userId)} from Admin Users.`,
-      oldValues: {
-        employee_id: currentEmployee.id,
-        employee_code: currentEmployee.employee_code,
-        employee_name: currentEmployee.employee_name,
-        profile: profileAuditValue(previousProfile),
-      },
-      newValues: {
-        employee_id: currentEmployee.id,
-        employee_code: currentEmployee.employee_code,
-        employee_name: currentEmployee.employee_name,
-        profile: null,
-      },
-      source: "system",
-    }, request);
-
-    return { linked_employee_id: null, link_changed: true } as const;
   }
 
   const validation = await validateEmployeeCanLinkToUser(admin, {
@@ -243,49 +215,6 @@ export async function setUserEmployeeLink(
     return { linked_employee_id: nextEmployee.id, link_changed: false } as const;
   }
 
-  const previousProfile = await loadProfileForAudit(admin, input.userId);
+  return { error: "Only existing email-backed employee links can be preserved until the dedicated link schema is available; no employee data was changed.", status: 409 } as const;
 
-  if (currentEmployee) {
-    const { error: unlinkPreviousError } = await admin
-      .from("hr_employees")
-      .update({ user_id: null, updated_by: auth.user.id, updated_at: new Date().toISOString() })
-      .eq("id", currentEmployee.id);
-
-    if (unlinkPreviousError) throw unlinkPreviousError;
-  }
-
-  const { error: linkError } = await admin
-    .from("hr_employees")
-    .update({ user_id: input.userId, updated_by: auth.user.id, updated_at: new Date().toISOString() })
-    .eq("id", nextEmployee.id);
-
-  if (linkError) throw linkError;
-
-  const action = currentEmployee ? "erp_profile_changed" : "erp_profile_linked";
-  await insertErpAuditLog(admin, auth.user, {
-    organizationId: nextEmployee.organization_id,
-    companyId: nextEmployee.company_id,
-    siteId: nextEmployee.site_id,
-    moduleCode: "hr_employees",
-    entityType: "hr_employee",
-    recordId: nextEmployee.id,
-    action,
-    description: `Employee ${nextEmployee.employee_code} linked to ERP profile ${profileLabel(previousProfile, input.userId)} from Admin Users.`,
-    oldValues: currentEmployee
-      ? {
-          previous_employee_id: currentEmployee.id,
-          previous_employee_code: currentEmployee.employee_code,
-          previous_employee_name: currentEmployee.employee_name,
-        }
-      : null,
-    newValues: {
-      employee_id: nextEmployee.id,
-      employee_code: nextEmployee.employee_code,
-      employee_name: nextEmployee.employee_name,
-      profile: profileAuditValue(previousProfile),
-    },
-    source: "system",
-  }, request);
-
-  return { linked_employee_id: nextEmployee.id, link_changed: true } as const;
 }

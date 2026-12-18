@@ -8,6 +8,8 @@ if (!linking.includes("organization_id: employee.organization_id")) throw new Er
 if (!linking.includes("Selected employee is outside the explicitly selected organization")) throw new Error("Server selected-organization denial is missing.");
 if (!linking.includes("selectedOrganizationIds")) throw new Error("Link validator does not accept the selected organization scope.");
 if (/from\("hr_employees"\)[\s\S]{0,180}select\([^)]*\buser_id\b/.test(linking)) throw new Error("Employee linking must not query the removed hr_employees.user_id column.");
+if (linking.includes("update({ user_id") || linking.includes('.eq("user_id", input.userId)')) throw new Error("Employee linking must not mutate or query hr_employees.user_id.");
+if (!linking.includes('.eq("email", profile.email)')) throw new Error("Existing email-backed links are not resolved from the employee email.");
 if (!route.includes("selectedOrganizationIds: Array.isArray(organization_ids) ? organization_ids : null")) throw new Error("User link endpoint does not pass selected organization scope.");
 if (!page.includes("selectedOrganizationIds.includes(employee.organization_id)")) throw new Error("Employee dropdown is not filtered to selected organizations.");
 if (!page.includes("setLinkedEmployeeId(\"\")")) throw new Error("Stale linked employee selection is not cleared.");
