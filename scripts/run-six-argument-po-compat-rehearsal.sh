@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"; NAME="siteqube-sixarg-$$"; PORT="${PO_COMPAT_REHEARSAL_PORT:-55440}"; D=(docker --context "${DOCKER_CONTEXT:-desktop-linux}")
-trap '"${D[@]}" rm -f "$NAME" >/dev/null 2>&1 || true' EXIT INT TERM
-"${D[@]}" run -d --name "$NAME" -e POSTGRES_PASSWORD=rehearsal -p "127.0.0.1:${PORT}:5432" postgres:16 >/dev/null
-for i in $(seq 1 60); do pg_isready -h 127.0.0.1 -p "$PORT" -U postgres >/dev/null 2>&1 && break; sleep 1; done
-pg_isready -h 127.0.0.1 -p "$PORT" -U postgres >/dev/null
-P=(psql "host=127.0.0.1 port=${PORT} user=postgres password=rehearsal dbname=postgres" -v ON_ERROR_STOP=1)
-"${P[@]}" <<'SQL'
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"; NAME="siteqube-sixarg-$$"; D=(docker --context "${DOCKER_CONTEXT:-desktop-linux}"); RC=0
+cleanup(){ RC=$?; set +e; echo "cleanup: exit=$RC" >&2; "${D[@]}" rm -f "$NAME" >/dev/null 2>&1 || true; exit "$RC"; }
+trap cleanup EXIT INT TERM
+echo "start: disposable PostgreSQL" >&2
+"${D[@]}" run -d --name "$NAME" -e POSTGRES_PASSWORD=rehearsal postgres:16 >/dev/null || { echo "ERROR: Docker container start failed" >&2; exit 2; }
+ready=0
+for i in $(seq 1 60); do if "${D[@]}" exec "$NAME" pg_isready -U postgres -d postgres >/dev/null 2>&1; then ready=1; echo "ready: PostgreSQL attempt=$i" >&2; break; fi; echo "wait: PostgreSQL attempt=$i/60" >&2; sleep 1; done
+[[ "$ready" == 1 ]] || { echo "ERROR: PostgreSQL did not become ready" >&2; exit 2; }
+psql_exec(){ "${D[@]}" exec -i "$NAME" psql -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"; }
+psql_exec <<'SQL'
 create extension if not exists pgcrypto;
 do $$ begin if not exists(select 1 from pg_roles where rolname='anon') then create role anon nologin; end if; if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated nologin; end if; if not exists(select 1 from pg_roles where rolname='service_role') then create role service_role nologin; end if; end $$;
 create schema if not exists auth; create or replace function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
@@ -14,19 +17,22 @@ create table public.organizations(id uuid primary key); create table public.comp
 create table public.employee_signature_profiles(id uuid primary key,employee_id uuid,organization_id uuid,is_active boolean default true,created_at timestamptz default now(),updated_at timestamptz); create table public.procurement_purchase_orders(id uuid primary key,organization_id uuid not null,company_id uuid,status text not null,revision_no int default 0,previous_revision_id uuid,vendor_id uuid,site_id uuid,vendor_name_snapshot text,vendor_snapshot jsonb,delivery_snapshot jsonb,supporting_documents_manifest jsonb,submitted_by uuid,submitted_by_name text,submitted_at timestamptz,approved_by uuid,approved_by_name text,approved_at timestamptz,updated_at timestamptz); create table public.procurement_purchase_order_items(id uuid primary key,purchase_order_id uuid,item_id uuid,item_code_snapshot text,item_name_snapshot text,uom_snapshot text); create table public.procurement_purchase_order_documents(id uuid primary key default gen_random_uuid(),organization_id uuid,purchase_order_id uuid,status text default 'active',created_at timestamptz default now()); create table public.procurement_purchase_order_events(id uuid primary key default gen_random_uuid(),purchase_order_id uuid,event_type text,actor_id uuid);
 insert into public.organizations values('00000000-0000-0000-0000-000000000001'); insert into public.companies values('00000000-0000-0000-0000-000000000011','00000000-0000-0000-0000-000000000001','Synthetic','active'); insert into public.hr_designations values('00000000-0000-0000-0000-000000000021','00000000-0000-0000-0000-000000000001','Approver','active'); insert into public.hr_employees values('00000000-0000-0000-0000-000000000031','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000011','00000000-0000-0000-0000-000000000021','00000000-0000-0000-0000-000000000041','active',current_date); insert into public.employee_signature_profiles values('00000000-0000-0000-0000-000000000061','00000000-0000-0000-0000-000000000031','00000000-0000-0000-0000-000000000001',true,now(),now()); insert into public.procurement_purchase_orders(id,organization_id,company_id,status) values('00000000-0000-0000-0000-000000000051','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000011','draft');
 SQL
-"${P[@]}" -f "$ROOT/supabase/migrations/202612010020_hr_employee_company_assignments_foundation.sql"
-"${P[@]}" <<'SQL'
+psql_exec < "$ROOT/supabase/migrations/202612010020_hr_employee_company_assignments_foundation.sql"
+psql_exec <<'SQL'
 create or replace function public.transition_procurement_purchase_order_legacy_atomic(p_purchase_order_id uuid,p_organization_id uuid,p_action text,p_actor jsonb,p_note text default null) returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$declare s text;begin s=case p_action when 'approve' then 'approved' when 'submit' then 'pending_approval' else p_action end;update public.procurement_purchase_orders set status=s,approved_by=nullif(p_actor->>'user_id','')::uuid,approved_at=case when p_action='approve' then now() else approved_at end,updated_at=now() where id=p_purchase_order_id and organization_id=p_organization_id;insert into public.procurement_purchase_order_events(purchase_order_id,event_type,actor_id) values(p_purchase_order_id,p_action,nullif(p_actor->>'user_id','')::uuid);return jsonb_build_object('status',s);end$$;
 create or replace function public.transition_procurement_purchase_order_atomic(p_purchase_order_id uuid,p_organization_id uuid,p_action text,p_actor jsonb,p_note text default null,p_freeze_projection jsonb default null) returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$begin return public.transition_procurement_purchase_order_legacy_atomic(p_purchase_order_id,p_organization_id,p_action,p_actor,p_note);end$$;
 revoke all on function public.transition_procurement_purchase_order_atomic(uuid,uuid,text,jsonb,text,jsonb) from public,anon,authenticated; grant execute on function public.transition_procurement_purchase_order_atomic(uuid,uuid,text,jsonb,text,jsonb) to service_role;
 SQL
-"${P[@]}" -f "$ROOT/supabase/migrations/202612180001_company_assignment_snapshot_compat.sql"
-"${P[@]}" <<'SQL'
+echo "baseline: loading verified six-argument wrapper" >&2
+psql_exec < "$ROOT/docs/production-migration-package/rollback-202612180001-company-assignment-compat.sql"
+echo "apply: compatibility migration" >&2
+psql_exec < "$ROOT/supabase/migrations/202612180001_company_assignment_snapshot_compat.sql"
+psql_exec <<'SQL'
 set session role service_role; select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000041',true); select public.transition_procurement_purchase_order_atomic('00000000-0000-0000-0000-000000000051','00000000-0000-0000-0000-000000000001','approve',jsonb_build_object('user_id','00000000-0000-0000-0000-000000000041','name','Approver'),null,null); do $$begin if not exists(select 1 from public.procurement_purchase_orders where approved_by_employee_id='00000000-0000-0000-0000-000000000031' and approved_by_designation_id='00000000-0000-0000-0000-000000000021' and approved_signature_profile_id='00000000-0000-0000-0000-000000000061') then raise exception 'snapshot failed';end if;if has_table_privilege('authenticated','public.hr_employee_company_assignments','SELECT') then raise exception 'tenant boundary failed';end if;end$$;
 SQL
-"${P[@]}" -f "$ROOT/docs/production-migration-package/rollback-202612180001-company-assignment-compat.sql"
-"${P[@]}" -f "$ROOT/supabase/migrations/202612180001_company_assignment_snapshot_compat.sql"
-"${P[@]}" <<'SQL'
+psql_exec < "$ROOT/docs/production-migration-package/rollback-202612180001-company-assignment-compat.sql"
+psql_exec < "$ROOT/supabase/migrations/202612180001_company_assignment_snapshot_compat.sql"
+psql_exec <<'SQL'
 do $$begin if(select count(*) from public.hr_employee_company_assignments)<>1 then raise exception 'assignment data not preserved';end if;if to_regprocedure('public.transition_procurement_purchase_order_atomic(uuid,uuid,text,jsonb,text,jsonb)') is null then raise exception 'six-argument RPC missing';end if;end$$;
 SQL
 echo 'PASS: six-argument baseline, foundation, compatibility apply, snapshots, tenant boundary, rollback and reapply'
