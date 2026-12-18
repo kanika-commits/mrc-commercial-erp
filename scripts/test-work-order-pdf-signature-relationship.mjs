@@ -16,6 +16,6 @@ assert.match(helper, /designation:hr_designations!hr_employees_designation_organ
 assert.doesNotMatch(helper, /company:companies\(company_name\)/);
 assert.doesNotMatch(helper, /site:sites\(site_name\)/);
 assert.match(sync, /renderApprovedWorkOrderPdfById\(admin, workOrderId, organizationId\)/);
-assert.match(pdf, /getEmployeeSignatureBlock\(admin, \{\s*userId,\s*includeSignedUrl: false\s*\}\)/);
+assert.match(pdf, /getEmployeeSignatureBlock\(admin, \{\s*userId,\s*organizationId,\s*includeSignedUrl: false\s*\}\)/);
 
 console.log("Work Order PDF signature relationship contract passed.");

@@ -7,9 +7,9 @@ import { appendWorkOrderSupportingPdfs } from "@/lib/workOrderSupportingDocument
 
 const value = (input: unknown) => String(input ?? "").trim();
 
-async function loadApprovalSignature(admin: ReturnType<typeof adminClient>, userId: string | null) {
+async function loadApprovalSignature(admin: ReturnType<typeof adminClient>, userId: string | null, organizationId: string) {
   if (!userId) return { block: null, asset: null };
-  const block = await getEmployeeSignatureBlock(admin, { userId, includeSignedUrl: false });
+  const block = await getEmployeeSignatureBlock(admin, { userId, organizationId, includeSignedUrl: false });
   if (!block?.storageBucket || !block.storageKey) return { block, asset: null };
   const downloaded = await admin.storage.from(block.storageBucket).download(block.storageKey);
   if (downloaded.error || !downloaded.data) return { block, asset: null };
@@ -50,7 +50,7 @@ export async function renderApprovedWorkOrderPdfById(
   const approvalEvent = approvalEventResult.data;
   const approverId = approvalEvent?.created_by || null;
   const approvalSignature = ["approved", "issued"].includes(String(order.approval_status || order.status || "").toLowerCase())
-    ? await loadApprovalSignature(admin, approverId)
+    ? await loadApprovalSignature(admin, approverId, order.organization_id)
     : { block: null, asset: null };
   if (["approved", "issued"].includes(String(order.approval_status || order.status || "").toLowerCase()) && (!approvalSignature.block?.storageBucket || !approvalSignature.block.storageKey || !approvalSignature.asset)) {
     throw new Error("Approved Work Order cannot be filed as signed: the approver has no configured usable signature asset.");
