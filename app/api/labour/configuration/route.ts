@@ -14,6 +14,7 @@ import { normalizeText } from "@/lib/labour/constants";
 import { applyOrganizationScope } from "@/lib/serverOrganizationScope";
 import { loadActiveSiteHrUserIds } from "@/lib/serverSiteHr";
 import { trackHrLabourRecordIfActive } from "@/lib/disposableHrLabourCleanup.server";
+import { attachEmployeeIdentity } from "@/lib/hr/scopedEmployeeIdentity";
 
 function text(value: unknown) {
   const next = normalizeText(value);
@@ -275,7 +276,7 @@ async function loadEmployeeCandidates(access: any, input: { organizationId: stri
   ]);
   if (employeesResult.error) throw employeesResult.error;
   if (profilesResult.error) throw profilesResult.error;
-  const employees = employeesResult.data || [];
+  const employees = await attachEmployeeIdentity(access.admin, input.organizationId, employeesResult.data || []);
   const profiles = profilesResult.data || [];
   const activeEmployees = employees.filter((employee: any) => employee.status === "active");
   const activeProfiles = profiles.filter((profile: any) => profile.status === "active");
