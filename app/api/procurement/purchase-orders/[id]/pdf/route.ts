@@ -6,6 +6,7 @@ import { NextResponse } from "next/server";
 import { applyCompanySiteAccess, applyOrganizationAccess, adminClient, jsonError } from "@/lib/serverProcurementAccess";
 import { requirePurchaseOrderAny } from "@/lib/serverPurchaseOrderAccess";
 import { getEmployeeSignatureBlock } from "@/lib/hr/employeeSignature";
+import { employeeIdsForUser } from "@/lib/hr/scopedEmployeeIdentity";
 import { buildPurchaseOrderRevisionComparison } from "@/lib/procurement/poRevisionComparison";
 import { buildPurchaseOrderRevisionPdfRenderModel } from "@/lib/procurement/poRevisionPdfRenderer";
 const BODY_SIZE = 10;
@@ -271,7 +272,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     let creatorResult: { data: any; error: any } = { data: null, error: null };
     if (data.created_by) {
       try {
-        creatorResult = await admin.from("hr_employees").select("employee_name,email,phone,personal_phone,company:companies(company_name),designation:hr_designations(designation_name)").eq("user_id", data.created_by).eq("organization_id", data.organization_id).eq("status", "active").maybeSingle();
+        const employeeIds = await employeeIdsForUser(admin, data.organization_id, data.created_by);
+        if (employeeIds.length) creatorResult = await admin.from("hr_employees").select("employee_name,email,phone,personal_phone,company:companies(company_name),designation:hr_designations(designation_name)").eq("organization_id", data.organization_id).eq("id", employeeIds[0]).eq("status", "active").maybeSingle();
       } catch (error: any) {
         console.warn("Purchase Order creator metadata unavailable; rendering without it", { purchaseOrderId: data.id, reason: error?.message || "creator lookup failed" });
       }

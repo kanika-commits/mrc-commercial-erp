@@ -16,6 +16,7 @@ import {
 import { normalizeText } from "@/lib/labour/constants";
 import { buildLabourAttendanceUpsertPayload, isoDate } from "@/lib/labour/operations";
 import { dateText, numberOrNull } from "@/lib/labour/v2";
+import { attachEmployeeIdentity, employeeIdsForUser } from "@/lib/hr/scopedEmployeeIdentity";
 
 const SHIFT_STATUSES = ["present", "absent"] as const;
 const WORK_TYPES = ["productive", "non_productive"] as const;
@@ -146,16 +147,19 @@ async function resolveContext(access: any, input: any) {
 async function loadEngineerOptions(access: any, context: any) {
   const { data, error } = await access.admin
     .from("labour_site_in_engineer_assignments")
-    .select("engineer_employee_id, engineer_user_id, hr_employees(id, employee_name, user_id, status, department_id, hr_departments(department_name))")
+    .select("engineer_employee_id, engineer_user_id, hr_employees(id, employee_name, email, status, department_id, organization_id, hr_departments(department_name))")
     .eq("organization_id", context.organizationId)
     .eq("company_id", context.companyId)
     .eq("site_id", context.siteId)
     .eq("site_in_date", context.workDate)
     .eq("status", "active");
   if (error) throw error;
+  const employees = await attachEmployeeIdentity(access.admin, context.organizationId, (data || []).map((assignment: any) => Array.isArray(assignment.hr_employees) ? assignment.hr_employees[0] : assignment.hr_employees).filter(Boolean));
+  const byId = new Map(employees.map((employee: any) => [employee.id, employee]));
   const engineers = new Map<string, any>();
   for (const assignment of data || []) {
-    const employee = Array.isArray(assignment.hr_employees) ? assignment.hr_employees[0] : assignment.hr_employees;
+    const rawEmployee = Array.isArray(assignment.hr_employees) ? assignment.hr_employees[0] : assignment.hr_employees;
+    const employee = byId.get(rawEmployee?.id) || rawEmployee;
     if (!employee || employee.status !== "active") continue;
     engineers.set(employee.id, {
       id: employee.id,
@@ -179,11 +183,11 @@ async function resolveEngineerContext(access: any, context: any, requestedEngine
   if (requestedEngineerId) return { admin: false, engineers: [], engineer: null, error: "Engineers can access only their own Daily Labour page." };
   const { data, error } = await access.admin
     .from("hr_employees")
-    .select("id, employee_name, user_id, department_id, hr_departments(department_name)")
+    .select("id, employee_name, email, department_id, organization_id, hr_departments(department_name)")
     .eq("organization_id", context.organizationId)
     .eq("company_id", context.companyId)
     .eq("site_id", context.siteId)
-    .eq("user_id", access.auth.user.id)
+    .in("id", await employeeIdsForUser(access.admin, context.organizationId, access.auth.user.id))
     .eq("status", "active")
     .maybeSingle();
   if (error) throw error;
@@ -195,7 +199,7 @@ async function resolveEngineerContext(access: any, context: any, requestedEngine
       id: data.id,
       employee_name: data.employee_name,
       department_name: employeeDepartment(data),
-      user_id: data.user_id,
+      user_id: access.auth.user.id,
       has_erp_login: true,
       label: employeeLabel(data),
     },

@@ -7,6 +7,7 @@ import {
 } from "@/app/api/labour/_shared";
 import { normalizeText } from "@/lib/labour/constants";
 import { isGlobalOrSuperAdmin } from "@/app/api/labour/_shared";
+import { employeeIdsForUser } from "@/lib/hr/scopedEmployeeIdentity";
 
 function text(value: unknown) {
   const next = normalizeText(value);
@@ -40,11 +41,12 @@ async function loadTeam(access: any, id: string) {
 
 async function loadCurrentEngineerEmployee(access: any, team: any) {
   if (isGlobalOrSuperAdmin(access)) return { ok: true };
+  const employeeIds = await employeeIdsForUser(access.admin, team.organization_id, access.auth.user.id);
   const { data, error } = await access.admin
     .from("hr_employees")
     .select("id")
     .eq("id", team.engineer_employee_id)
-    .eq("user_id", access.auth.user.id)
+    .in("id", employeeIds)
     .eq("status", "active")
     .maybeSingle();
   if (error) throw error;

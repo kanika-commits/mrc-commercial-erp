@@ -290,8 +290,9 @@ async function loadPackageData(access: any, context: any) {
         .eq("status", "active"),
       access.admin
         .from("hr_employees")
-        .select("id, employee_name, user_id")
+        .select("id, employee_name, email, organization_id")
         .eq("id", context.engineerEmployeeId)
+        .eq("organization_id", context.organizationId)
         .maybeSingle(),
       access.admin
         .from("labour_work_groups")

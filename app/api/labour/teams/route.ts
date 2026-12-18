@@ -13,6 +13,7 @@ import {
 } from "@/app/api/labour/_shared";
 import { normalizeText } from "@/lib/labour/constants";
 import { dateText } from "@/lib/labour/v2";
+import { attachEmployeeIdentity, employeeIdsForUser } from "@/lib/hr/scopedEmployeeIdentity";
 
 function text(value: unknown) {
   const next = normalizeText(value);
@@ -96,14 +97,15 @@ async function resolveContext(access: any, input: {
 async function loadEngineerOptions(access: any, context: { organizationId: string; companyId: string; siteId: string }) {
   const { data, error } = await access.admin
     .from("hr_employees")
-    .select("id, employee_name, user_id, department_id, hr_departments(department_name)")
+    .select("id, employee_name, email, organization_id, department_id, hr_departments(department_name)")
     .eq("organization_id", context.organizationId)
     .eq("company_id", context.companyId)
     .eq("site_id", context.siteId)
     .eq("status", "active")
     .order("employee_name");
   if (error) throw error;
-  return (data || []).map((employee: any) => ({
+  const resolved = await attachEmployeeIdentity(access.admin, context.organizationId, data || []);
+  return resolved.map((employee: any) => ({
     id: employee.id,
     employee_id: employee.id,
     employee_name: employee.employee_name,
@@ -124,11 +126,11 @@ async function resolveEngineerContext(access: any, context: { organizationId: st
   }
   const { data, error } = await access.admin
     .from("hr_employees")
-    .select("id, employee_name, user_id, department_id, organization_id, company_id, site_id, status, hr_departments(department_name)")
+    .select("id, employee_name, email, department_id, organization_id, company_id, site_id, status, hr_departments(department_name)")
     .eq("organization_id", context.organizationId)
     .eq("company_id", context.companyId)
     .eq("site_id", context.siteId)
-    .eq("user_id", access.auth.user.id)
+    .in("id", await employeeIdsForUser(access.admin, context.organizationId, access.auth.user.id))
     .eq("status", "active")
     .maybeSingle();
   if (error) throw error;
@@ -182,7 +184,7 @@ async function loadActiveMemberships(access: any, input: {
 async function loadTeams(access: any, context: any, engineerEmployeeId?: string | null) {
   let query = access.admin
     .from("labour_work_groups")
-    .select("*, hr_employees(id, employee_name, user_id, hr_departments(department_name))")
+    .select("*, hr_employees(id, employee_name, email, organization_id, hr_departments(department_name))")
     .eq("organization_id", context.organizationId)
     .eq("company_id", context.companyId)
     .eq("site_id", context.siteId)

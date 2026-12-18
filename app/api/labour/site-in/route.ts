@@ -13,6 +13,7 @@ import {
 } from "@/app/api/labour/_shared";
 import { isoDate, todayInIst } from "@/lib/labour/operations";
 import { normalizeText } from "@/lib/labour/constants";
+import { attachEmployeeIdentity } from "@/lib/hr/scopedEmployeeIdentity";
 
 function hasServerPermission(access: any, moduleCode: string, actionCode: string) {
   return (access.auth.permissions || []).some(
@@ -113,16 +114,17 @@ async function loadEngineerOptions(access: any, input: {
   companyId: string;
   siteId: string;
 }) {
-  const { data, error } = await access.admin
+  const { data: rawData, error } = await access.admin
     .from("hr_employees")
-    .select("id, employee_name, user_id, department_id, hr_departments(department_name)")
+    .select("id, employee_name, email, department_id, organization_id, hr_departments(department_name)")
     .eq("organization_id", input.organizationId)
     .eq("company_id", input.companyId)
     .eq("site_id", input.siteId)
     .eq("status", "active")
     .order("employee_name");
   if (error) throw error;
-  return (data || []).map((employee: any) => {
+  const data = await attachEmployeeIdentity(access.admin, input.organizationId, rawData || []);
+  return data.map((employee: any) => {
     const department = Array.isArray(employee.hr_departments) ? employee.hr_departments[0] : employee.hr_departments;
     const departmentName = department?.department_name || "No Department";
     return {
@@ -155,7 +157,7 @@ async function loadWorkerEngineerAssignments(access: any, input: {
   if (!input.workerIds.length) return [];
   const { data, error } = await access.admin
     .from("labour_site_in_engineer_assignments")
-    .select("*, hr_employees(id, employee_name, user_id, hr_departments(department_name))")
+    .select("*, hr_employees(id, employee_name, email, organization_id, hr_departments(department_name))")
     .eq("organization_id", input.organizationId)
     .eq("company_id", input.companyId)
     .eq("site_id", input.siteId)
@@ -163,7 +165,10 @@ async function loadWorkerEngineerAssignments(access: any, input: {
     .eq("status", "active")
     .in("labour_worker_id", input.workerIds);
   if (error) throw error;
-  return data || [];
+  const employees = (data || []).map((row: any) => row.hr_employees).filter(Boolean);
+  const resolved = await attachEmployeeIdentity(access.admin, input.organizationId, employees);
+  const byId = new Map(resolved.map((employee: any) => [employee.id, employee]));
+  return (data || []).map((row: any) => ({ ...row, hr_employees: byId.get(row.hr_employees?.id) || row.hr_employees }));
 }
 
 async function loadConflictingEngineerAssignments(access: any, input: {
