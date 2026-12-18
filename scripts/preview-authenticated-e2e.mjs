@@ -50,6 +50,11 @@ async function api(token, path, init = {}) {
 }
 function record(name, state, evidence) { results.push({ name, state, evidence }); console.log(`${state}: ${name}${evidence ? ` (${evidence})` : ""}`); }
 async function check(name, fn) { try { await fn(); } catch (error) { record(name, "FAIL", error instanceof Error ? error.message : "request failed"); } }
+function responseError(result) {
+  return result.body && typeof result.body === "object" && !ArrayBuffer.isView(result.body)
+    ? String(result.body.error || `HTTP ${result.response.status}`)
+    : `HTTP ${result.response.status}`;
+}
 function required(name) { const value = process.env[name]; if (!value) throw new Error(`missing ${name}`); return value; }
 function json(name) { return JSON.parse(required(name)); }
 
@@ -63,15 +68,20 @@ await check("cross-tenant employee API rejection", async () => {
   if (![200, 403, 404].includes(response.status)) throw new Error(`unexpected HTTP ${response.status}`);
   record("cross-tenant employee API rejection", "PASS", `HTTP ${response.status}; no foreign users returned`);
 });
+await check("unauthenticated employee-link request rejection", async () => {
+  const result = await api("", `/api/admin/users/${encodeURIComponent(required("E2E_ORG_A_TARGET_USER_ID"))}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ linked_employee_id: required("E2E_ORG_A_EMPLOYEE_ID") }) });
+  if (![401, 403].includes(result.response.status)) throw new Error(`expected 401/403, got ${result.response.status}`);
+  record("unauthenticated employee-link request rejection", "PASS", `HTTP ${result.response.status}`);
+});
 await check("employee link/unlink persistence", async () => {
   const userId = required("E2E_ORG_A_TARGET_USER_ID");
   const employeeId = required("E2E_ORG_A_EMPLOYEE_ID");
-  const linked = await api(tokenA, `/api/admin/users/${encodeURIComponent(userId)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ linked_employee_id: employeeId, organization_ids: [required("E2E_ORG_A_ID")] }) });
-  if (!linked.response.ok) throw new Error(`link HTTP ${linked.response.status}`);
+  const linked = await api(tokenA, `/api/admin/users/${encodeURIComponent(userId)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ linked_employee_id: employeeId }) });
+  if (!linked.response.ok) throw new Error(`link ${responseError(linked)}`);
   const refreshed = await api(tokenA, `/api/admin/users/${encodeURIComponent(userId)}`);
   if (!refreshed.response.ok || refreshed.body?.linkedEmployee?.id !== employeeId) throw new Error("link did not persist after refresh");
   const unlinked = await api(tokenA, `/api/admin/users/${encodeURIComponent(userId)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ linked_employee_id: null }) });
-  if (!unlinked.response.ok) throw new Error(`unlink HTTP ${unlinked.response.status}`);
+  if (!unlinked.response.ok) throw new Error(`unlink ${responseError(unlinked)}`);
   const afterUnlink = await api(tokenA, `/api/admin/users/${encodeURIComponent(userId)}`);
   if (!afterUnlink.response.ok || afterUnlink.body?.linkedEmployee) throw new Error("unlink did not persist after refresh");
   record("employee link/unlink persistence", "PASS", "link and unlink persisted across refresh");
