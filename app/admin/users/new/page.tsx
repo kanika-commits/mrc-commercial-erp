@@ -35,6 +35,17 @@ export default function NewUserPage() {
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
 
+  const visibleEmployeeOptions = useMemo(
+    () => employeeOptions.filter((employee: any) => selectedOrganizationIds.includes(employee.organization_id)),
+    [employeeOptions, selectedOrganizationIds],
+  );
+
+  useEffect(() => {
+    if (linkedEmployeeId && !visibleEmployeeOptions.some((employee: any) => employee.id === linkedEmployeeId)) {
+      setLinkedEmployeeId("");
+    }
+  }, [linkedEmployeeId, visibleEmployeeOptions]);
+
   useEffect(() => {
     loadData();
   }, []);
@@ -281,7 +292,7 @@ export default function NewUserPage() {
       )}
 
       <LinkedEmployeeSelector
-        employees={employeeOptions}
+        employees={visibleEmployeeOptions}
         value={linkedEmployeeId}
         onChange={setLinkedEmployeeId}
         search={employeeSearch}

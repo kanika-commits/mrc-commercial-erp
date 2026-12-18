@@ -3,6 +3,7 @@ import fs from "node:fs";
 const linking = fs.readFileSync("app/api/admin/users/_employeeLinking.ts", "utf8");
 const route = fs.readFileSync("app/api/admin/users/[id]/route.ts", "utf8");
 const page = fs.readFileSync("app/admin/users/[id]/page.tsx", "utf8");
+const newPage = fs.readFileSync("app/admin/users/new/page.tsx", "utf8");
 
 if (!linking.includes("organization_id: employee.organization_id")) throw new Error("Employee option organization identity is missing.");
 if (!linking.includes("Selected employee is outside the explicitly selected organization")) throw new Error("Server selected-organization denial is missing.");
@@ -13,4 +14,6 @@ if (!linking.includes('.eq("email", profile.email)')) throw new Error("Existing 
 if (!route.includes("selectedOrganizationIds: Array.isArray(organization_ids) ? organization_ids : null")) throw new Error("User link endpoint does not pass selected organization scope.");
 if (!page.includes("selectedOrganizationIds.includes(employee.organization_id)")) throw new Error("Employee dropdown is not filtered to selected organizations.");
 if (!page.includes("setLinkedEmployeeId(\"\")")) throw new Error("Stale linked employee selection is not cleared.");
+if (!newPage.includes("employeeOptions.filter((employee: any) => selectedOrganizationIds.includes(employee.organization_id)")) throw new Error("New-user employee dropdown is not filtered to selected organizations.");
+if (!newPage.includes("setLinkedEmployeeId(\"\")")) throw new Error("New-user stale linked employee selection is not cleared.");
 console.log("PASS: Admin linked-employee options and writes are organization-scoped");
