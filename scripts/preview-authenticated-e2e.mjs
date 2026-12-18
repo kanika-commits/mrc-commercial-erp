@@ -1,0 +1,75 @@
+#!/usr/bin/env node
+import { createClient } from "@supabase/supabase-js";
+
+const names = [
+  "E2E_PREVIEW_BASE_URL", "NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+  "E2E_PREVIEW_ORG_A_EMAIL", "E2E_PREVIEW_ORG_A_PASSWORD",
+  "E2E_PREVIEW_ORG_B_EMAIL", "E2E_PREVIEW_ORG_B_PASSWORD",
+];
+const missing = names.filter((name) => !process.env[name]);
+if (missing.length) {
+  console.error(`NOT RUN: missing protected variables: ${missing.join(", ")}`);
+  process.exit(2);
+}
+if (!/kcuksdrqyfpklgiepwsd/i.test(process.env.NEXT_PUBLIC_SUPABASE_URL)) {
+  console.error("REFUSED: NEXT_PUBLIC_SUPABASE_URL is not the approved Preview project.");
+  process.exit(3);
+}
+const base = process.env.E2E_PREVIEW_BASE_URL.replace(/\/$/, "");
+const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
+const runId = `preview-e2e-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+const results = [];
+
+async function login(email, password) {
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  if (error || !data.session) throw new Error("Preview authentication failed.");
+  return data.session.access_token;
+}
+async function api(token, path, init = {}) {
+  const response = await fetch(`${base}${path}`, {
+    ...init,
+    headers: { authorization: `Bearer ${token}`, ...(init.headers || {}) },
+  });
+  const contentType = response.headers.get("content-type") || "";
+  const body = contentType.includes("application/json") ? await response.json() : await response.arrayBuffer();
+  return { response, body };
+}
+function record(name, state, evidence) { results.push({ name, state, evidence }); console.log(`${state}: ${name}${evidence ? ` (${evidence})` : ""}`); }
+async function check(name, fn) { try { await fn(); } catch (error) { record(name, "FAIL", error instanceof Error ? error.message : "request failed"); } }
+function required(name) { const value = process.env[name]; if (!value) throw new Error(`missing ${name}`); return value; }
+function json(name) { return JSON.parse(required(name)); }
+
+const tokenA = await login(process.env.E2E_PREVIEW_ORG_A_EMAIL, process.env.E2E_PREVIEW_ORG_A_PASSWORD);
+const tokenB = await login(process.env.E2E_PREVIEW_ORG_B_EMAIL, process.env.E2E_PREVIEW_ORG_B_PASSWORD);
+await check("cross-tenant employee API rejection", async () => {
+  const employeeId = required("E2E_ORG_B_EMPLOYEE_ID");
+  const { response } = await api(tokenA, `/api/hr/employees/users?employee_id=${encodeURIComponent(employeeId)}`);
+  if (![403, 404].includes(response.status)) throw new Error(`expected 403/404, got ${response.status}`);
+  record("cross-tenant employee API rejection", "PASS", `HTTP ${response.status}`);
+});
+await check("employee link/unlink persistence", async () => {
+  const userId = required("E2E_ORG_A_TARGET_USER_ID");
+  const employeeId = required("E2E_ORG_A_EMPLOYEE_ID");
+  const linked = await api(tokenA, `/api/admin/users/${encodeURIComponent(userId)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ linked_employee_id: employeeId, organization_id: required("E2E_ORG_A_ID") }) });
+  if (!linked.response.ok) throw new Error(`link HTTP ${linked.response.status}`);
+  const refreshed = await api(tokenA, `/api/admin/users/${encodeURIComponent(userId)}`);
+  if (!refreshed.response.ok || refreshed.body?.linked_employee_id !== employeeId) throw new Error("link did not persist after refresh");
+  const unlinked = await api(tokenA, `/api/admin/users/${encodeURIComponent(userId)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ linked_employee_id: null, organization_id: required("E2E_ORG_A_ID") }) });
+  if (!unlinked.response.ok) throw new Error(`unlink HTTP ${unlinked.response.status}`);
+  record("employee link/unlink persistence", "PASS", "link and unlink requests accepted");
+});
+
+const optional = [
+  ["labour wages/submission/approval", "E2E_LABOUR_CASE_JSON"],
+  ["Work Order PDF download", "E2E_WORK_ORDER_PDF_PATH"],
+  ["PO approval/snapshots/PDF", "E2E_PO_CASE_JSON"],
+  ["cross-tenant record/document denial", "E2E_CROSS_TENANT_CASE_JSON"],
+];
+for (const [name, env] of optional) {
+  if (!process.env[env]) record(name, "NOT RUN", `configure ${env} with a reviewed Preview fixture plan`);
+  else record(name, "NOT RUN", "fixture-specific runner integration required; no guessed payloads executed");
+}
+await supabase.auth.signOut();
+await supabase.auth.signOut();
+console.log(`run_id=${runId}`);
+if (results.some((result) => result.state === "FAIL")) process.exitCode = 1;
