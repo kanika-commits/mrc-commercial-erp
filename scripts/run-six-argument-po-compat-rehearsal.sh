@@ -33,7 +33,25 @@ create or replace function public.transition_procurement_purchase_order_atomic(p
 revoke all on function public.transition_procurement_purchase_order_atomic(uuid,uuid,text,jsonb,text,jsonb) from public,anon,authenticated; grant execute on function public.transition_procurement_purchase_order_atomic(uuid,uuid,text,jsonb,text,jsonb) to service_role;
 SQL
 echo "baseline: loading verified six-argument wrapper" >&2
-psql_exec < "$ROOT/docs/production-migration-package/rollback-202612180001-company-assignment-compat.sql"
+baseline_source="${LIVE_PO_FUNCTION_FILE:-$ROOT/docs/production-migration-package/rollback-202612180001-company-assignment-compat.sql}"
+if [[ ! -r "$baseline_source" ]]; then echo "ERROR: baseline function file is not readable: $baseline_source" >&2; exit 3; fi
+psql_exec < "$baseline_source"
+psql_exec -c "revoke all on function public.transition_procurement_purchase_order_atomic(uuid,uuid,text,jsonb,text,jsonb) from public,anon,authenticated; grant execute on function public.transition_procurement_purchase_order_atomic(uuid,uuid,text,jsonb,text,jsonb) to service_role;"
+baseline_hash="$(psql_exec -Atc "select encode(sha256(convert_to(pg_get_functiondef(p.oid), 'UTF8')), 'hex') from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname='transition_procurement_purchase_order_atomic' and pg_get_function_identity_arguments(p.oid)='p_purchase_order_id uuid, p_organization_id uuid, p_action text, p_actor jsonb, p_note text, p_freeze_projection jsonb'" | tr -d '[:space:]')"
+echo "baseline: pg_get_functiondef_sha256=$baseline_hash" >&2
+expected_hash="${LIVE_PO_FUNCTION_SHA256:-93e34c2ec567d8fadb8d37628939e33af2eebd2a5bf2b24c3b8bb5643d3efab4}"
+if [[ "$baseline_hash" != "$expected_hash" ]]; then
+  echo "ERROR: six-argument baseline hash mismatch; expected=$expected_hash actual=$baseline_hash" >&2
+  psql_exec -c "select pg_get_functiondef(p.oid) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname='transition_procurement_purchase_order_atomic' and pg_get_function_identity_arguments(p.oid)='p_purchase_order_id uuid, p_organization_id uuid, p_action text, p_actor jsonb, p_note text, p_freeze_projection jsonb';" >&2
+  exit 3
+fi
+psql_exec <<'SQL'
+do $$begin
+  if (select pg_get_userbyid(p.proowner) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname='transition_procurement_purchase_order_atomic' and pg_get_function_identity_arguments(p.oid)='p_purchase_order_id uuid, p_organization_id uuid, p_action text, p_actor jsonb, p_note text, p_freeze_projection jsonb') <> 'postgres' then raise exception 'baseline function owner mismatch'; end if;
+  if not has_function_privilege('service_role','public.transition_procurement_purchase_order_atomic(uuid,uuid,text,jsonb,text,jsonb)','EXECUTE') then raise exception 'service_role execute grant missing'; end if;
+  if has_function_privilege('authenticated','public.transition_procurement_purchase_order_atomic(uuid,uuid,text,jsonb,text,jsonb)','EXECUTE') then raise exception 'authenticated execute grant unexpectedly present'; end if;
+end$$;
+SQL
 echo "apply: compatibility migration" >&2
 psql_exec < "$ROOT/supabase/migrations/202612180001_company_assignment_snapshot_compat.sql"
 psql_exec <<'SQL'
@@ -42,6 +60,8 @@ set session role service_role; select public.transition_procurement_purchase_ord
 set session role service_role; do $$begin begin perform public.transition_procurement_purchase_order_atomic('00000000-0000-0000-0000-000000000051','00000000-0000-0000-0000-000000000002','approve',jsonb_build_object('user_id','00000000-0000-0000-0000-000000000041'),null,null); raise exception 'cross-tenant approval unexpectedly succeeded'; exception when others then if sqlerrm <> 'Purchase Order was not found.' then raise; end if; end; end$$; reset role;
 SQL
 psql_exec < "$ROOT/docs/production-migration-package/rollback-202612180001-company-assignment-compat.sql"
+rollback_hash="$(psql_exec -Atc "select encode(sha256(convert_to(pg_get_functiondef(p.oid), 'UTF8')), 'hex') from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname='transition_procurement_purchase_order_atomic' and pg_get_function_identity_arguments(p.oid)='p_purchase_order_id uuid, p_organization_id uuid, p_action text, p_actor jsonb, p_note text, p_freeze_projection jsonb'" | tr -d '[:space:]')"
+if [[ "$rollback_hash" != "$expected_hash" ]]; then echo "ERROR: rollback function hash mismatch; expected=$expected_hash actual=$rollback_hash" >&2; exit 3; fi
 psql_exec < "$ROOT/supabase/migrations/202612180001_company_assignment_snapshot_compat.sql"
 psql_exec <<'SQL'
 do $$begin if(select count(*) from public.hr_employee_company_assignments)<>1 then raise exception 'assignment data not preserved';end if;if not exists(select 1 from public.procurement_purchase_orders where id='00000000-0000-0000-0000-000000000051' and approved_by_employee_id='00000000-0000-0000-0000-000000000031' and approved_by_designation_id='00000000-0000-0000-0000-000000000021' and approved_signature_profile_id='00000000-0000-0000-0000-000000000061') then raise exception 'approval snapshot data not preserved';end if;if not exists(select 1 from public.procurement_purchase_orders where id='00000000-0000-0000-0000-000000000052' and vendor_snapshot->>'name'='Synthetic Vendor') then raise exception 'freeze snapshot data not preserved';end if;if to_regprocedure('public.transition_procurement_purchase_order_atomic(uuid,uuid,text,jsonb,text,jsonb)') is null then raise exception 'six-argument RPC missing';end if;end$$;
