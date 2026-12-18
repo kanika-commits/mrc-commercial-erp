@@ -39,15 +39,29 @@ with unique_legacy_users as (
     e.id as employee_id,
     e.user_id
   from public.hr_employees e
-  join public.organization_memberships m
-    on m.organization_id = e.organization_id
-   and m.user_id = e.user_id
-   and m.membership_status = 'active'
+  join public.profiles p
+    on p.id = e.user_id
+   and lower(coalesce(p.status, 'active')) = 'active'
   join unique_legacy_users u
     on u.organization_id = e.organization_id
    and u.user_id = e.user_id
   where e.user_id is not null
     and e.status <> 'deleted'
+    and exists (
+      select 1
+      from public.user_access_assignments ua
+      where ua.organization_id = e.organization_id
+        and ua.user_id = e.user_id
+    )
+    and exists (
+      select 1
+      from public.user_roles ur
+      join public.roles r on r.id = ur.role_id
+      where ur.user_id = e.user_id
+        and ur.organization_id = e.organization_id
+        and r.organization_id = e.organization_id
+        and lower(coalesce(r.status, 'active')) = 'active'
+    )
   group by e.organization_id, e.id, e.user_id
 ), inserted as (
   insert into public.hr_employee_user_links (organization_id, employee_id, user_id)
