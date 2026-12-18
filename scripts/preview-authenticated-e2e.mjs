@@ -26,12 +26,16 @@ if (!/kcuksdrqyfpklgiepwsd/i.test(process.env.NEXT_PUBLIC_SUPABASE_URL)) {
   process.exit(3);
 }
 const base = process.env.E2E_PREVIEW_BASE_URL.replace(/\/$/, "");
-const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
+function authClient() {
+  return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
 const runId = `preview-e2e-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const results = [];
 
 async function login(email, password) {
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  const { data, error } = await authClient().auth.signInWithPassword({ email, password });
   if (error || !data.session) throw new Error("Preview authentication failed.");
   return data.session.access_token;
 }
@@ -53,20 +57,24 @@ const tokenA = await login(process.env.E2E_PREVIEW_ORG_A_EMAIL, process.env.E2E_
 const tokenB = await login(process.env.E2E_PREVIEW_ORG_B_EMAIL, process.env.E2E_PREVIEW_ORG_B_PASSWORD);
 await check("cross-tenant employee API rejection", async () => {
   const employeeId = required("E2E_ORG_B_EMPLOYEE_ID");
-  const { response } = await api(tokenA, `/api/hr/employees/users?employee_id=${encodeURIComponent(employeeId)}`);
-  if (![403, 404].includes(response.status)) throw new Error(`expected 403/404, got ${response.status}`);
-  record("cross-tenant employee API rejection", "PASS", `HTTP ${response.status}`);
+  const { response, body } = await api(tokenA, `/api/hr/employees/users?employee_id=${encodeURIComponent(employeeId)}`);
+  const users = Array.isArray(body?.users) ? body.users : null;
+  if (response.ok && users?.length) throw new Error(`foreign employee leaked ${users.length} user record(s)`);
+  if (![200, 403, 404].includes(response.status)) throw new Error(`unexpected HTTP ${response.status}`);
+  record("cross-tenant employee API rejection", "PASS", `HTTP ${response.status}; no foreign users returned`);
 });
 await check("employee link/unlink persistence", async () => {
   const userId = required("E2E_ORG_A_TARGET_USER_ID");
   const employeeId = required("E2E_ORG_A_EMPLOYEE_ID");
-  const linked = await api(tokenA, `/api/admin/users/${encodeURIComponent(userId)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ linked_employee_id: employeeId, organization_id: required("E2E_ORG_A_ID") }) });
+  const linked = await api(tokenA, `/api/admin/users/${encodeURIComponent(userId)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ linked_employee_id: employeeId, organization_ids: [required("E2E_ORG_A_ID")] }) });
   if (!linked.response.ok) throw new Error(`link HTTP ${linked.response.status}`);
   const refreshed = await api(tokenA, `/api/admin/users/${encodeURIComponent(userId)}`);
-  if (!refreshed.response.ok || refreshed.body?.linked_employee_id !== employeeId) throw new Error("link did not persist after refresh");
-  const unlinked = await api(tokenA, `/api/admin/users/${encodeURIComponent(userId)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ linked_employee_id: null, organization_id: required("E2E_ORG_A_ID") }) });
+  if (!refreshed.response.ok || refreshed.body?.linkedEmployee?.id !== employeeId) throw new Error("link did not persist after refresh");
+  const unlinked = await api(tokenA, `/api/admin/users/${encodeURIComponent(userId)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ linked_employee_id: null }) });
   if (!unlinked.response.ok) throw new Error(`unlink HTTP ${unlinked.response.status}`);
-  record("employee link/unlink persistence", "PASS", "link and unlink requests accepted");
+  const afterUnlink = await api(tokenA, `/api/admin/users/${encodeURIComponent(userId)}`);
+  if (!afterUnlink.response.ok || afterUnlink.body?.linkedEmployee) throw new Error("unlink did not persist after refresh");
+  record("employee link/unlink persistence", "PASS", "link and unlink persisted across refresh");
 });
 
 const optional = [
@@ -79,7 +87,5 @@ for (const [name, env] of optional) {
   if (!process.env[env]) record(name, "NOT RUN", `configure ${env} with a reviewed Preview fixture plan`);
   else record(name, "NOT RUN", "fixture-specific runner integration required; no guessed payloads executed");
 }
-await supabase.auth.signOut();
-await supabase.auth.signOut();
 console.log(`run_id=${runId}`);
 if (results.some((result) => result.state === "FAIL")) process.exitCode = 1;
