@@ -1,5 +1,15 @@
 #!/usr/bin/env node
 import { createClient } from "@supabase/supabase-js";
+import fs from "node:fs";
+
+// Load protected local configuration without ever printing values. Shell/CI
+// variables remain authoritative when already present.
+if (fs.existsSync(".env.local")) {
+  for (const line of fs.readFileSync(".env.local", "utf8").split(/\r?\n/)) {
+    const match = line.match(/^([A-Z0-9_]+)=(.*)$/);
+    if (match && !process.env[match[1]]) process.env[match[1]] = match[2].replace(/^['\"]|['\"]$/g, "");
+  }
+}
 
 const names = [
   "E2E_PREVIEW_BASE_URL", "NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_ANON_KEY",
