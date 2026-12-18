@@ -5,7 +5,8 @@ function queryFor(table) { let result = [...(rows[table] || [])]; let q; const g
 const db = { from: (table) => queryFor(table) };
 process.env.NEXT_PUBLIC_SUPABASE_URL = "https://synthetic.invalid"; process.env.SUPABASE_SERVICE_ROLE_KEY = "synthetic";
 vi.mock("@supabase/supabase-js", () => ({ createClient: vi.fn(() => db) }));
-vi.mock("@/lib/serverPermissions", () => ({ requirePermission: vi.fn(async () => ({ user: { id: state.userId, email: "a@test" }, roleCodes: [], permissions: [], organizations: ["org-a"], companies: ["company-a"], sites: ["site-a"], isGlobalAccess: false })) }));
+vi.mock("@/lib/serverPermissions", () => ({ requirePermission: vi.fn(async () => ({ user: { id: state.userId, email: "a@test" }, roleCodes: [], permissions: [], organizations: ["org-a"], companies: ["company-a"], sites: ["site-a"], isGlobalAccess: false })), requireExactPermission: vi.fn(async () => ({ user: { id: state.userId, email: "a@test" }, roleCodes: [], permissions: [], organizations: ["org-a"], companies: ["company-a"], sites: ["site-a"], isGlobalAccess: false })) }));
+vi.mock("@/lib/serverTenantContext", () => ({ resolveTenantContextForRequest: vi.fn(async () => state.host === "unknown.local" || state.userId === "user-b" ? null : { organizationId: "org-a" }) }));
 vi.mock("@/lib/serverAccountAccess", () => ({ loadActiveAccountContext: vi.fn(async () => ({ roleCodes: [], permissions: [], organizations: ["org-a"] })) }));
 vi.mock("@/lib/workOrderPilotRaBillPdf.server", () => ({ renderPilotRaBillPdf: vi.fn(async (input) => { state.rendered.push(input); return Buffer.from("synthetic-pdf"); }) }));
 const request = (id) => new Request(`http://${state.host}/api/work-orders/pilot-ra-bills/${id}/preview`, { method: "POST", headers: { host: state.host, authorization: "Bearer synthetic" } });
