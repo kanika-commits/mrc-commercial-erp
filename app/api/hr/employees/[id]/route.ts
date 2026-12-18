@@ -367,7 +367,7 @@ async function validateLinkedUser(
   const { data: duplicate, error: duplicateError } = await admin
     .from("hr_employees")
     .select("id")
-    .eq("user_id", userId)
+    .ilike("email", profile.email)
     .neq("id", currentEmployeeId)
     .neq("status", "deleted")
     .limit(1)

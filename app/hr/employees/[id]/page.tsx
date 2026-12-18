@@ -159,8 +159,8 @@ export default function EmployeeDetailPage() {
   }, [employee, lookups]);
 
   const linkedUser = useMemo(() => {
-    return erpUsers.find((user) => user.id === employee?.user_id) || null;
-  }, [employee?.user_id, erpUsers]);
+    return erpUsers.find((user) => user.linked_employee_id === employee?.id) || null;
+  }, [employee?.id, erpUsers]);
   const tabs = [
     { id: "basic", label: "Basic Information" },
     { id: "employment", label: "Employment" },

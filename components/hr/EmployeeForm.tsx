@@ -512,7 +512,10 @@ export default function EmployeeForm({
                     />
                   </Field>
                   <Field label="ERP Profile">
-                    <select name="user_id" value={form.user_id} onChange={handleChange} className={inputClass}>
+                    <select name="user_id" value={form.user_id} onChange={(event) => {
+                      const selected = erpUsers?.find((user) => user.id === event.target.value);
+                      setForm((prev) => ({ ...prev, user_id: event.target.value, ...(selected?.email ? { email: selected.email } : {}) }));
+                    }} className={inputClass}>
                       <option value="">No ERP profile linked</option>
                       {filteredErpUsers.map((user) => {
                         const isCurrentLink = user.id === initialEmployee?.user_id;

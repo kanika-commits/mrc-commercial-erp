@@ -23,7 +23,7 @@ export async function GET(request: Request) {
 
     const { data: employee, error: employeeError } = await admin
       .from("hr_employees")
-      .select("id, organization_id, company_id, site_id, user_id")
+      .select("id, organization_id, company_id, site_id, email")
       .eq("id", employeeId)
       .eq("organization_id", tenant.organizationId)
       .neq("status", "deleted")
@@ -53,8 +53,16 @@ export async function GET(request: Request) {
       new Set((accessRows || []).map((row) => row.user_id).filter(Boolean)),
     ) as string[];
 
-    if (employee.user_id && !userIds.includes(employee.user_id)) {
-      userIds.push(employee.user_id);
+    if (employee.email) {
+      const { data: matchingProfile, error: matchingProfileError } = await admin
+        .from("profiles")
+        .select("id")
+        .eq("email", employee.email)
+        .maybeSingle();
+      if (matchingProfileError) throw matchingProfileError;
+      if (matchingProfile?.id && !userIds.includes(matchingProfile.id)) {
+        userIds.push(matchingProfile.id);
+      }
     }
 
     if (userIds.length === 0) {
@@ -66,14 +74,14 @@ export async function GET(request: Request) {
         .from("profiles")
         .select("id, email, full_name, status")
         .in("id", userIds)
-        .or(`status.eq.active,id.eq.${employee.user_id || "00000000-0000-0000-0000-000000000000"}`)
+        .or("status.eq.active")
         .order("email", { ascending: true }),
       admin
         .from("hr_employees")
-        .select("id, user_id")
+        .select("id, email")
         .eq("organization_id", employee.organization_id)
         .neq("status", "deleted")
-        .not("user_id", "is", null),
+        .not("email", "is", null),
       admin
         .from("user_roles")
         .select("user_id, role_id")
@@ -91,8 +99,8 @@ export async function GET(request: Request) {
 
     const linkedEmployeeByUserId = new Map(
       (linkedEmployees.data || [])
-        .filter((row) => row.user_id)
-        .map((row) => [row.user_id as string, row.id as string]),
+        .filter((row) => row.email)
+        .map((row) => [String(row.email).toLowerCase(), row.id as string]),
     );
     const roleSummaryByUserId = new Map<string, string>();
     const roleById = new Map(
@@ -109,7 +117,7 @@ export async function GET(request: Request) {
     return NextResponse.json({
       users: (profiles.data || []).map((profile) => ({
         ...profile,
-        linked_employee_id: linkedEmployeeByUserId.get(profile.id) || null,
+        linked_employee_id: linkedEmployeeByUserId.get(String(profile.email || "").toLowerCase()) || null,
         role_summary: roleSummaryByUserId.get(profile.id) || null,
       })),
     });
