@@ -16,6 +16,7 @@ const names = [
   "E2E_PREVIEW_BASE_URL", "NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_ANON_KEY",
   "E2E_PREVIEW_ORG_A_EMAIL", "E2E_PREVIEW_ORG_A_PASSWORD",
   "E2E_PREVIEW_ORG_B_EMAIL", "E2E_PREVIEW_ORG_B_PASSWORD",
+  "VERCEL_AUTOMATION_BYPASS_SECRET",
 ];
 const missing = names.filter((name) => !process.env[name]);
 if (missing.length) {
@@ -43,7 +44,11 @@ async function login(email, password) {
 async function api(token, path, init = {}) {
   const response = await fetch(`${base}${path}`, {
     ...init,
-    headers: { authorization: `Bearer ${token}`, ...(init.headers || {}) },
+    headers: {
+      authorization: token ? `Bearer ${token}` : "",
+      "x-vercel-protection-bypass": process.env.VERCEL_AUTOMATION_BYPASS_SECRET,
+      ...(init.headers || {}),
+    },
   });
   const contentType = response.headers.get("content-type") || "";
   const body = contentType.includes("application/json") ? await response.json() : await response.arrayBuffer();
