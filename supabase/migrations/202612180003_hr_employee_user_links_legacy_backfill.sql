@@ -58,8 +58,6 @@ with unique_legacy_users as (
       from public.user_roles ur
       join public.roles r on r.id = ur.role_id
       where ur.user_id = e.user_id
-        and ur.organization_id = e.organization_id
-        and r.organization_id = e.organization_id
         and lower(coalesce(r.status, 'active')) = 'active'
     )
   group by e.organization_id, e.id, e.user_id
