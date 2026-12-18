@@ -31,6 +31,11 @@ export async function loadEmployeeLinkOptions(
 
   const { data: employees, error: employeeError } = await employeeQuery;
   if (employeeError) throw employeeError;
+  let linksQuery = admin.from("hr_employee_user_links").select("employee_id,user_id,organization_id");
+  if (actorOrganizationIds?.length) linksQuery = linksQuery.in("organization_id", actorOrganizationIds);
+  const { data: links, error: linksError } = await linksQuery;
+  if (linksError && !["42P01", "PGRST205"].includes(linksError.code || "")) throw linksError;
+  const linkByEmployee = new Map<string, any>((links || []).map((link: any) => [link.employee_id, link]));
 
   const departmentIds = Array.from(
     new Set((employees || []).map((employee: any) => employee.department_id).filter(Boolean)),
@@ -68,8 +73,8 @@ export async function loadEmployeeLinkOptions(
       employee_name: employee.employee_name,
       department_name: departmentById.get(employee.department_id) || null,
       site_name: siteById.get(employee.site_id) || null,
-      user_id: null,
-      already_linked: false,
+      user_id: linkByEmployee.get(employee.id)?.user_id || null,
+      already_linked: Boolean(linkByEmployee.get(employee.id)),
       selectable: true,
     };
   });
@@ -128,6 +133,24 @@ export async function validateEmployeeCanLinkToUser(
     return { error: "Selected active employee was not found or is outside your scope.", status: 404 } as const;
   }
 
+  const { data: employeeLink, error: employeeLinkError } = await admin
+    .from("hr_employee_user_links")
+    .select("user_id")
+    .eq("organization_id", employee.organization_id)
+    .eq("employee_id", employee.id)
+    .maybeSingle();
+  if (employeeLinkError && !["42P01", "PGRST205"].includes(employeeLinkError.code || "")) throw employeeLinkError;
+  if (employeeLink?.user_id && employeeLink.user_id !== input.userId) return { error: "This employee is already linked to another ERP user.", status: 409 } as const;
+  const { data: duplicateLink, error: duplicateLinkError } = await admin
+    .from("hr_employee_user_links")
+    .select("employee_id")
+    .eq("organization_id", employee.organization_id)
+    .eq("user_id", input.userId)
+    .neq("employee_id", employee.id)
+    .maybeSingle();
+  if (duplicateLinkError && !["42P01", "PGRST205"].includes(duplicateLinkError.code || "")) throw duplicateLinkError;
+  if (duplicateLink) return { error: "This ERP user is already linked to another active employee.", status: 409 } as const;
+
   const selectedOrganizationIds = (input.selectedOrganizationIds || []).filter(Boolean);
   if (!input.actorOrganizationIds?.length && selectedOrganizationIds.length === 0) {
     return { error: "An explicit organization is required for platform-owner employee linking.", status: 400 } as const;
@@ -135,20 +158,6 @@ export async function validateEmployeeCanLinkToUser(
   if (selectedOrganizationIds.length > 0 && !selectedOrganizationIds.includes(employee.organization_id)) {
     return { error: "Selected employee is outside the explicitly selected organization.", status: 403 } as const;
   }
-
-  const profile = await loadProfileForAudit(admin, input.userId);
-  if (!profile?.email) return { error: "The ERP user has no email for email-backed employee linking.", status: 400 } as const;
-
-  const { data: duplicate, error: duplicateError } = await admin
-    .from("hr_employees")
-    .select("id, employee_code, employee_name")
-    .ilike("email", profile.email)
-    .neq("id", employee.id)
-    .eq("status", "active")
-    .limit(1)
-    .maybeSingle();
-  if (duplicateError) throw duplicateError;
-  if (duplicate) return { error: "This ERP user is already linked to another active employee by email.", status: 409 } as const;
 
   return { employee } as const;
 }
@@ -158,15 +167,20 @@ export async function loadLinkedEmployeeForUser(
   userId: string,
   actorOrganizationIds: string[] | null,
 ): Promise<any> {
+  let linkQuery = admin.from("hr_employee_user_links").select("employee_id,organization_id").eq("user_id", userId);
+  if (actorOrganizationIds?.length) linkQuery = linkQuery.in("organization_id", actorOrganizationIds);
+  const { data: link, error: linkError } = await linkQuery.maybeSingle();
+  if (linkError && !["42P01", "PGRST205"].includes(linkError.code || "")) throw linkError;
+  if (link?.employee_id) {
+    const employee = await admin.from("hr_employees").select("id, organization_id, company_id, site_id, employee_code, employee_name, email, status").eq("id", link.employee_id).eq("organization_id", link.organization_id).eq("status", "active").maybeSingle();
+    if (employee.error) throw employee.error;
+    return employee.data || null;
+  }
   const profile = await loadProfileForAudit(admin, userId);
   if (!profile?.email) return null;
-  let query = admin
-    .from("hr_employees")
-    .select("id, organization_id, company_id, site_id, employee_code, employee_name, email, status")
-    .eq("email", profile.email)
-    .eq("status", "active");
-  if (actorOrganizationIds?.length) query = query.in("organization_id", actorOrganizationIds);
-  const { data, error } = await query.maybeSingle();
+  let fallback = admin.from("hr_employees").select("id, organization_id, company_id, site_id, employee_code, employee_name, email, status").eq("email", profile.email).eq("status", "active");
+  if (actorOrganizationIds?.length) fallback = fallback.in("organization_id", actorOrganizationIds);
+  const { data, error } = await fallback.maybeSingle();
   if (error) throw error;
   return data || null;
 }
@@ -197,7 +211,9 @@ export async function setUserEmployeeLink(
 
   if (!nextEmployeeId) {
     if (!currentEmployee) return { linked_employee_id: null, link_changed: false } as const;
-    return { error: "Email-backed employee links cannot be removed without a dedicated link column; no employee data was changed.", status: 409 } as const;
+    const removed = await admin.from("hr_employee_user_links").delete().eq("organization_id", currentEmployee.organization_id).eq("employee_id", currentEmployee.id).eq("user_id", input.userId);
+    if (removed.error) throw removed.error;
+    return { linked_employee_id: null, link_changed: true } as const;
 
   }
 
@@ -215,6 +231,8 @@ export async function setUserEmployeeLink(
     return { linked_employee_id: nextEmployee.id, link_changed: false } as const;
   }
 
-  return { error: "Only existing email-backed employee links can be preserved until the dedicated link schema is available; no employee data was changed.", status: 409 } as const;
+  const saved = await admin.from("hr_employee_user_links").upsert({ organization_id: nextEmployee.organization_id, employee_id: nextEmployee.id, user_id: input.userId, created_by: auth.user.id, updated_at: new Date().toISOString() }, { onConflict: "organization_id,employee_id" }).select("employee_id").single();
+  if (saved.error) throw saved.error;
+  return { linked_employee_id: saved.data.employee_id, link_changed: true } as const;
 
 }
