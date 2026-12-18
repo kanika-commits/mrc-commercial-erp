@@ -223,7 +223,18 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
   const newPage = () => { page = pdf.addPage([PAGE_W, PAGE_H]); pages.push(page); drawPageFrame(); };
   const ensure = (height: number) => { if (y - height < Math.max(BODY_BOTTOM, footerHeight + 22)) newPage(); };
   const draw = (text: string, x: number, yy: number, size = BODY_SIZE, strong = false) => page.drawText(pdfText(text), { x, y: yy, size, font: strong ? bold : regular, color: rgb(0.05, 0.08, 0.12) });
-  const drawRight = (text: string, x: number, yy: number, width: number, size = BODY_SIZE) => { const safe = pdfText(text); draw(safe, x + width - 7 - regular.widthOfTextAtSize(safe, size), yy, size); };
+  const fitSize = (text: string, width: number, size: number, font: PDFFont = regular, minimum = 6) => {
+    const safe = pdfText(text);
+    let fitted = size;
+    while (fitted > minimum && font.widthOfTextAtSize(safe, fitted) > width) fitted = Math.max(minimum, fitted - 0.25);
+    return fitted;
+  };
+  const drawRight = (text: string, x: number, yy: number, width: number, size = BODY_SIZE) => {
+    const padding = 7;
+    const safe = pdfText(text);
+    const fitted = fitSize(safe, Math.max(1, width - padding * 2), size);
+    draw(safe, x + width - padding - regular.widthOfTextAtSize(safe, fitted), yy, fitted);
+  };
   const rect = (x: number, topY: number, width: number, height: number, fill = false) => page.drawRectangle({ x, y: topY - height, width, height, borderWidth: 0.6, borderColor: BORDER, color: fill ? HEADER_FILL : undefined, opacity: fill ? 1 : 0 });
   const wrapCell = (input: unknown, maxWidth: number, size = BODY_SIZE) => pdfText(input).split(/\r?\n/).flatMap((raw) => {
     const words = raw.split(/\s+/).filter(Boolean).flatMap((word) => {
@@ -369,6 +380,7 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
     widths.forEach((width, index) => assertFiniteLayout(`column width ${index}`, width));
     const tableWidth = widths.reduce((sum, width) => sum + width, 0);
     assertFiniteLayout("table width", tableWidth);
+    const numericColumn = (index: number) => layoutName === "Work Order" ? [2, 4, 5, 6, 7].includes(index) : layoutName === "Daily Wage" && index === 3;
     const rowPartsFor = (cells: any[], isHeader = false) => {
       const rowParts: any[] = cells.map((cell, i) => {
         const cellValue = cell && typeof cell === "object" && "text" in cell ? (cell as any).text : cell;
@@ -381,7 +393,7 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
           if (item.mode) styled.push(...wrapCell(`Mode of Measurement: ${item.mode}`, widths[i] - 14, fontSize).map((text: string) => ({ text, diff: undefined })));
           return { normal: styled.map((line) => line.text), styled, mode: undefined, diff: cellDiff, source: cell };
         }
-        return { normal: wrap(cellValue, widths[i] - 10, fontSize), diff: cellDiff, source: cell };
+        return { normal: !isHeader && numericColumn(i) ? pdfText(cellValue).split(/\r?\n/) : wrap(cellValue, widths[i] - 10, fontSize), diff: cellDiff, source: cell };
       });
       const modeLineCount = (part: any, width: number) => {
         if (!part.mode) return 0;
@@ -447,7 +459,12 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
             }
           }
         } else if (part.diff && part.diff.kind !== "unchanged") drawRevisionLines(part.diff, x + 7, y - 9, widths[index] - 14, fontSize, isHeader);
-        else lines.forEach((line: string, lineIndex: number) => draw(line, x + 7, y - 9 - lineIndex * LEADING, fontSize, isHeader));
+        else lines.forEach((line: string, lineIndex: number) => {
+          if (!isHeader && numericColumn(index)) {
+            const fitted = fitSize(line, Math.max(1, widths[index] - 14), fontSize);
+            draw(line, x + widths[index] - 7 - regular.widthOfTextAtSize(line, fitted), y - 9 - lineIndex * LEADING, fitted);
+          } else draw(line, x + 7, y - 9 - lineIndex * LEADING, fontSize, isHeader);
+        });
         page.pushOperators(popGraphicsState());
         x = assertFiniteLayout(`cell x ${index + 1}`, x + widths[index]);
       });

@@ -19,8 +19,8 @@ try {
   const bytes = await renderWorkOrderPdf({
     wo_type: "Contractor (Material)", wo_number: "IIITSONIPA/MRC-TECH/009", wo_date: "2026-12-18",
     company: { company_name: "MRC Tech Solutions Pvt. Ltd." }, site: { site_name: "IIIT Sonepat" }, vendor_snapshot: { vendor_name: "Kimat Mahto" },
-    items: [{ item_header_snapshot: "Road Work", description_snapshot: longDescription, additional_description_snapshot: "Additional scope ".repeat(20), mode_of_measurement_snapshot: "Measurement by running metre and detailed site verification ".repeat(8), quantity: 1, unit_snapshot: "Job", unit_rate: 1000, gst_rate: 18, total_amount: 1180 }],
-    total_basic_amount: 1000, total_gst_amount: 180, total_amount: 1180,
+    items: [{ item_header_snapshot: "Road Work", description_snapshot: longDescription, additional_description_snapshot: "Additional scope ".repeat(20), mode_of_measurement_snapshot: "Measurement by running metre and detailed site verification ".repeat(8), quantity: 286000, unit_snapshot: "Job", unit_rate: 1000, gst_rate: 18, total_amount: 337480000 }],
+    total_basic_amount: 286000000, total_gst_amount: 51480000, total_amount: 337480000,
     work_order_key_terms: { inclusions: [], exclusions: [], additional: [] }, standard_terms_snapshot: "Terms.",
     created_by_name: "Fixture User", created_by_email: "fixture@example.test",
   }, { header: null, footer: null });
@@ -35,6 +35,9 @@ try {
   assert.match(source, /sectionHeading = ""/);
   assert.match(source, /const drawRowParts/);
   assert.match(source, /while \(remaining\.some/);
+  assert.match(source, /const fitSize = \(text: string, width: number, size: number/);
+  assert.match(source, /numericColumn = \(index: number\)/);
+  assert.match(source, /const fitted = fitSize\(line/);
   assert.match(source, /ensure\(headingHeight \+ rowHeightFor\(rowPartsFor\(headers, true\)\)\)/);
   console.log("Work Order Items heading/header/first-row pagination regression passed.");
 } finally {
