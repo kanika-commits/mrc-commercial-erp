@@ -356,8 +356,8 @@ export async function POST(request: Request) {
     if ("error" in context) return jsonError(context.error || "Temporary Teams are not available.", context.status || 403);
     const engineerContext = await resolveEngineerContext(access, context, text(payload.engineer_employee_id));
     if (engineerContext.error) return jsonError(engineerContext.error, 403);
-    if (engineerContext.admin && !engineerContext.engineer) return jsonError("Engineer is required.");
     const engineer = engineerContext.engineer;
+    if (!engineer) return jsonError("Engineer is required.", 400);
     const workerIds = textArray(payload.labour_worker_ids);
     if (!workerIds.length) return jsonError("Select at least one labourer for the temporary team.");
     const eligible = await loadEligibleMap(access, context, engineer.id, workerIds);
