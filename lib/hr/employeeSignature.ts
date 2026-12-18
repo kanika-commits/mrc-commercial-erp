@@ -20,10 +20,21 @@ export type EmployeeSignatureBlock = {
 
 export async function getEmployeeSignatureBlock(
   admin: AdminClient,
-  input: { employeeId?: string | null; userId?: string | null; signatureProfileId?: string | null; expiresIn?: number; includeSignedUrl?: boolean },
+  input: { employeeId?: string | null; userId?: string | null; organizationId?: string | null; signatureProfileId?: string | null; expiresIn?: number; includeSignedUrl?: boolean },
 ): Promise<EmployeeSignatureBlock | null> {
+  let resolvedEmployeeId = input.employeeId || null;
   let linkedEmail: string | null = null;
   if (input.userId) {
+    if (input.organizationId) {
+      const { data: link, error: linkError } = await admin
+        .from("hr_employee_user_links")
+        .select("employee_id")
+        .eq("organization_id", input.organizationId)
+        .eq("user_id", input.userId)
+        .maybeSingle();
+      if (linkError && !["42P01", "PGRST205"].includes(linkError.code || "")) throw linkError;
+      resolvedEmployeeId = link?.employee_id || resolvedEmployeeId;
+    }
     const { data: profile, error: profileError } = await admin
       .from("profiles")
       .select("email")
@@ -39,8 +50,8 @@ export async function getEmployeeSignatureBlock(
     .limit(1)
     .maybeSingle();
 
-  if (input.employeeId) {
-    query = query.eq("id", input.employeeId);
+  if (resolvedEmployeeId) {
+    query = query.eq("id", resolvedEmployeeId);
   } else if (linkedEmail) {
     query = query.eq("email", linkedEmail);
   } else {

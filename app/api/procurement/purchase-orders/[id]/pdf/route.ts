@@ -150,9 +150,9 @@ async function storageImageAsset(name: string, sourceBuffer: Buffer, cropHeight?
   return { name, data: sourceBuffer, width: PAGE_W, height: safeCropHeight || scaledHeight, format: "png" } satisfies ImageAsset;
 }
 
-async function employeeSignatureImageAsset(admin: any, approverUserId: string | null | undefined, purchaseOrderId: string, signatureProfileId?: string | null) {
+async function employeeSignatureImageAsset(admin: any, approverUserId: string | null | undefined, purchaseOrderId: string, organizationId: string, signatureProfileId?: string | null) {
   if (!approverUserId) return { block: null, asset: null };
-  const block = await getEmployeeSignatureBlock(admin, { userId: approverUserId, signatureProfileId, includeSignedUrl: false });
+  const block = await getEmployeeSignatureBlock(admin, { userId: approverUserId, organizationId, signatureProfileId, includeSignedUrl: false });
   if (!block?.storageBucket || !block.storageKey) return { block, asset: null };
   const downloaded = await admin.storage.from(block.storageBucket).download(block.storageKey);
   if (downloaded.error || !downloaded.data) return { block, asset: null };
@@ -293,7 +293,16 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     let approverResult: { data: any; error: any } = { data: null, error: null };
     if (approverId) {
       try {
-        approverResult = await admin.from("hr_employees").select("employee_name,email,phone,personal_phone,company:companies(company_name),designation:hr_designations(designation_name)").eq("user_id", approverId).eq("organization_id", data.organization_id).eq("status", "active").maybeSingle();
+        const link = await admin.from("hr_employee_user_links").select("employee_id").eq("organization_id", data.organization_id).eq("user_id", approverId).maybeSingle();
+        if (link.error && !["42P01", "PGRST205"].includes(link.error.code || "")) throw link.error;
+        let employeeQuery = admin.from("hr_employees").select("employee_name,email,phone,personal_phone,company:companies(company_name),designation:hr_designations(designation_name)").eq("organization_id", data.organization_id).eq("status", "active");
+        if (link.data?.employee_id) employeeQuery = employeeQuery.eq("id", link.data.employee_id);
+        else {
+          const profile = await admin.from("profiles").select("email").eq("id", approverId).maybeSingle();
+          if (profile.error) throw profile.error;
+          employeeQuery = employeeQuery.eq("email", profile.data?.email || "");
+        }
+        approverResult = await employeeQuery.maybeSingle();
       } catch (error: any) {
         console.warn("Purchase Order approver metadata unavailable; rendering without it", { purchaseOrderId: data.id, reason: error?.message || "approver lookup failed" });
       }
@@ -304,7 +313,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     }
     let approverSignature = { block: null as any, asset: null as ImageAsset | null };
     try {
-      approverSignature = await employeeSignatureImageAsset(admin, approverId, data.id, data.approved_signature_profile_id);
+      approverSignature = await employeeSignatureImageAsset(admin, approverId, data.id, data.organization_id, data.approved_signature_profile_id);
     } catch (error: any) {
       console.warn("Approver signature unavailable; rendering Purchase Order without signature", {
         purchaseOrderId: data.id,
