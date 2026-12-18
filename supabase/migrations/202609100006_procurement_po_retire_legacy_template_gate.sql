@@ -2,6 +2,22 @@
 -- Historical template tables, columns, rows, and PO snapshots remain intact.
 -- This explicit definition is based on the captured live production RPC.
 
+do $$
+declare
+  current_hash text;
+begin
+  select encode(digest(pg_get_functiondef(p.oid), 'sha256'), 'hex')
+    into current_hash
+  from pg_proc p
+  where p.oid = to_regprocedure('public.create_procurement_purchase_order_draft_atomic(text,uuid,uuid,uuid,uuid,jsonb,uuid,text,jsonb,jsonb,jsonb)');
+  if current_hash is null then
+    raise exception 'Preview PO RPC is missing; refusing compatibility replacement.';
+  end if;
+  if current_hash <> 'ac690bea4a8e85b48f74e3ac347fe91a9cce80d42c181076e5e40560dc8052ca' then
+    raise exception 'Preview PO RPC hash mismatch (%); refusing compatibility replacement.', current_hash;
+  end if;
+end $$;
+
 CREATE OR REPLACE FUNCTION public.create_procurement_purchase_order_draft_atomic(p_source_type text, p_organization_id uuid, p_company_id uuid, p_site_id uuid, p_vendor_id uuid, p_vendor_snapshot jsonb, p_source_requisition_id uuid, p_source_requisition_number text, p_items jsonb, p_fields jsonb, p_actor jsonb)
  RETURNS jsonb
  LANGUAGE plpgsql
