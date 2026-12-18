@@ -129,6 +129,9 @@ export async function validateEmployeeCanLinkToUser(
   }
 
   const selectedOrganizationIds = (input.selectedOrganizationIds || []).filter(Boolean);
+  if (!input.actorOrganizationIds?.length && selectedOrganizationIds.length === 0) {
+    return { error: "An explicit organization is required for platform-owner employee linking.", status: 400 } as const;
+  }
   if (selectedOrganizationIds.length > 0 && !selectedOrganizationIds.includes(employee.organization_id)) {
     return { error: "Selected employee is outside the explicitly selected organization.", status: 403 } as const;
   }
