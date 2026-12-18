@@ -380,7 +380,7 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
     widths.forEach((width, index) => assertFiniteLayout(`column width ${index}`, width));
     const tableWidth = widths.reduce((sum, width) => sum + width, 0);
     assertFiniteLayout("table width", tableWidth);
-    const numericColumn = (index: number) => layoutName === "Work Order" ? [2, 4, 5, 6, 7].includes(index) : layoutName === "Daily Wage" && index === 3;
+    const numericColumn = (index: number) => layoutName === "Work Order Items" ? [2, 4, 5, 6, 7].includes(index) : layoutName === "Daily Wage" && index === 3;
     const rowPartsFor = (cells: any[], isHeader = false) => {
       const rowParts: any[] = cells.map((cell, i) => {
         const cellValue = cell && typeof cell === "object" && "text" in cell ? (cell as any).text : cell;
@@ -615,7 +615,7 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
     ["Total Basic Amount", money(row.total_basic_amount)],
     ["GST", money(row.total_gst_amount)],
     ["Total Amount", money(row.total_amount)],
-  ], BODY_SIZE, row.wo_type === "Daily Wage" ? "Labour rate for 8 hours of work." : "", row.wo_type === "Daily Wage" ? "Daily Wage" : "Work Order", "ITEMS");
+  ], BODY_SIZE, row.wo_type === "Daily Wage" ? "Labour rate for 8 hours of work." : "", row.wo_type === "Daily Wage" ? "Daily Wage" : "Work Order Items", "ITEMS");
   const isDailyWage = row.wo_type === "Daily Wage";
   const keyTermDiffs: Array<{ label?: WorkOrderRedline; value?: WorkOrderRedline }> = isDailyWage ? [] : revisionMeta?.redlines?.keyTerms || [];
   const currentKeyTermRows = isDailyWage ? normalizeAdditionalKeyTerms(row.work_order_key_terms) : normalizeKeyTerms(row.work_order_key_terms);

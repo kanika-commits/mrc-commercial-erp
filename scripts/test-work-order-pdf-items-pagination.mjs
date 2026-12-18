@@ -38,6 +38,8 @@ try {
   assert.match(source, /const fitSize = \(text: string, width: number, size: number/);
   assert.match(source, /numericColumn = \(index: number\)/);
   assert.match(source, /const fitted = fitSize\(line/);
+  assert.match(source, /numericColumn = \(index: number\) => layoutName === "Work Order Items"/);
+  assert.match(source, /\], BODY_SIZE, row\.wo_type === "Daily Wage" \? "Labour rate for 8 hours of work\." : "", row\.wo_type === "Daily Wage" \? "Daily Wage" : "Work Order Items", "ITEMS"\)/);
   assert.match(source, /ensure\(headingHeight \+ rowHeightFor\(rowPartsFor\(headers, true\)\)\)/);
   console.log("Work Order Items heading/header/first-row pagination regression passed.");
 } finally {
