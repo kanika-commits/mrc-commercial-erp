@@ -68,12 +68,12 @@ export default function PermissionsPage() {
     setSavingRoleName(true);
     setMessage("");
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.access_token) throw new Error("Your session expired. Please log in again.");
+      const token = await getAccessToken();
+      if (!token) throw new Error("Your session expired. Please log in again.");
       const response = await fetch(`/api/admin/roles/${selectedRoleId}`, {
         method: "PATCH",
         headers: {
-          Authorization: `Bearer ${session.access_token}`,
+          Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ role_name: nextName }),
