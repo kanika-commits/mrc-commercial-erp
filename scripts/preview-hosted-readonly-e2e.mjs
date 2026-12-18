@@ -19,7 +19,24 @@ const ids = {
 const client = () => createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 async function login(email, password) { const result = await client().auth.signInWithPassword({ email, password }); if (result.error || !result.data.session) throw new Error("Preview authentication failed."); return result.data.session.access_token; }
 async function request(token, path) { const response = await fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${token}`, "x-vercel-protection-bypass": process.env.VERCEL_AUTOMATION_BYPASS_SECRET } }); const bytes = new Uint8Array(await response.arrayBuffer()); return { response, bytes }; }
-async function pdfCheck(label, token, path) { const result = await request(token, path); const type = result.response.headers.get("content-type") || ""; if (!result.response.ok || !type.includes("application/pdf") || result.bytes.length < 100 || String.fromCharCode(...result.bytes.slice(0, 4)) !== "%PDF") throw new Error(`${label}: expected PDF, got HTTP ${result.response.status} ${type}`); const pdf = await PDFDocument.load(result.bytes); console.log(`PASS: ${label} HTTP ${result.response.status}, pages=${pdf.getPageCount()}, bytes=${result.bytes.length}`); }
+function sanitizedJson(bytes, type) {
+  if (!type.includes("application/json")) return null;
+  try {
+    const payload = JSON.parse(new TextDecoder().decode(bytes));
+    const allowed = ["code", "message", "details", "hint", "error"];
+    return Object.fromEntries(allowed.filter((key) => payload?.[key] !== undefined).map((key) => [key, String(payload[key]).slice(0, 500)]));
+  } catch { return null; }
+}
+async function pdfCheck(label, token, path) {
+  const result = await request(token, path);
+  const type = result.response.headers.get("content-type") || "";
+  if (!result.response.ok || !type.includes("application/pdf") || result.bytes.length < 100 || String.fromCharCode(...result.bytes.slice(0, 4)) !== "%PDF") {
+    const diagnostic = sanitizedJson(result.bytes, type);
+    throw new Error(`${label}: expected PDF, got HTTP ${result.response.status} ${type}${diagnostic ? `; sanitized_error=${JSON.stringify(diagnostic)}` : ""}`);
+  }
+  const pdf = await PDFDocument.load(result.bytes);
+  console.log(`PASS: ${label} HTTP ${result.response.status}, pages=${pdf.getPageCount()}, bytes=${result.bytes.length}`);
+}
 async function denied(label, token, path) { const result = await request(token, path); if (![403, 404].includes(result.response.status)) throw new Error(`${label}: expected 403/404, got HTTP ${result.response.status}`); console.log(`PASS: ${label} HTTP ${result.response.status}`); }
 const tokenA = await login(process.env.E2E_PREVIEW_ORG_A_EMAIL, process.env.E2E_PREVIEW_ORG_A_PASSWORD);
 const tokenB = await login(process.env.E2E_PREVIEW_ORG_B_EMAIL, process.env.E2E_PREVIEW_ORG_B_PASSWORD);
