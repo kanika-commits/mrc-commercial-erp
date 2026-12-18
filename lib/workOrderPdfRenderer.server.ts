@@ -361,7 +361,7 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
     });
     page.drawLine({ start: { x: LEFT + widths[0], y }, end: { x: LEFT + widths[0], y: y - bodyHeight }, thickness: 0.6, color: BORDER }); y -= bodyHeight + 8;
   };
-  const table = (headers: string[], rows: any[][], widths: number[], richDescription = false, footerRows: Array<[string, string]> = [], fontSize = BODY_SIZE, note = "", layoutName = "table") => {
+  const table = (headers: string[], rows: any[][], widths: number[], richDescription = false, footerRows: Array<[string, string]> = [], fontSize = BODY_SIZE, note = "", layoutName = "table", sectionHeading = "") => {
     const assertFiniteLayout = (label: string, input: number) => {
       if (!Number.isFinite(input)) throw new Error(`${layoutName} PDF layout ${label} is not finite.`);
       return input;
@@ -369,7 +369,7 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
     widths.forEach((width, index) => assertFiniteLayout(`column width ${index}`, width));
     const tableWidth = widths.reduce((sum, width) => sum + width, 0);
     assertFiniteLayout("table width", tableWidth);
-    const drawRow = (cells: any[], isHeader = false) => {
+    const rowPartsFor = (cells: any[], isHeader = false) => {
       const rowParts = cells.map((cell, i) => {
         const cellValue = cell && typeof cell === "object" && "text" in cell ? (cell as any).text : cell;
         const cellDiff = cell && typeof cell === "object" && "diff" in cell ? (cell as any).diff : undefined;
@@ -391,8 +391,24 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
           ? 1 + revisionLineCount(modeDiff, Math.max(16, width - labelWidth), fontSize)
           : wrapCell(`${label}${part.mode}`, width, fontSize).length;
       };
-      const heights = rowParts.map((part, index) => part.styled ? part.styled.reduce((sum, line) => sum + revisionLineCount(line.diff, widths[index] - 14, fontSize), 0) + modeLineCount(part, widths[index] - 14) : part.diff && part.diff.kind !== "unchanged" ? revisionLineCount(part.diff, widths[index] - 14, fontSize) : part.normal.length + modeLineCount(part, widths[index] - 14));
-      const height = Math.max(24, Math.max(...heights) * LEADING + 12);
+      return rowParts;
+    };
+    const rowHeightFor = (rowParts: any[]) => {
+      const modeLineCount = (part: any, width: number) => {
+        if (!part.mode) return 0;
+        const modeDiff = part.source && typeof part.source === "object" && "itemFields" in part.source ? (part.source as any).itemFields?.make_snapshot : undefined;
+        const label = "Mode of Measurement: ";
+        const labelWidth = bold.widthOfTextAtSize(label, fontSize);
+        return modeDiff && modeDiff.kind !== "unchanged"
+          ? 1 + revisionLineCount(modeDiff, Math.max(16, width - labelWidth), fontSize)
+          : wrapCell(`${label}${part.mode}`, width, fontSize).length;
+      };
+      const heights = rowParts.map((part, index) => part.styled ? part.styled.reduce((sum: number, line: any) => sum + revisionLineCount(line.diff, widths[index] - 14, fontSize), 0) + modeLineCount(part, widths[index] - 14) : part.diff && part.diff.kind !== "unchanged" ? revisionLineCount(part.diff, widths[index] - 14, fontSize) : part.normal.length + modeLineCount(part, widths[index] - 14));
+      return Math.max(24, Math.max(...heights) * LEADING + 12);
+    };
+    const drawRow = (cells: any[], isHeader = false) => {
+      const rowParts = rowPartsFor(cells, isHeader);
+      const height = rowHeightFor(rowParts);
       const pageCountBeforeEnsure = pages.length;
       ensure(height);
       if (!isHeader && pages.length > pageCountBeforeEnsure) drawRow(headers, true);
@@ -464,6 +480,16 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
       if (isLast) page.drawLine({ start: { x: LEFT, y: y - height }, end: { x: LEFT + tableWidth, y: y - height }, thickness: 0.6, color: BORDER });
       y -= height;
     };
+    if (sectionHeading) {
+      const headingHeight = 18 + 16 + 12;
+      const firstRowHeight = rows.length ? rowHeightFor(rowPartsFor(rows[0])) : 0;
+      ensure(headingHeight + rowHeightFor(rowPartsFor(headers, true)) + firstRowHeight);
+      y -= 18;
+      draw(sectionHeading, LEFT, y, 10, true);
+      y -= 10;
+      page.drawLine({ start: { x: LEFT, y }, end: { x: RIGHT, y }, thickness: 0.6, color: BORDER });
+      y -= 12;
+    }
     drawRow(headers, true);
     if (note) { ensure(20); rect(LEFT, y, tableWidth, 20); draw(note, LEFT + 7, y - 13, fontSize, true); y -= 20; }
     rows.forEach((row) => drawRow(row));
@@ -491,7 +517,6 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
     `Company: ${company}\nGSTIN: ${display(billing.gstin || row.gst_snapshot?.gstin)}\nAddress: ${display([billing.address_line1, billing.address_line2, billing.city, billing.state, billing.pincode].filter(Boolean).join(", ") || billing.address)}\nContact Person: ${display((delivery.billing_contact || row.billing_contact_snapshot || row.billing_contact)?.contact_name || (delivery.billing_contact || row.billing_contact_snapshot || row.billing_contact)?.name)}\nMobile: ${display((delivery.billing_contact || row.billing_contact_snapshot || row.billing_contact)?.mobile || (delivery.billing_contact || row.billing_contact_snapshot || row.billing_contact)?.phone)}\nEmail: ${display((delivery.billing_contact || row.billing_contact_snapshot || row.billing_contact)?.email)}`,
     `Company: ${display(shipping.company_name || shipping.location_name)}\nGSTIN: ${display(shipping.gstin || billing.gstin)}\nSite / Location: ${display(shipping.location_name || row.site_name)}\nAddress: ${display(shipping.address || [shipping.address_line1, shipping.address_line2, shipping.city, shipping.state, shipping.pincode].filter(Boolean).join(", "))}\nContact Person: ${display((delivery.delivery_contact || row.delivery_contact_snapshot)?.contact_name)}\nMobile: ${display((delivery.delivery_contact || row.delivery_contact_snapshot)?.mobile)}\nEmail: ${display((delivery.delivery_contact || row.delivery_contact_snapshot)?.email)}`,
   ]);
-  heading("ITEMS", 58);
   const revisionItems = revisionMeta?.redlines?.items || [];
   const itemRows = (row.items || []).map((item: any, index: number) => ({
     ...item,
@@ -531,7 +556,7 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
     ["Total Basic Amount", money(row.total_basic_amount)],
     ["GST", money(row.total_gst_amount)],
     ["Total Amount", money(row.total_amount)],
-  ], BODY_SIZE, row.wo_type === "Daily Wage" ? "Labour rate for 8 hours of work." : "", row.wo_type === "Daily Wage" ? "Daily Wage" : "Work Order");
+  ], BODY_SIZE, row.wo_type === "Daily Wage" ? "Labour rate for 8 hours of work." : "", row.wo_type === "Daily Wage" ? "Daily Wage" : "Work Order", "ITEMS");
   const isDailyWage = row.wo_type === "Daily Wage";
   const keyTermDiffs: Array<{ label?: WorkOrderRedline; value?: WorkOrderRedline }> = isDailyWage ? [] : revisionMeta?.redlines?.keyTerms || [];
   const currentKeyTermRows = isDailyWage ? normalizeAdditionalKeyTerms(row.work_order_key_terms) : normalizeKeyTerms(row.work_order_key_terms);
@@ -559,7 +584,8 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
       const lines = paragraph.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
       clauseBlocks.push({ heading: lines[0], body: [lines.slice(1).join("\n")] });
     });
-  } else termsLines.forEach((line) => {
+  }
+  else termsLines.forEach((line) => {
     if (/^\s*\d+\.\s+\S/.test(line)) {
       currentClause = { heading: line, body: [] };
       clauseBlocks.push(currentClause);
@@ -619,7 +645,7 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
   const creatorAt = row.created_at ? new Date(row.created_at).toLocaleString("en-IN") : signatureText(row.created_at_display);
   const approverName = signatureText(row.approved_by_name || row.approved_by_email || row.approval_signature_block?.employeeName);
   const approverCompany = signatureText(row.company?.company_name || row.company_name || row.approval_signature_block?.company);
-  const approverDesignation = signatureText(row.approval_signature_block?.displayTitle || row.approval_signature_block?.designation);
+  const approverDesignation = signatureText(row.approved_by_designation_name || row.approval_signature_block?.displayTitle || row.approval_signature_block?.designation);
   const vendorLines = [
     ["Vendor Acceptance", true, 9],
     ["I hereby accept the terms and conditions of this Work Order and confirm acceptance on behalf of the Vendor.", false, 8],
