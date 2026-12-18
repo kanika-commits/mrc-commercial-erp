@@ -11,7 +11,7 @@ const rows = {
   sites: [{ id: "site-a", organization_id: "org-a", company_id: null }, { id: "site-b", organization_id: "org-b", company_id: "company-b" }],
   profiles: [{ id: "target", email: "target@example.test", full_name: "Target", status: "active" }],
   user_roles: [{ user_id: "target", role_id: "role-member" }],
-  roles: [{ id: "role-member", role_code: "super_admin" }],
+  roles: [{ id: "role-member", role_code: "super_admin", organization_id: "org-a" }],
   user_permissions: [],
   organizations: [],
 };
@@ -19,7 +19,7 @@ function clone(x) { return JSON.parse(JSON.stringify(x)); }
 function query(table) {
   let data = clone(rows[table] || []); const filters = [];
   const q = {
-    select() { return q; }, eq(k, v) { filters.push([k, v]); data = data.filter((r) => r[k] === v); return q; }, in(k, values) { filters.push([k, values]); data = data.filter((r) => values.includes(r[k])); return q; }, limit() { return q; }, order() { return q; }, or() { return q; },
+    select() { return q; }, eq(k, v) { filters.push([k, v]); data = data.filter((r) => r[k] === v); return q; }, in(k, values) { filters.push([k, values]); data = data.filter((r) => values.includes(r[k])); return q; }, not() { return q; }, limit() { return q; }, order() { return q; }, or() { return q; },
     maybeSingle() { return Promise.resolve({ data: data[0] || null, error: null }); },
     single() { return Promise.resolve({ data: data[0] || { id: "created" }, error: null }); },
     then(resolve, reject) { return Promise.resolve({ data, error: null }).then(resolve, reject); },
@@ -33,6 +33,14 @@ vi.mock("@supabase/supabase-js", () => ({ createClient: vi.fn(() => db) }));
 vi.mock("@/lib/serverPermissions", () => ({
   requirePermission: vi.fn(async () => ({ user: { id: "actor-a", email: "actor@example.test" }, roleCodes: state.roleCodes, permissions: [{ module_code: "users", action_code: "edit", allowed: true }, { module_code: "users", action_code: "add", allowed: true }] })),
   requireAnyPermission: vi.fn(async () => ({ user: { id: "actor-a", email: "actor@example.test" }, roleCodes: state.roleCodes, permissions: [{ module_code: "users", action_code: "edit", allowed: true }] })),
+}));
+vi.mock("@/lib/adminUserScope", () => ({
+  loadActorOrganizationScope: vi.fn(async () => ["org-a"]),
+  canAccessTargetUser: vi.fn(async () => true),
+  validateSubmittedUserScope: vi.fn(async (_admin, _actorScope, submitted) =>
+    submitted.companyIds.includes("company-b") || submitted.siteIds.includes("site-b")
+      ? { allowed: false, error: "Submitted assignment is outside the actor organization scope." }
+      : { allowed: true }),
 }));
 vi.mock("@/lib/auditEvent", () => ({ recordAuditEvent: vi.fn(async () => {}) }));
 vi.mock("@/app/api/admin/users/_employeeLinking", () => ({ loadEmployeeLinkOptions: vi.fn(async () => []), loadLinkedEmployeeForUser: vi.fn(async () => null), setUserEmployeeLink: vi.fn(async () => ({ linked_employee_id: null, link_changed: false })) }));
@@ -56,7 +64,8 @@ describe("Stage 4F-2 actual assignment handlers", () => {
 
   it("rejects foreign company and site IDs before assignment writes", async () => {
     const route = await import("../../app/api/admin/users/[id]/route.ts");
-    expect((await route.PUT(request(payload("site-b", "company-b")), params)).status).toBe(403);
+    const foreignResponse = await route.PUT(request(payload("site-b", "company-b")), params);
+    expect(foreignResponse.status).toBe(403);
     expect(state.writes).toHaveLength(0);
   });
 
