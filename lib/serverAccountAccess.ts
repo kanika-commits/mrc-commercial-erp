@@ -92,13 +92,11 @@ export async function loadActiveAccountContext(
     organizationId
       ? admin.from("user_roles").select("role_id, organization_id").eq("user_id", user.id)
       : admin.from("user_roles").select("role_id").eq("user_id", user.id),
-    // Legacy user_permissions has no organization_id, so it cannot be used in
-    // a tenant-scoped context without risking cross-organization access. Keep
-    // it for the global control-plane path only; organization permissions come
-    // from organization-owned roles.
-    organizationId
-      ? Promise.resolve({ data: [], error: null })
-      : admin.from("user_permissions").select("module_code, action_code, allowed").eq("user_id", user.id),
+    // Load legacy overrides for the compatibility decision below. They are
+    // applied to a tenant only after an explicit access assignment is proven
+    // and the legacy role schema is detected; never use them to establish
+    // organization scope.
+    admin.from("user_permissions").select("module_code, action_code, allowed").eq("user_id", user.id),
     organizationId
       ? admin
         .from("user_access_assignments")
@@ -274,7 +272,7 @@ export async function loadActiveAccountContext(
 
   const permissions = [
     ...((rolePermissionsResult.data || []) as AccountPermission[]),
-    ...((userPermissionsResult.data || []) as AccountPermission[]),
+    ...((legacyRoleSchema ? userPermissionsResult.data || [] : organizationId ? [] : userPermissionsResult.data || []) as AccountPermission[]),
   ];
 
   permissions.forEach((permission) => {
