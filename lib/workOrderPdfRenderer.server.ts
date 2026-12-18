@@ -370,15 +370,16 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
     const tableWidth = widths.reduce((sum, width) => sum + width, 0);
     assertFiniteLayout("table width", tableWidth);
     const rowPartsFor = (cells: any[], isHeader = false) => {
-      const rowParts = cells.map((cell, i) => {
+      const rowParts: any[] = cells.map((cell, i) => {
         const cellValue = cell && typeof cell === "object" && "text" in cell ? (cell as any).text : cell;
         const cellDiff = cell && typeof cell === "object" && "diff" in cell ? (cell as any).diff : undefined;
         if (richDescription && i === 1 && !isHeader) {
           const item = itemLines(cell && typeof cell === "object" && "itemSource" in cell ? (cell as any).itemSource : cellValue);
           const itemFields = cell && typeof cell === "object" && "itemFields" in cell ? (cell as any).itemFields : undefined;
           const keys = ["item_header_snapshot", "description_snapshot", "additional_description_snapshot"];
-          const styled = item.lines.flatMap((line, lineIndex) => wrapCell(line, widths[i] - 14, fontSize).map((wrappedLine) => ({ text: wrappedLine, diff: itemFields?.[keys[lineIndex]] })));
-          return { normal: styled.map((line) => line.text), styled, mode: item.mode, diff: cellDiff, source: cell };
+          const styled = item.lines.flatMap((line: unknown, lineIndex: number) => wrapCell(line, widths[i] - 14, fontSize).map((wrappedLine) => ({ text: wrappedLine, diff: itemFields?.[keys[lineIndex]] })));
+          if (item.mode) styled.push(...wrapCell(`Mode of Measurement: ${item.mode}`, widths[i] - 14, fontSize).map((text: string) => ({ text, diff: undefined })));
+          return { normal: styled.map((line) => line.text), styled, mode: undefined, diff: cellDiff, source: cell };
         }
         return { normal: wrap(cellValue, widths[i] - 10, fontSize), diff: cellDiff, source: cell };
       });
@@ -406,12 +407,11 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
       const heights = rowParts.map((part, index) => part.styled ? part.styled.reduce((sum: number, line: any) => sum + revisionLineCount(line.diff, widths[index] - 14, fontSize), 0) + modeLineCount(part, widths[index] - 14) : part.diff && part.diff.kind !== "unchanged" ? revisionLineCount(part.diff, widths[index] - 14, fontSize) : part.normal.length + modeLineCount(part, widths[index] - 14));
       return Math.max(24, Math.max(...heights) * LEADING + 12);
     };
-    const drawRow = (cells: any[], isHeader = false) => {
-      const rowParts = rowPartsFor(cells, isHeader);
+    const drawRowParts = (rowParts: any[], isHeader = false) => {
       const height = rowHeightFor(rowParts);
       const pageCountBeforeEnsure = pages.length;
       ensure(height);
-      if (!isHeader && pages.length > pageCountBeforeEnsure) drawRow(headers, true);
+      if (!isHeader && pages.length > pageCountBeforeEnsure) drawRowParts(rowPartsFor(headers, true), true);
       rect(LEFT, y, tableWidth, height, isHeader);
       let x = LEFT;
       rowParts.forEach((part, index) => {
@@ -447,7 +447,7 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
             }
           }
         } else if (part.diff && part.diff.kind !== "unchanged") drawRevisionLines(part.diff, x + 7, y - 9, widths[index] - 14, fontSize, isHeader);
-        else lines.forEach((line, lineIndex) => draw(line, x + 7, y - 9 - lineIndex * LEADING, fontSize, isHeader));
+        else lines.forEach((line: string, lineIndex: number) => draw(line, x + 7, y - 9 - lineIndex * LEADING, fontSize, isHeader));
         page.pushOperators(popGraphicsState());
         x = assertFiniteLayout(`cell x ${index + 1}`, x + widths[index]);
       });
@@ -455,6 +455,49 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
       widths.forEach((width) => { page.drawLine({ start: { x, y }, end: { x, y: y - height }, thickness: 0.6, color: BORDER }); x += width; });
       page.drawLine({ start: { x: LEFT + tableWidth, y }, end: { x: LEFT + tableWidth, y: y - height }, thickness: 0.6, color: BORDER });
       y -= height;
+    };
+    const drawRow = (cells: any[], isHeader = false) => {
+      const rowParts = rowPartsFor(cells, isHeader);
+      const fullHeight = rowHeightFor(rowParts);
+      const bottom = Math.max(BODY_BOTTOM, footerHeight + 22);
+      if (isHeader || !richDescription || fullHeight <= y - bottom) {
+        const pageCountBeforeEnsure = pages.length;
+        ensure(fullHeight);
+        if (!isHeader && pages.length > pageCountBeforeEnsure) drawRowParts(rowPartsFor(headers, true), true);
+        drawRowParts(rowParts, isHeader);
+        return;
+      }
+      let remaining = rowParts.map((part) => ({ ...part, normal: [...part.normal], styled: part.styled ? [...part.styled] : undefined }));
+      let firstSlice = true;
+      while (remaining.some((part) => (part.styled?.length || part.normal.length) > 0)) {
+        const available = y - bottom;
+        if (available < 24) {
+          newPage();
+          drawRowParts(rowPartsFor(headers, true), true);
+          continue;
+        }
+        const capacity = Math.max(1, Math.floor((available - 12) / LEADING));
+        const sliceParts = remaining.map((part, index) => {
+          const sourceLines = part.styled || part.normal;
+          const take = Math.min(capacity, sourceLines.length);
+          const slice = sourceLines.slice(0, take);
+          const isDescription = Boolean(part.styled);
+          return {
+            ...part,
+            normal: isDescription ? slice.map((line: any) => line.text) : (firstSlice ? part.normal.slice(0, take) : []),
+            styled: isDescription ? slice : undefined,
+            mode: undefined,
+            diff: firstSlice ? part.diff : undefined,
+          };
+        });
+        drawRowParts(sliceParts, false);
+        remaining = remaining.map((part) => {
+          const sourceLines = part.styled || part.normal;
+          const take = Math.min(capacity, sourceLines.length);
+          return { ...part, normal: part.styled ? [] : sourceLines.slice(take), styled: part.styled ? sourceLines.slice(take) : undefined };
+        });
+        firstSlice = false;
+      }
     };
     const drawFooter = (footer: [string, string], isLast = false, diff?: WorkOrderRedline) => {
       const labelColumnWidth = widths.slice(widths.length - 3, widths.length - 1).reduce((sum, width) => sum + width, 0);
