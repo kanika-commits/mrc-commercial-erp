@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
 import type { HrDepartment, HrDesignation, HrEmployee, HrEmployeeUserOption, LookupOption } from "@/types/hr";
 import EmployeePhoto from "./EmployeePhoto";
 import EmployeeMasterShell, { EmployeeCancelLink, EmployeePrimaryButton } from "./EmployeeMasterShell";
-import { formatDate } from "./hrClient";
+import { apiFetch, formatDate } from "./hrClient";
+import { useAccessContext } from "@/components/AccessContext";
+import { can } from "@/lib/accessControl";
 
 type EmployeeFormValues = {
   employee_code: string;
@@ -145,9 +147,35 @@ export default function EmployeeForm({
   removingPhoto = false,
   cancelHref = "/hr/employees",
 }: Props) {
+  const { access } = useAccessContext();
+  const canAddDepartment = can(access?.permissions || [], "hr_departments", "add");
   const [form, setForm] = useState<EmployeeFormValues>(emptyValues);
+  const [createdDepartments, setCreatedDepartments] = useState<HrDepartment[]>([]);
+  const [departmentCreatorOpen, setDepartmentCreatorOpen] = useState(false);
+  const [departmentDraft, setDepartmentDraft] = useState({ department_name: "", department_code: "" });
+  const [departmentSaving, setDepartmentSaving] = useState(false);
+  const [departmentMessage, setDepartmentMessage] = useState("");
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState("basic");
+
+  const localDepartments = [...departments, ...createdDepartments.filter((created) => !departments.some((department) => department.id === created.id))];
+
+  async function createDepartment() {
+    setDepartmentSaving(true);
+    setDepartmentMessage("");
+    try {
+      const result = await apiFetch("/api/hr/departments", { method: "POST", body: JSON.stringify(departmentDraft) });
+      const created = { id: result.department_id, department_name: departmentDraft.department_name.trim(), department_code: departmentDraft.department_code.trim() || null, status: "active" } as HrDepartment;
+      setCreatedDepartments((current) => [...current.filter((row) => row.id !== created.id), created].sort((a, b) => a.department_name.localeCompare(b.department_name)));
+      setForm((current) => ({ ...current, department_id: created.id }));
+      setDepartmentDraft({ department_name: "", department_code: "" });
+      setDepartmentCreatorOpen(false);
+    } catch (error: any) {
+      setDepartmentMessage(error.message || "Failed to create department.");
+    } finally {
+      setDepartmentSaving(false);
+    }
+  }
 
   useEffect(() => {
     if (!initialEmployee) return;
@@ -386,12 +414,16 @@ export default function EmployeeForm({
                 </div>
               )}
               <Field label="Department *">
-                <select name="department_id" value={form.department_id} onChange={handleChange} className={inputClass}>
+                <div className="flex gap-2">
+                <select name="department_id" value={form.department_id} onChange={handleChange} className={`${inputClass} flex-1`}>
                   <option value="">Select department</option>
-                  {departments.map((department) => (
+                  {localDepartments.map((department) => (
                     <option key={department.id} value={department.id}>{department.department_name}</option>
                   ))}
                 </select>
+                {canAddDepartment && <button type="button" onClick={() => { setDepartmentMessage(""); setDepartmentCreatorOpen(true); }} className="rounded-lg border px-3 text-sm font-semibold">+ Add Department</button>}
+                </div>
+                {departmentCreatorOpen && canAddDepartment && <div className="mt-2 rounded-lg border bg-slate-50 p-3"><div className="grid gap-2 sm:grid-cols-2"><input autoFocus value={departmentDraft.department_name} onChange={(event) => setDepartmentDraft((current) => ({ ...current, department_name: event.target.value }))} placeholder="Department name" className={inputClass} /><input value={departmentDraft.department_code} onChange={(event) => setDepartmentDraft((current) => ({ ...current, department_code: event.target.value }))} placeholder="Code (optional)" className={inputClass} /></div>{departmentMessage && <p className="mt-2 text-sm text-red-700">{departmentMessage}</p>}<div className="mt-2 flex gap-2"><button type="button" disabled={departmentSaving || !departmentDraft.department_name.trim()} onClick={() => void createDepartment()} className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white">{departmentSaving ? "Adding..." : "Add"}</button><button type="button" onClick={() => setDepartmentCreatorOpen(false)} className="rounded-lg border px-3 py-2 text-sm font-semibold">Cancel</button></div></div>}
               </Field>
               <Field label="Designation *">
                 <select name="designation_id" value={form.designation_id} onChange={handleChange} className={inputClass}>
