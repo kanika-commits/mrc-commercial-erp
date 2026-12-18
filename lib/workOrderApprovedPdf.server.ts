@@ -33,7 +33,7 @@ export async function renderApprovedWorkOrderPdfById(
   organizationId: string,
 ) {
   const [orderResult, linesResult, documentsResult] = await Promise.all([
-    admin.from("work_orders").select("id,organization_id,company_id,site_id,pilot_vendor_id,wo_number,wo_date,wo_type,status,approval_status,created_by,created_by_name,created_by_email,created_at,approved_by_name,approved_by_email,approved_at,total_basic_amount,total_gst_amount,total_amount,standard_terms_snapshot,work_order_key_terms,letterhead_snapshot,delivery_snapshot,creation_request_id").eq("id", id).eq("organization_id", organizationId).maybeSingle(),
+    admin.from("work_orders").select("id,organization_id,company_id,site_id,pilot_vendor_id,wo_number,wo_date,wo_type,status,approval_status,created_by,created_by_name,created_by_email,created_at,approved_by,approved_by_name,approved_by_email,approved_at,total_basic_amount,total_gst_amount,total_amount,standard_terms_snapshot,work_order_key_terms,letterhead_snapshot,delivery_snapshot,creation_request_id").eq("id", id).eq("organization_id", organizationId).maybeSingle(),
     admin.from("work_order_items").select("item_header_snapshot,description_snapshot,additional_description_snapshot,unit_snapshot,mode_of_measurement_snapshot,quantity,unit_rate,gst_percent,basic_amount,gst_amount,line_total,sort_order").eq("work_order_id", id).eq("organization_id", organizationId).order("sort_order"),
     admin.from("work_order_documents").select("id,file_name,file_url,file_path,uploaded_at,drive_sync_key,organization_id").eq("work_order_id", id).eq("organization_id", organizationId).order("uploaded_at", { ascending: true }),
   ]);
@@ -48,10 +48,16 @@ export async function renderApprovedWorkOrderPdfById(
   const approvalEventResult = await admin.from("erp_audit_logs").select("created_by,created_by_name,created_by_email,created_at").eq("module_code", "work_orders").eq("entity_type", "work_order").eq("record_id", id).in("action", ["approve", "approved"]).order("created_at", { ascending: false }).limit(1).maybeSingle();
   if (approvalEventResult.error) throw approvalEventResult.error;
   const approvalEvent = approvalEventResult.data;
-  const approverId = approvalEvent?.created_by || null;
+  const approverId = order.approved_by || approvalEvent?.created_by || null;
   const approvalSignature = ["approved", "issued"].includes(String(order.approval_status || order.status || "").toLowerCase())
     ? await loadApprovalSignature(admin, approverId, order.organization_id)
     : { block: null, asset: null };
+  const assignmentResult = approvalSignature.block?.employeeId
+    ? await admin.from("hr_employee_company_assignments").select("designation:hr_designations(designation_name)").eq("organization_id", order.organization_id).eq("employee_id", approvalSignature.block.employeeId).eq("company_id", order.company_id).eq("status", "active")
+    : { data: [], error: null };
+  if (assignmentResult.error) throw assignmentResult.error;
+  const companyDesignationNames = (assignmentResult.data || []).map((row: any) => value(row.designation?.designation_name)).filter(Boolean);
+  const companyDesignation = companyDesignationNames.length === 1 ? companyDesignationNames[0] : null;
   if (["approved", "issued"].includes(String(order.approval_status || order.status || "").toLowerCase()) && (!approvalSignature.block?.storageBucket || !approvalSignature.block.storageKey || !approvalSignature.asset)) {
     throw new Error("Approved Work Order cannot be filed as signed: the approver has no configured usable signature asset.");
   }
@@ -88,7 +94,7 @@ export async function renderApprovedWorkOrderPdfById(
     approved_by_name: order.approved_by_name || approvalEvent?.created_by_name,
     approved_by_email: order.approved_by_email || approvalEvent?.created_by_email,
     approved_at: order.approved_at || approvalEvent?.created_at,
-    approval_signature_block: approvalSignature.block,
+    approval_signature_block: approvalSignature.block ? { ...approvalSignature.block, designation: companyDesignation || approvalSignature.block.designation, displayTitle: companyDesignation || approvalSignature.block.displayTitle } : null,
     approval_signature_asset: approvalSignature.asset,
     company,
     site,
