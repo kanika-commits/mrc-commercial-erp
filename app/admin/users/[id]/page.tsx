@@ -68,6 +68,15 @@ export default function UserAccessPage() {
     roleCodes.includes("platform_owner") ||
     can(permissions, "*", "*") ||
     can(permissions, "users", "delete");
+  const visibleEmployeeOptions = useMemo(
+    () => employeeOptions.filter((employee: any) => selectedOrganizationIds.includes(employee.organization_id)),
+    [employeeOptions, selectedOrganizationIds],
+  );
+  useEffect(() => {
+    if (linkedEmployeeId && !visibleEmployeeOptions.some((employee: any) => employee.id === linkedEmployeeId)) {
+      setLinkedEmployeeId("");
+    }
+  }, [linkedEmployeeId, visibleEmployeeOptions]);
 
   useEffect(() => {
     loadData();
@@ -152,6 +161,8 @@ export default function UserAccessPage() {
       setSelectedSiteIds(
         Array.from(new Set((result.accessRows || []).map((x: any) => x.site_id).filter(Boolean)))
       );
+      const loadedOrganizationIds = Array.from(new Set((result.accessRows || []).map((x: any) => x.organization_id).filter(Boolean)));
+      setEmployeeOptions((result.employeeOptions || []).filter((employee: any) => loadedOrganizationIds.includes(employee.organization_id)));
 
       setPermissionMap(initialPermissions);
     } catch (error: any) {
@@ -778,7 +789,7 @@ export default function UserAccessPage() {
       {canEditUser && (
         <div className="space-y-3">
           <LinkedEmployeeSelector
-            employees={employeeOptions}
+            employees={visibleEmployeeOptions}
             value={linkedEmployeeId}
             onChange={setLinkedEmployeeId}
             search={employeeSearch}

@@ -645,6 +645,7 @@ export async function PUT(
             userId: id,
             employeeId: linked_employee_id,
             actorOrganizationIds,
+            selectedOrganizationIds: Array.isArray(organization_ids) ? organization_ids : null,
           });
 
           if ("error" in linkResult) {
@@ -691,6 +692,7 @@ export async function PUT(
         userId: id,
         employeeId: linked_employee_id,
         actorOrganizationIds,
+        selectedOrganizationIds: Array.isArray(organization_ids) ? organization_ids : null,
       });
 
       if ("error" in linkResult) {
@@ -904,6 +906,7 @@ export async function PUT(
         userId: id,
         employeeId: linked_employee_id,
         actorOrganizationIds,
+        selectedOrganizationIds: Array.isArray(organization_ids) ? organization_ids : null,
       });
 
       if ("error" in linkResult) {

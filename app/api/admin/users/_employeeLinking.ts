@@ -63,6 +63,7 @@ export async function loadEmployeeLinkOptions(
   return (employees || []).map((employee: any) => {
     return {
       id: employee.id,
+      organization_id: employee.organization_id,
       employee_code: employee.employee_code,
       employee_name: employee.employee_name,
       department_name: departmentById.get(employee.department_id) || null,
@@ -102,6 +103,7 @@ export async function validateEmployeeCanLinkToUser(
     employeeId?: string | null;
     userId: string;
     actorOrganizationIds: string[] | null;
+    selectedOrganizationIds?: string[] | null;
   },
 ) {
   const employeeId = text(input.employeeId);
@@ -111,7 +113,7 @@ export async function validateEmployeeCanLinkToUser(
 
   let employeeQuery = admin
     .from("hr_employees")
-    .select("id, organization_id, company_id, site_id, employee_code, employee_name, user_id, status")
+    .select("id, organization_id, company_id, site_id, employee_code, employee_name, email, status")
     .eq("id", employeeId)
     .eq("status", "active");
 
@@ -126,24 +128,24 @@ export async function validateEmployeeCanLinkToUser(
     return { error: "Selected active employee was not found or is outside your scope.", status: 404 } as const;
   }
 
-  if (employee.user_id && employee.user_id !== input.userId) {
-    return { error: "This employee is already linked to another ERP user.", status: 409 } as const;
+  const selectedOrganizationIds = (input.selectedOrganizationIds || []).filter(Boolean);
+  if (selectedOrganizationIds.length > 0 && !selectedOrganizationIds.includes(employee.organization_id)) {
+    return { error: "Selected employee is outside the explicitly selected organization.", status: 403 } as const;
   }
+
+  const profile = await loadProfileForAudit(admin, input.userId);
+  if (!profile?.email) return { error: "The ERP user has no email for email-backed employee linking.", status: 400 } as const;
 
   const { data: duplicate, error: duplicateError } = await admin
     .from("hr_employees")
     .select("id, employee_code, employee_name")
-    .eq("user_id", input.userId)
+    .ilike("email", profile.email)
     .neq("id", employee.id)
     .eq("status", "active")
     .limit(1)
     .maybeSingle();
-
   if (duplicateError) throw duplicateError;
-
-  if (duplicate) {
-    return { error: "This ERP user is already linked to another active employee.", status: 409 } as const;
-  }
+  if (duplicate) return { error: "This ERP user is already linked to another active employee by email.", status: 409 } as const;
 
   return { employee } as const;
 }
@@ -171,6 +173,7 @@ export async function setUserEmployeeLink(
     employeeId?: string | null;
     actorOrganizationIds: string[] | null;
     requireEmployee?: boolean;
+    selectedOrganizationIds?: string[] | null;
   },
 ) {
   const nextEmployeeId = text(input.employeeId);
@@ -227,6 +230,7 @@ export async function setUserEmployeeLink(
     employeeId: nextEmployeeId,
     userId: input.userId,
     actorOrganizationIds: input.actorOrganizationIds,
+    selectedOrganizationIds: input.selectedOrganizationIds,
   });
 
   if ("error" in validation) return validation;
