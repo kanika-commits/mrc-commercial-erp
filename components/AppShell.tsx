@@ -359,6 +359,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         navLeaf("GST Registration Master", "procurement_gst_billing_delivery_master", "/settings/purchase-order-masters/gst-registrations"),
         navLeaf("Billing / Delivery Addresses", "procurement_gst_billing_delivery_master", "/settings/purchase-order-masters?master=billing-delivery"),
         navLeaf("PO Terms & Conditions", "procurement_po_terms_master", "/settings/purchase-order-masters"),
+        navLeaf("PO Templates", "procurement_purchase_orders", "/settings/purchase-order-masters/po-templates"),
         navLeaf("Site Contact Master", "procurement_site_contact_master", "/settings/purchase-order-masters/site-contacts"),
         navLeaf("Letterhead Master", "procurement_letterhead_master", "/settings/purchase-order-masters/letterheads"),
       ]),
