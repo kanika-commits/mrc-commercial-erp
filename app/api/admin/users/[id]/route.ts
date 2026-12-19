@@ -383,10 +383,21 @@ export async function GET(
     const targetOrganizationIds = Array.from(new Set(
       (accessRows.data || []).map((row: any) => row.organization_id).filter(Boolean),
     ));
-    const [linkedEmployee, employeeOptions] = await Promise.all([
-      loadLinkedEmployeeForUser(supabase, id, actorOrganizationIds, targetOrganizationIds),
-      loadEmployeeLinkOptions(supabase, actorOrganizationIds, id, targetOrganizationIds),
-    ]);
+    const requestedEmployeeOrganizationId = new URL(request.url).searchParams.get("organization_id")?.trim() || "";
+    if (requestedEmployeeOrganizationId && !targetOrganizationIds.includes(requestedEmployeeOrganizationId)) {
+      return NextResponse.json({ error: "The selected organization is not assigned to this user." }, { status: 403 });
+    }
+    const employeeSelection = actorOrganizationIds === null && !requestedEmployeeOrganizationId
+      ? []
+      : requestedEmployeeOrganizationId
+        ? [requestedEmployeeOrganizationId]
+        : targetOrganizationIds;
+    const [linkedEmployee, employeeOptions] = employeeSelection.length === 0
+      ? [null, []]
+      : await Promise.all([
+        loadLinkedEmployeeForUser(supabase, id, actorOrganizationIds, employeeSelection),
+        loadEmployeeLinkOptions(supabase, actorOrganizationIds, id, employeeSelection),
+      ]);
 
     const visibleRoleIds = (roles.data || []).map((role: any) => role.id).filter(Boolean);
     const rolePermissions =

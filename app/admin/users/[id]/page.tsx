@@ -106,7 +106,7 @@ export default function UserAccessPage() {
     return `${moduleCode}.${actionCode}`;
   }
 
-  async function loadData() {
+  async function loadData(employeeOrganizationId?: string) {
     try {
       setLoading(true);
       setMessage("");
@@ -119,7 +119,8 @@ export default function UserAccessPage() {
         throw new Error("Your session expired. Please log in again.");
       }
 
-      const response = await fetch(`/api/admin/users/${userId}`, {
+      const employeeQuery = employeeOrganizationId ? `?organization_id=${encodeURIComponent(employeeOrganizationId)}` : "";
+      const response = await fetch(`/api/admin/users/${userId}${employeeQuery}`, {
         headers: {
           Authorization: `Bearer ${session.access_token}`,
         },
@@ -261,6 +262,15 @@ export default function UserAccessPage() {
     setSelectedOrganizationIds((prev) => {
       const exists = prev.includes(orgId);
       const next = exists ? prev.filter((id) => id !== orgId) : [...prev, orgId];
+
+      // Platform Owners must explicitly choose one organization before the
+      // employee selector loads. Clear old options immediately so changing
+      // organizations cannot leave a stale cross-tenant selection visible.
+      setEmployeeOptions([]);
+      setLinkedEmployeeId("");
+      if (!exists && next.length === 1) {
+        void loadData(next[0]);
+      }
 
       if (exists) {
         setSelectedRoleIds((rolePrev) => rolePrev.filter((roleId) => roles.find((role) => role.id === roleId)?.organization_id !== orgId));
