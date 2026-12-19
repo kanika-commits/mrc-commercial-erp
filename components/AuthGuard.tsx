@@ -285,6 +285,10 @@ function hasRouteAccess(
     return true;
   }
 
+  if (platformOwner && ["/admin/users", "/admin/roles", "/admin/permissions"].includes(pathname)) {
+    return true;
+  }
+
   if (globalAccess) return true;
 
   if (pathname === "/admin/activity") {

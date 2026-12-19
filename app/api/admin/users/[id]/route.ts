@@ -16,6 +16,7 @@ import {
 } from "@/app/api/admin/users/_employeeLinking";
 import { recordDisposableUserRecords } from "@/lib/disposableHrLabourUserTracking.server";
 import { loadDisposableUserRecords } from "@/lib/disposableHrLabourUserTracking.server";
+import { previewTestControlsEnabled } from "@/lib/previewTestControls";
 
 function adminClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -111,11 +112,13 @@ async function loadActiveDisposablePermissionRun(
     // during a coordinated clone lifecycle. Resolve ownership through the
     // organization's authoritative active marker before refusing the save.
     // If the marker cannot identify exactly one run, remain fail-closed.
-    const markers = await supabase
-      .from("organizations")
-      .select("id, is_disposable_test, disposable_test_run_id, disposable_test_status")
-      .in("id", organizationIds);
-    if (markers.error) throw markers.error;
+    const markers = previewTestControlsEnabled()
+      ? await supabase
+        .from("organizations")
+        .select("id, is_disposable_test, disposable_test_run_id, disposable_test_status")
+        .in("id", organizationIds)
+      : { data: [], error: null };
+    if (markers.error && !["42703", "42P01", "PGRST204", "PGRST205"].includes(markers.error.code || "")) throw markers.error;
     const markerByOrganization = new Map(
       (markers.data || []).map((row: any) => [row.id, row]),
     );
@@ -466,6 +469,7 @@ export async function PUT(
       visible_module_codes,
       visible_permission_keys,
       linked_employee_id,
+      selected_organization_id,
     } = body;
     const hasNameUpdate = Object.prototype.hasOwnProperty.call(body, "full_name");
     const hasAccessUpdate =
@@ -688,11 +692,24 @@ export async function PUT(
     }
 
     if (hasLinkUpdate && !hasAccessUpdate) {
+      const selectedOrganizationId = typeof selected_organization_id === "string" ? selected_organization_id.trim() : "";
+      if (!selectedOrganizationId) {
+        return NextResponse.json({ error: "Select exactly one organization before saving an employee link." }, { status: 400 });
+      }
+      const { data: targetMembership, error: targetMembershipError } = await supabase
+        .from("user_access_assignments")
+        .select("organization_id")
+        .eq("user_id", id)
+        .eq("organization_id", selectedOrganizationId)
+        .limit(1)
+        .maybeSingle();
+      if (targetMembershipError) throw targetMembershipError;
+      if (!targetMembership) return NextResponse.json({ error: "The user is not assigned to the selected organization." }, { status: 403 });
       const linkResult = await setUserEmployeeLink(supabase, request, permission, {
         userId: id,
         employeeId: linked_employee_id,
         actorOrganizationIds,
-        selectedOrganizationIds: Array.isArray(organization_ids) ? organization_ids : null,
+        selectedOrganizationIds: [selectedOrganizationId],
       });
 
       if ("error" in linkResult) {

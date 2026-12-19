@@ -602,6 +602,7 @@ export default function UserAccessPage() {
         },
         body: JSON.stringify({
           linked_employee_id: linkedEmployeeId || null,
+          selected_organization_id: selectedOrganizationIds.length === 1 ? selectedOrganizationIds[0] : null,
         }),
       });
       const result = await response.json();

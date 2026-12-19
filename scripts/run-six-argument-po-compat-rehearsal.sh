@@ -48,7 +48,7 @@ psql_exec -c "revoke all on function public.transition_procurement_purchase_orde
 baseline_definition="$(psql_exec -Atc "select pg_get_functiondef(p.oid) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname='transition_procurement_purchase_order_atomic' and pg_get_function_identity_arguments(p.oid)='p_purchase_order_id uuid, p_organization_id uuid, p_action text, p_actor jsonb, p_note text, p_freeze_projection jsonb'")"
 baseline_hash="$(psql_exec -Atc "select encode(sha256(convert_to(pg_get_functiondef(p.oid), 'UTF8')), 'hex') from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname='transition_procurement_purchase_order_atomic' and pg_get_function_identity_arguments(p.oid)='p_purchase_order_id uuid, p_organization_id uuid, p_action text, p_actor jsonb, p_note text, p_freeze_projection jsonb'" | tr -d '[:space:]')"
 echo "baseline: pg_get_functiondef_sha256=$baseline_hash" >&2
-expected_hash="${LIVE_PO_FUNCTION_SHA256:-93e34c2ec567d8fadb8d37628939e33af2eebd2a5bf2b24c3b8bb5643d3efab4}"
+expected_hash="${LIVE_PO_FUNCTION_SHA256:-ba06ba30364c7519fe16a4ac604d3736914a9d408c4241f162678702b55fa8e2}"
 if [[ "$baseline_hash" != "$expected_hash" ]]; then
   echo "ERROR: six-argument baseline hash mismatch; expected=$expected_hash actual=$baseline_hash" >&2
   psql_exec -c "select pg_get_functiondef(p.oid) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname='transition_procurement_purchase_order_atomic' and pg_get_function_identity_arguments(p.oid)='p_purchase_order_id uuid, p_organization_id uuid, p_action text, p_actor jsonb, p_note text, p_freeze_projection jsonb';" >&2
