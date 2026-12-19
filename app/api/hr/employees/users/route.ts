@@ -79,7 +79,7 @@ export async function GET(request: Request) {
         .order("email", { ascending: true }),
       admin
         .from("user_roles")
-        .select("user_id, role_id")
+        .select("user_id, role_id, organization_id")
         .in("user_id", userIds),
       admin
         .from("roles")
@@ -100,7 +100,15 @@ export async function GET(request: Request) {
     const roleById = new Map(
       (roles.data || []).map((role: any) => [role.id, role]),
     );
+    const relevantRoleIdsByUserId = new Map<string, Set<string>>();
     for (const row of userRoles.data || []) {
+      if (row.organization_id && row.organization_id !== employee.organization_id) continue;
+      const roleIds = relevantRoleIdsByUserId.get(row.user_id) || new Set<string>();
+      roleIds.add(row.role_id);
+      relevantRoleIdsByUserId.set(row.user_id, roleIds);
+    }
+    for (const row of userRoles.data || []) {
+      if (!(relevantRoleIdsByUserId.get(row.user_id)?.has(row.role_id))) continue;
       const role = roleById.get(row.role_id);
       const label = role?.role_name || role?.role_code;
       if (!label) continue;
