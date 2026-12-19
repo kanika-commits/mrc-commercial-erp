@@ -57,7 +57,10 @@ export default function DeleteOrganizationButton({
       const result = await response.json().catch(() => ({}));
 
       if (!response.ok) {
-        throw new Error(result.error || "Failed to delete organization.");
+        const blockers = result.linked_counts && typeof result.linked_counts === "object"
+          ? Object.entries(result.linked_counts).map(([name, count]) => `${name}: ${count}`).join(", ")
+          : "";
+        throw new Error(`${result.error || "Failed to delete organization."}${blockers ? ` Blockers: ${blockers}. Deactivate the organization instead if it should remain available for historical records.` : ""}`);
       }
 
       onDeleted?.();

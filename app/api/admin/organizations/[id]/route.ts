@@ -98,21 +98,6 @@ export async function PUT(
   }
 }
 
-async function getLinkedCount(
-  admin: ReturnType<typeof adminClient>,
-  table: string,
-  organizationId: string
-) {
-  const { count, error } = await admin
-    .from(table)
-    .select("id", { count: "exact", head: true })
-    .eq("organization_id", organizationId);
-
-  if (error) throw error;
-
-  return count || 0;
-}
-
 export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
@@ -159,57 +144,20 @@ export async function DELETE(
       );
     }
 
-    const [
-      companies,
-      sites,
-      accessAssignments,
-      vendors,
-      workOrders,
-      raBills,
-      invoices,
-      payments,
-      debitNotes,
-    ] = await Promise.all([
-      getLinkedCount(admin, "companies", id),
-      getLinkedCount(admin, "sites", id),
-      getLinkedCount(admin, "user_access_assignments", id),
-      getLinkedCount(admin, "vendors", id),
-      getLinkedCount(admin, "work_orders", id),
-      getLinkedCount(admin, "ra_bills", id),
-      getLinkedCount(admin, "invoices", id),
-      getLinkedCount(admin, "payments", id),
-      getLinkedCount(admin, "debit_notes", id),
-    ]);
+    const { data: deletionResult, error: deletionRpcError } = await admin.rpc("delete_unused_organization", {
+      p_organization_id: id,
+    });
+    if (deletionRpcError) throw deletionRpcError;
 
-    const linkedCounts = {
-      companies,
-      sites,
-      user_access_assignments: accessAssignments,
-      vendors,
-      work_orders: workOrders,
-      ra_bills: raBills,
-      invoices,
-      payments,
-      debit_notes: debitNotes,
-    };
-    const hasLinkedRecords = Object.values(linkedCounts).some((count) => count > 0);
-
-    if (hasLinkedRecords) {
+    if (!deletionResult?.deleted) {
       return NextResponse.json(
         {
-          error: "Organization cannot be deleted because it has linked records.",
-          linked_counts: linkedCounts,
+          error: deletionResult?.error || "Organization cannot be deleted because it has linked records.",
+          linked_counts: deletionResult?.linked_counts || {},
         },
         { status: 409 }
       );
     }
-
-    const { error: deleteError } = await admin
-      .from("organizations")
-      .delete()
-      .eq("id", id);
-
-    if (deleteError) throw deleteError;
 
     try {
       await recordAuditEvent(admin, permission.user, {
