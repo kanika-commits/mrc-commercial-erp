@@ -95,7 +95,8 @@ export default function EditEmployeePage() {
           apiFetch(`/api/hr/employees/users?employee_id=${params.id}`),
           apiFetch(`/api/hr/employees/${params.id}/assignments`),
         ]);
-        setEmployee(result.employee);
+        const linkedUser = (usersResult.users || []).find((user: HrEmployeeUserOption) => user.linked_employee_id === params.id);
+        setEmployee({ ...result.employee, user_id: linkedUser?.id || null });
         setErpUsers(usersResult.users || []);
         setAssignments(assignmentsResult.assignments || []);
       } catch (error: any) {

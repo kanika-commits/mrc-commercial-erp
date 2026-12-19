@@ -5,6 +5,7 @@ import {
   hrAdminClient,
   requireHrTenantPermission,
 } from "@/app/api/hr/employees/_shared";
+import { loadLinkedEmployeeForUser } from "@/app/api/admin/users/_employeeLinking";
 
 const MODULE_CODE = HR_EMPLOYEES_MODULE_CODE;
 
@@ -69,19 +70,13 @@ export async function GET(request: Request) {
       return NextResponse.json({ users: [] });
     }
 
-    const [profiles, linkedEmployees, userRoles, roles] = await Promise.all([
+    const [profiles, userRoles, roles] = await Promise.all([
       admin
         .from("profiles")
         .select("id, email, full_name, status")
         .in("id", userIds)
         .or("status.eq.active")
         .order("email", { ascending: true }),
-      admin
-        .from("hr_employees")
-        .select("id, email")
-        .eq("organization_id", employee.organization_id)
-        .neq("status", "deleted")
-        .not("email", "is", null),
       admin
         .from("user_roles")
         .select("user_id, role_id")
@@ -93,15 +88,14 @@ export async function GET(request: Request) {
     ]);
 
     if (profiles.error) throw profiles.error;
-    if (linkedEmployees.error) throw linkedEmployees.error;
     if (userRoles.error) throw userRoles.error;
     if (roles.error) throw roles.error;
 
-    const linkedEmployeeByUserId = new Map(
-      (linkedEmployees.data || [])
-        .filter((row) => row.email)
-        .map((row) => [String(row.email).toLowerCase(), row.id as string]),
-    );
+    const linkedEmployeeByUserId = new Map<string, string>();
+    await Promise.all((profiles.data || []).map(async (profile) => {
+      const linked = await loadLinkedEmployeeForUser(admin, profile.id, [employee.organization_id], [employee.organization_id]);
+      if (linked?.id) linkedEmployeeByUserId.set(profile.id, linked.id);
+    }));
     const roleSummaryByUserId = new Map<string, string>();
     const roleById = new Map(
       (roles.data || []).map((role: any) => [role.id, role]),
@@ -117,7 +111,7 @@ export async function GET(request: Request) {
     return NextResponse.json({
       users: (profiles.data || []).map((profile) => ({
         ...profile,
-        linked_employee_id: linkedEmployeeByUserId.get(String(profile.email || "").toLowerCase()) || null,
+        linked_employee_id: linkedEmployeeByUserId.get(profile.id) || null,
         role_summary: roleSummaryByUserId.get(profile.id) || null,
       })),
     });

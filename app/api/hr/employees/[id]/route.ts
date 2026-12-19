@@ -16,6 +16,7 @@ import {
 } from "@/lib/hr/employmentHistory";
 import { insertErpAuditLog } from "@/lib/serverAudit";
 import { requireHrTenantPermission } from "../_shared";
+import { setUserEmployeeLink } from "@/app/api/admin/users/_employeeLinking";
 
 const MODULE_CODE = "hr_employees";
 const PHOTO_BUCKET = "employee-photos";
@@ -606,6 +607,30 @@ export async function PUT(
       updated_by_email: auth.user.email || null,
       updated_at: new Date().toISOString(),
     };
+
+    const requestedUserId = textValue(payload.user_id);
+    const currentLink = await setUserEmployeeLink(admin, request, auth, {
+      userId: requestedUserId || "",
+      employeeId: requestedUserId ? id : null,
+      actorOrganizationIds: [companyResult.organizationId],
+      selectedOrganizationIds: [companyResult.organizationId],
+    });
+    if (requestedUserId && "error" in currentLink) {
+      return NextResponse.json({ error: currentLink.error }, { status: currentLink.status });
+    }
+    if (!requestedUserId) {
+      const existingLinked = await admin.from("hr_employee_user_links").select("user_id").eq("organization_id", companyResult.organizationId).eq("employee_id", id).maybeSingle();
+      if (existingLinked.error && !["42P01", "PGRST205"].includes(existingLinked.error.code || "")) throw existingLinked.error;
+      if (existingLinked.data?.user_id) {
+        const unlinked = await setUserEmployeeLink(admin, request, auth, {
+          userId: existingLinked.data.user_id,
+          employeeId: null,
+          actorOrganizationIds: [companyResult.organizationId],
+          selectedOrganizationIds: [companyResult.organizationId],
+        });
+        if ("error" in unlinked) return NextResponse.json({ error: unlinked.error }, { status: unlinked.status });
+      }
+    }
 
     if (assignmentChanged) {
       const { error: transferError } = await admin.rpc("transfer_hr_employee_atomic", {
