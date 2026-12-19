@@ -335,8 +335,6 @@ export async function GET(
       userRoles,
       accessRows,
       userPermissions,
-      linkedEmployee,
-      employeeOptions,
     ] = await Promise.all([
       supabase
         .from("profiles")
@@ -366,8 +364,6 @@ export async function GET(
         .from("user_permissions")
         .select("module_code, action_code, allowed")
         .eq("user_id", id),
-      loadLinkedEmployeeForUser(supabase, id, actorOrganizationIds),
-      loadEmployeeLinkOptions(supabase, actorOrganizationIds, id),
     ]);
 
     for (const result of [
@@ -383,6 +379,14 @@ export async function GET(
     ]) {
       if (result.error) throw result.error;
     }
+
+    const targetOrganizationIds = Array.from(new Set(
+      (accessRows.data || []).map((row: any) => row.organization_id).filter(Boolean),
+    ));
+    const [linkedEmployee, employeeOptions] = await Promise.all([
+      loadLinkedEmployeeForUser(supabase, id, actorOrganizationIds, targetOrganizationIds),
+      loadEmployeeLinkOptions(supabase, actorOrganizationIds, id, targetOrganizationIds),
+    ]);
 
     const visibleRoleIds = (roles.data || []).map((role: any) => role.id).filter(Boolean);
     const rolePermissions =
