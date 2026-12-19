@@ -7,7 +7,7 @@ const EMPLOYEE = "employee-a";
 const SIGNATURE = "signature-a";
 const WO = "wo-a";
 
-const onePixelPng = fs.readFileSync("tmp/test-letterhead-fixture.png");
+const onePixelPng = fs.readFileSync("test-fixtures/test-letterhead-fixture.png");
 
 function makeDb({ signature = true, organizationId = ORG } = {}) {
   const rows = {
@@ -16,7 +16,7 @@ function makeDb({ signature = true, organizationId = ORG } = {}) {
     work_order_documents: [],
     companies: [{ id: "company-a", organization_id: ORG, company_name: "Legacy Company", status: "active" }],
     sites: [{ id: "site-a", organization_id: ORG, site_name: "Legacy Site" }],
-    erp_audit_logs: [{ record_id: WO, module_code: "work_orders", entity_type: "work_order", action: "approve", created_by: USER, created_by_name: "Legacy Approver", created_by_email: "legacy@example.test", created_at: "2026-12-18T00:00:00Z" }],
+    erp_audit_logs: [{ organization_id: ORG, record_id: WO, module_code: "work_orders", entity_type: "work_order", action: "approve", created_by: USER, created_by_name: "Legacy Approver", created_by_email: "legacy@example.test", created_at: "2026-12-18T00:00:00Z" }],
     hr_employee_user_links: [],
     profiles: [{ id: USER, email: "legacy@example.test" }],
     hr_employees: [{ id: EMPLOYEE, email: "legacy@example.test", employee_code: "LEG-001", employee_name: "Legacy Approver", organization_id: ORG, company: { company_name: "Legacy Company" }, site: { site_name: "Legacy Site" }, designation: { designation_name: "Approver" }, department: { department_name: "Projects" } }],
