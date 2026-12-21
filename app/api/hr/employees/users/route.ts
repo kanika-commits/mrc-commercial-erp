@@ -5,7 +5,6 @@ import {
   hrAdminClient,
   requireHrTenantPermission,
 } from "@/app/api/hr/employees/_shared";
-import { loadLinkedEmployeeForUser } from "@/app/api/admin/users/_employeeLinking";
 
 const MODULE_CODE = HR_EMPLOYEES_MODULE_CODE;
 
@@ -118,11 +117,14 @@ export async function GET(request: Request) {
     if (userRoles.error) throw userRoles.error;
     if (roles.error) throw roles.error;
 
-    const linkedEmployeeByUserId = new Map<string, string>();
-    await Promise.all((profiles.data || []).map(async (profile) => {
-      const linked = await loadLinkedEmployeeForUser(admin, profile.id, [employee.organization_id]);
-      if (linked?.id) linkedEmployeeByUserId.set(profile.id, linked.id);
-    }));
+    // Use the same organization-scoped mapping that populated the candidate
+    // users above. Re-resolving each profile independently can disagree with
+    // User Access when a user has legacy links or multiple tenant records.
+    const linkedEmployeeByUserId = new Map<string, string>(
+      (scopedLinks || [])
+        .filter((row: any) => row.user_id && row.employee_id)
+        .map((row: any) => [row.user_id, row.employee_id]),
+    );
     const roleSummaryByUserId = new Map<string, string>();
     const roleById = new Map(
       (roles.data || []).map((role: any) => [role.id, role]),
