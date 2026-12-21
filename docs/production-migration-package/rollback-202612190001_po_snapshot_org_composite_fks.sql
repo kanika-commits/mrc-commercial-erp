@@ -18,9 +18,9 @@ begin
         and c.conrelid = 'public.procurement_purchase_orders'::regclass
         and not c.convalidated
         and pg_get_constraintdef(c.oid) in (
-          'FOREIGN KEY (organization_id, approved_by_employee_id) REFERENCES hr_employees(organization_id, id)',
-          'FOREIGN KEY (organization_id, approved_by_designation_id) REFERENCES hr_designations(organization_id, id)',
-          'FOREIGN KEY (organization_id, approved_signature_profile_id) REFERENCES employee_signature_profiles(organization_id, id)'
+          'FOREIGN KEY (organization_id, approved_by_employee_id) REFERENCES hr_employees(organization_id, id) NOT VALID',
+          'FOREIGN KEY (organization_id, approved_by_designation_id) REFERENCES hr_designations(organization_id, id) NOT VALID',
+          'FOREIGN KEY (organization_id, approved_signature_profile_id) REFERENCES employee_signature_profiles(organization_id, id) NOT VALID'
         )
     ) then raise exception 'Refusing rollback: release constraint identity mismatch: %', actual; end if;
   end loop;
