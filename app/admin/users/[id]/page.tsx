@@ -173,7 +173,7 @@ export default function UserAccessPage() {
       );
 
       setSelectedOrganizationIds(
-        Array.from(new Set((result.accessRows || []).map((x: any) => x.organization_id).filter(Boolean)))
+        Array.from(new Set((result.targetOrganizationIds || result.accessRows || []).map((x: any) => typeof x === "string" ? x : x.organization_id).filter(Boolean)))
       );
 
       setSelectedCompanyIds(
@@ -183,7 +183,7 @@ export default function UserAccessPage() {
       setSelectedSiteIds(
         Array.from(new Set((result.accessRows || []).map((x: any) => x.site_id).filter(Boolean)))
       );
-      const loadedOrganizationIds = Array.from(new Set((result.accessRows || []).map((x: any) => x.organization_id).filter(Boolean)));
+      const loadedOrganizationIds = Array.from(new Set((result.targetOrganizationIds || result.accessRows || []).map((x: any) => typeof x === "string" ? x : x.organization_id).filter(Boolean)));
       setEmployeeOptions((result.employeeOptions || []).filter((employee: any) => loadedOrganizationIds.includes(employee.organization_id)));
 
       setPermissionMap(initialPermissions);
@@ -602,6 +602,7 @@ export default function UserAccessPage() {
         },
         body: JSON.stringify({
           linked_employee_id: linkedEmployeeId || null,
+          selected_organization_id: selectedOrganizationIds.length === 1 ? selectedOrganizationIds[0] : null,
         }),
       });
       const result = await response.json();

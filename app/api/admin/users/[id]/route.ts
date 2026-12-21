@@ -111,11 +111,13 @@ async function loadActiveDisposablePermissionRun(
     // during a coordinated clone lifecycle. Resolve ownership through the
     // organization's authoritative active marker before refusing the save.
     // If the marker cannot identify exactly one run, remain fail-closed.
-    const markers = await supabase
-      .from("organizations")
-      .select("id, is_disposable_test, disposable_test_run_id, disposable_test_status")
-      .in("id", organizationIds);
-    if (markers.error) throw markers.error;
+    const markers = previewTestControlsEnabled()
+      ? await supabase
+        .from("organizations")
+        .select("id, is_disposable_test, disposable_test_run_id, disposable_test_status")
+        .in("id", organizationIds)
+      : { data: [], error: null };
+    if (markers.error && !["42703", "42P01", "PGRST204", "PGRST205"].includes(markers.error.code || "")) throw markers.error;
     const markerByOrganization = new Map(
       (markers.data || []).map((row: any) => [row.id, row]),
     );
@@ -331,9 +333,8 @@ export async function GET(
       modules,
       userRoles,
       accessRows,
+      targetMembershipRows,
       userPermissions,
-      linkedEmployee,
-      employeeOptions,
     ] = await Promise.all([
       supabase
         .from("profiles")
@@ -360,11 +361,14 @@ export async function GET(
         .select("organization_id, company_id, site_id")
         .eq("user_id", id),
       supabase
+        .from("organization_memberships")
+        .select("organization_id")
+        .eq("user_id", id)
+        .eq("membership_status", "active"),
+      supabase
         .from("user_permissions")
         .select("module_code, action_code, allowed")
         .eq("user_id", id),
-      loadLinkedEmployeeForUser(supabase, id, actorOrganizationIds),
-      loadEmployeeLinkOptions(supabase, actorOrganizationIds, id),
     ]);
 
     for (const result of [
@@ -376,10 +380,20 @@ export async function GET(
       modules,
       userRoles,
       accessRows,
+      targetMembershipRows,
       userPermissions,
     ]) {
       if (result.error) throw result.error;
     }
+
+    const targetOrganizationIds = Array.from(new Set([
+      ...(accessRows.data || []).map((row: any) => row.organization_id),
+      ...(targetMembershipRows.data || []).map((row: any) => row.organization_id),
+    ].filter(Boolean)));
+    const [linkedEmployee, employeeOptions] = await Promise.all([
+      loadLinkedEmployeeForUser(supabase, id, actorOrganizationIds, targetOrganizationIds),
+      loadEmployeeLinkOptions(supabase, actorOrganizationIds, id, targetOrganizationIds),
+    ]);
 
     const visibleRoleIds = (roles.data || []).map((role: any) => role.id).filter(Boolean);
     const rolePermissions =
@@ -406,6 +420,7 @@ export async function GET(
       modules: modules.data || [],
       userRoles: userRoles.data || [],
       accessRows: accessRows.data || [],
+      targetOrganizationIds,
       userPermissions: userPermissions.data || [],
       rolePermissions: (rolePermissions.data || []).filter((row: any) => visibleRoleIdSet.has(row.role_id)),
       linkedEmployee,
@@ -466,6 +481,7 @@ export async function PUT(
       visible_module_codes,
       visible_permission_keys,
       linked_employee_id,
+      selected_organization_id,
     } = body;
     const hasNameUpdate = Object.prototype.hasOwnProperty.call(body, "full_name");
     const hasAccessUpdate =

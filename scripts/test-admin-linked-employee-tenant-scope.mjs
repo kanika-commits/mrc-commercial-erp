@@ -12,6 +12,9 @@ if (/from\("hr_employees"\)[\s\S]{0,180}select\([^)]*\buser_id\b/.test(linking))
 if (linking.includes("update({ user_id")) throw new Error("Employee linking must not mutate hr_employees.user_id.");
 if (!linking.includes('.eq("email", profile.email)')) throw new Error("Existing email-backed links are not resolved from the employee email.");
 if (!route.includes("selectedOrganizationIds: Array.isArray(organization_ids) ? organization_ids : null")) throw new Error("User link endpoint does not pass selected organization scope.");
+if (!route.includes("targetOrganizationIds") || !route.includes("loadEmployeeLinkOptions(supabase, actorOrganizationIds, id, targetOrganizationIds)")) throw new Error("User Access lookup must use the target user's assigned organization scope.");
+if (!route.includes('from("organization_memberships")') || !route.includes('eq("membership_status", "active")')) throw new Error("User Access lookup must include active membership-only users.");
+if (!linking.includes("const organizationIds = (selectedOrganizationIds?.length ? selectedOrganizationIds : actorOrganizationIds) || []")) throw new Error("Employee link helper must resolve an explicit organization scope before querying.");
 if (!page.includes("selectedOrganizationIds.includes(employee.organization_id)")) throw new Error("Employee dropdown is not filtered to selected organizations.");
 if (!page.includes("setLinkedEmployeeId(\"\")")) throw new Error("Stale linked employee selection is not cleared.");
 if (!newPage.includes("employeeOptions.filter((employee: any) => selectedOrganizationIds.includes(employee.organization_id)")) throw new Error("New-user employee dropdown is not filtered to selected organizations.");

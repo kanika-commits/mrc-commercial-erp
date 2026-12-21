@@ -15,7 +15,11 @@ export async function loadEmployeeLinkOptions(
   admin: AdminClient,
   actorOrganizationIds: string[] | null,
   currentUserId?: string | null,
+  selectedOrganizationIds?: string[] | null,
 ) {
+  const organizationIds = (selectedOrganizationIds?.length ? selectedOrganizationIds : actorOrganizationIds) || [];
+  if (organizationIds.length === 0) return [];
+
   let employeeQuery = admin
     .from("hr_employees")
     // The applied HR phase-1 schema does not expose an employee user_id link.
@@ -25,14 +29,12 @@ export async function loadEmployeeLinkOptions(
     .eq("status", "active")
     .order("employee_name");
 
-  if (actorOrganizationIds?.length) {
-    employeeQuery = employeeQuery.in("organization_id", actorOrganizationIds);
-  }
+  employeeQuery = employeeQuery.in("organization_id", organizationIds);
 
   const { data: employees, error: employeeError } = await employeeQuery;
   if (employeeError) throw employeeError;
   let linksQuery = admin.from("hr_employee_user_links").select("employee_id,user_id,organization_id");
-  if (actorOrganizationIds?.length) linksQuery = linksQuery.in("organization_id", actorOrganizationIds);
+  linksQuery = linksQuery.in("organization_id", organizationIds);
   const { data: links, error: linksError } = await linksQuery;
   if (linksError && !["42P01", "PGRST205"].includes(linksError.code || "")) throw linksError;
   const linkByEmployee = new Map<string, any>((links || []).map((link: any) => [link.employee_id, link]));
@@ -122,9 +124,11 @@ export async function validateEmployeeCanLinkToUser(
     .eq("id", employeeId)
     .eq("status", "active");
 
-  if (input.actorOrganizationIds?.length) {
-    employeeQuery = employeeQuery.in("organization_id", input.actorOrganizationIds);
+  const organizationIds = (input.selectedOrganizationIds?.length ? input.selectedOrganizationIds : input.actorOrganizationIds) || [];
+  if (organizationIds.length === 0) {
+    return { error: "An explicit organization is required for platform-owner employee linking.", status: 400 } as const;
   }
+  employeeQuery = employeeQuery.in("organization_id", organizationIds);
 
   const { data: employee, error: employeeError } = await employeeQuery.maybeSingle();
   if (employeeError) throw employeeError;
@@ -152,9 +156,6 @@ export async function validateEmployeeCanLinkToUser(
   if (duplicateLink) return { error: "This ERP user is already linked to another active employee.", status: 409 } as const;
 
   const selectedOrganizationIds = (input.selectedOrganizationIds || []).filter(Boolean);
-  if (!input.actorOrganizationIds?.length && selectedOrganizationIds.length === 0) {
-    return { error: "An explicit organization is required for platform-owner employee linking.", status: 400 } as const;
-  }
   if (selectedOrganizationIds.length > 0 && !selectedOrganizationIds.includes(employee.organization_id)) {
     return { error: "Selected employee is outside the explicitly selected organization.", status: 403 } as const;
   }
@@ -166,9 +167,13 @@ export async function loadLinkedEmployeeForUser(
   admin: AdminClient,
   userId: string,
   actorOrganizationIds: string[] | null,
+  selectedOrganizationIds?: string[] | null,
 ): Promise<any> {
+  const organizationIds = (selectedOrganizationIds?.length ? selectedOrganizationIds : actorOrganizationIds) || [];
+  if (organizationIds.length === 0) return null;
+
   let linkQuery = admin.from("hr_employee_user_links").select("employee_id,organization_id").eq("user_id", userId);
-  if (actorOrganizationIds?.length) linkQuery = linkQuery.in("organization_id", actorOrganizationIds);
+  linkQuery = linkQuery.in("organization_id", organizationIds);
   const { data: link, error: linkError } = await linkQuery.maybeSingle();
   if (linkError && !["42P01", "PGRST205"].includes(linkError.code || "")) throw linkError;
   if (link?.employee_id) {
@@ -179,7 +184,7 @@ export async function loadLinkedEmployeeForUser(
   const profile = await loadProfileForAudit(admin, userId);
   if (!profile?.email) return null;
   let fallback = admin.from("hr_employees").select("id, organization_id, company_id, site_id, employee_code, employee_name, email, status").eq("email", profile.email).eq("status", "active");
-  if (actorOrganizationIds?.length) fallback = fallback.in("organization_id", actorOrganizationIds);
+  fallback = fallback.in("organization_id", organizationIds);
   const { data, error } = await fallback.maybeSingle();
   if (error) throw error;
   return data || null;
@@ -207,6 +212,7 @@ export async function setUserEmployeeLink(
     admin,
     input.userId,
     input.actorOrganizationIds,
+    input.selectedOrganizationIds,
   );
 
   if (!nextEmployeeId) {
