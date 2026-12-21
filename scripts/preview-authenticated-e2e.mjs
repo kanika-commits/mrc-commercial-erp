@@ -58,6 +58,11 @@ function record(name, state, evidence) { results.push({ name, state, evidence })
 async function check(name, fn) { try { await fn(); } catch (error) { record(name, "FAIL", error instanceof Error ? error.message : "request failed"); } }
 function required(name) { const value = process.env[name]; if (!value) throw new Error(`missing ${name}`); return value; }
 function json(name) { return JSON.parse(required(name)); }
+function fixtureJson(name) {
+  const raw = process.env[name];
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch { throw new Error(`${name} is not valid JSON`); }
+}
 
 const tokenA = await login(process.env.E2E_PREVIEW_ORG_A_EMAIL, process.env.E2E_PREVIEW_ORG_A_PASSWORD);
 const tokenB = await login(process.env.E2E_PREVIEW_ORG_B_EMAIL, process.env.E2E_PREVIEW_ORG_B_PASSWORD);
@@ -90,13 +95,38 @@ await check("employee link/unlink persistence", async () => {
 
 const optional = [
   ["labour wages/submission/approval", "E2E_LABOUR_CASE_JSON"],
-  ["Work Order PDF download", "E2E_WORK_ORDER_PDF_PATH"],
+  ["Work Order PDF download", "E2E_WORK_ORDER_CASE_JSON"],
   ["PO approval/snapshots/PDF", "E2E_PO_CASE_JSON"],
   ["cross-tenant record/document denial", "E2E_CROSS_TENANT_CASE_JSON"],
 ];
 for (const [name, env] of optional) {
-  if (!process.env[env]) record(name, "NOT RUN", `configure ${env} with a reviewed Preview fixture plan`);
-  else record(name, "NOT RUN", "fixture-specific runner integration required; no guessed payloads executed");
+  if (name === "Work Order PDF download") {
+    const fixture = fixtureJson(env);
+    if (!fixture?.ownWorkOrderId || !fixture?.foreignWorkOrderId) {
+      record(name, "NOT RUN", `configure ${env} with ownWorkOrderId and foreignWorkOrderId`);
+      continue;
+    }
+    await check(name, async () => {
+      const own = await api(tokenA, `/api/work-orders/${encodeURIComponent(fixture.ownWorkOrderId)}/generated-pdf`);
+      const type = own.response.headers.get("content-type") || "";
+      if (!own.response.ok || !type.includes("application/pdf") || own.bytes.length < 100 || String.fromCharCode(...own.bytes.slice(0, 4)) !== "%PDF") {
+        throw new Error(`own-tenant PDF expected 200 application/pdf, got HTTP ${own.response.status} ${type}`);
+      }
+      const pdf = await PDFDocument.load(own.bytes);
+      if (pdf.getPageCount() < 1) throw new Error("own-tenant PDF has no pages");
+      for (const [label, token, id] of [["A→B PDF denial", tokenA, fixture.foreignWorkOrderId], ["B→A PDF denial", tokenB, fixture.ownWorkOrderId]]) {
+        const deniedPdf = await api(token, `/api/work-orders/${encodeURIComponent(id)}/generated-pdf`);
+        if (![403, 404].includes(deniedPdf.response.status)) throw new Error(`${label}: expected 403/404, got HTTP ${deniedPdf.response.status}`);
+        const deniedApi = await api(token, `/api/work-orders/${encodeURIComponent(id)}`);
+        if (![403, 404].includes(deniedApi.response.status)) throw new Error(`${label} API: expected 403/404, got HTTP ${deniedApi.response.status}`);
+      }
+      record(name, "PASS", `own PDF HTTP ${own.response.status}, pages=${pdf.getPageCount()}; both tenant directions denied for API/PDF`);
+    });
+  } else if (!process.env[env]) {
+    record(name, "NOT RUN", `configure ${env} with a reviewed Preview fixture plan`);
+  } else {
+    record(name, "NOT RUN", "fixture-specific runner integration is not part of this harness");
+  }
 }
 console.log(`run_id=${runId}`);
 if (results.some((result) => result.state === "FAIL")) process.exitCode = 1;

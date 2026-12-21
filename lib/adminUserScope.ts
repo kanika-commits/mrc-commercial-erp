@@ -40,16 +40,24 @@ export async function loadVisibleUserIds(
   if (actorOrganizationIds === null) return null;
   if (actorOrganizationIds.length === 0) return [];
 
-  const { data, error } = await admin
+  const [{ data: assignmentRows, error: assignmentError }, { data: membershipRows, error: membershipError }] = await Promise.all([
+    admin
     .from("user_access_assignments")
     .select("user_id")
-    .in("organization_id", actorOrganizationIds);
+      .in("organization_id", actorOrganizationIds),
+    admin
+      .from("organization_memberships")
+      .select("user_id")
+      .in("organization_id", actorOrganizationIds)
+      .eq("membership_status", "active"),
+  ]);
 
-  if (error) throw error;
+  if (assignmentError) throw assignmentError;
+  if (membershipError) throw membershipError;
 
   return Array.from(
     new Set(
-      (data || [])
+      [...(assignmentRows || []), ...(membershipRows || [])]
         .map((row: any) => row.user_id)
         .filter((id: unknown): id is string => typeof id === "string" && id.length > 0)
     )
@@ -64,16 +72,26 @@ export async function canAccessTargetUser(
   if (actorOrganizationIds === null) return true;
   if (actorOrganizationIds.length === 0) return false;
 
-  const { data, error } = await admin
-    .from("user_access_assignments")
-    .select("user_id")
-    .eq("user_id", targetUserId)
-    .in("organization_id", actorOrganizationIds)
-    .limit(1);
+  const [{ data: assignmentRows, error: assignmentError }, { data: membershipRows, error: membershipError }] = await Promise.all([
+    admin
+      .from("user_access_assignments")
+      .select("user_id")
+      .eq("user_id", targetUserId)
+      .in("organization_id", actorOrganizationIds)
+      .limit(1),
+    admin
+      .from("organization_memberships")
+      .select("user_id")
+      .eq("user_id", targetUserId)
+      .in("organization_id", actorOrganizationIds)
+      .eq("membership_status", "active")
+      .limit(1),
+  ]);
 
-  if (error) throw error;
+  if (assignmentError) throw assignmentError;
+  if (membershipError) throw membershipError;
 
-  return (data || []).length > 0;
+  return (assignmentRows || []).length > 0 || (membershipRows || []).length > 0;
 }
 
 export async function validateSubmittedUserScope(

@@ -5,7 +5,6 @@ import {
   hrAdminClient,
   requireHrTenantPermission,
 } from "@/app/api/hr/employees/_shared";
-import { loadLinkedEmployeeForUser } from "@/app/api/admin/users/_employeeLinking";
 
 const MODULE_CODE = HR_EMPLOYEES_MODULE_CODE;
 
@@ -43,22 +42,49 @@ export async function GET(request: Request) {
       );
     }
 
-    const { data: accessRows, error: accessError } = await admin
-      .from("user_access_assignments")
-      .select("user_id")
-      .eq("organization_id", employee.organization_id);
+    const [{ data: accessRows, error: accessError }, { data: membershipRows, error: membershipError }] = await Promise.all([
+      admin
+        .from("user_access_assignments")
+        .select("user_id")
+        .eq("organization_id", employee.organization_id),
+      admin
+        .from("organization_memberships")
+        .select("user_id")
+        .eq("organization_id", employee.organization_id)
+        .eq("membership_status", "active"),
+    ]);
 
     if (accessError) throw accessError;
+    if (membershipError) throw membershipError;
 
     const userIds = Array.from(
-      new Set((accessRows || []).map((row) => row.user_id).filter(Boolean)),
+      new Set([
+        ...(accessRows || []).map((row) => row.user_id),
+        ...(membershipRows || []).map((row) => row.user_id),
+      ].filter(Boolean)),
     ) as string[];
 
-    if (employee.email) {
+    // Include the explicitly linked user even when legacy/global access
+    // assignments do not list that user. The link is still constrained to
+    // this employee and organization, so this does not broaden tenant scope.
+    const { data: scopedLinks, error: scopedLinksError } = await admin
+      .from("hr_employee_user_links")
+      .select("user_id")
+      .eq("organization_id", employee.organization_id)
+      .eq("employee_id", employee.id);
+    if (scopedLinksError && !["42P01", "PGRST205"].includes(scopedLinksError.code || "")) {
+      throw scopedLinksError;
+    }
+    for (const row of scopedLinks || []) {
+      if (row.user_id && !userIds.includes(row.user_id)) userIds.push(row.user_id);
+    }
+
+    if (employee.email && userIds.length > 0) {
       const { data: matchingProfile, error: matchingProfileError } = await admin
         .from("profiles")
         .select("id")
         .eq("email", employee.email)
+        .in("id", userIds)
         .maybeSingle();
       if (matchingProfileError) throw matchingProfileError;
       if (matchingProfile?.id && !userIds.includes(matchingProfile.id)) {
@@ -91,11 +117,14 @@ export async function GET(request: Request) {
     if (userRoles.error) throw userRoles.error;
     if (roles.error) throw roles.error;
 
-    const linkedEmployeeByUserId = new Map<string, string>();
-    await Promise.all((profiles.data || []).map(async (profile) => {
-      const linked = await loadLinkedEmployeeForUser(admin, profile.id, [employee.organization_id], [employee.organization_id]);
-      if (linked?.id) linkedEmployeeByUserId.set(profile.id, linked.id);
-    }));
+    // Use the same organization-scoped mapping that populated the candidate
+    // users above. Re-resolving each profile independently can disagree with
+    // User Access when a user has legacy links or multiple tenant records.
+    const linkedEmployeeByUserId = new Map<string, string>(
+      (scopedLinks || [])
+        .filter((row: any) => row.user_id && row.employee_id)
+        .map((row: any) => [row.user_id, row.employee_id]),
+    );
     const roleSummaryByUserId = new Map<string, string>();
     const roleById = new Map(
       (roles.data || []).map((role: any) => [role.id, role]),
