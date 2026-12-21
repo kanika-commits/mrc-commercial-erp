@@ -13,8 +13,17 @@ async function loadApprovalSignature(admin: ReturnType<typeof adminClient>, user
   if (!block?.storageBucket || !block.storageKey) return { block, asset: null };
   const downloaded = await admin.storage.from(block.storageBucket).download(block.storageKey);
   if (downloaded.error || !downloaded.data) return { block, asset: null };
-  const source = Buffer.from(await downloaded.data.arrayBuffer());
+  let source = Buffer.from(await downloaded.data.arrayBuffer());
   try {
+    // Signature uploads accept WebP, but pdf-lib embeds only PNG/JPEG. Convert
+    // the already organization-scoped asset in memory; do not replace or
+    // reinterpret the stored signature object.
+    const isWebp = source.length >= 12 && source.toString("ascii", 0, 4) === "RIFF" && source.toString("ascii", 8, 12) === "WEBP";
+    if (isWebp) {
+      const sharp = (await import("sharp")).default;
+      const converted = await sharp(source).png().toBuffer();
+      source = Buffer.from(new Uint8Array(converted));
+    }
     const probe = await PDFDocument.create();
     if (source.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) {
       const image = await probe.embedJpg(source);
