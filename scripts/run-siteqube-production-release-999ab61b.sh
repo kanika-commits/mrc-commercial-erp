@@ -14,19 +14,21 @@ declare -a FILES=(
   "$MIG_DIR/202612180002_hr_employee_user_links.sql"
   "$MIG_DIR/202612180003_hr_employee_user_links_legacy_backfill.sql"
   "$MIG_DIR/202612180001_company_assignment_snapshot_compat_scoped.sql"
+  "$ROOT_DIR/docs/production-migration-package/202612190001_po_snapshot_org_composite_fks.sql"
 )
 declare -a HASHES=(
   79a6ab41884ccba242f40247ebede9dc1bf13dfbb9cc6f36f377d7d900ffae86
   8a5b7778f132298e2c1d00511f7dc3524178747e956092d78cfaabc17607f997
   0f57967d3c1fe850cd2b876b8e72ca868ff648c280534241253983f6c787599c
   4d2b367077b30d62fa6541c7eac031a9979853cbc43a5140729a27ab140b749d
+  aa883d7b724349f43a241c483f940e0c0424c9877ce7220db3c6e322f9a79a7f
 )
 
 fail(){ echo "FAIL: $*" >&2; exit 2; }
 [[ "${SITEQUBE_PROJECT_REF:-}" == "$EXPECTED_PROJECT" ]] || fail "set SITEQUBE_PROJECT_REF=$EXPECTED_PROJECT"
 [[ "${SITEQUBE_RECOVERY_DEPLOYMENT:-}" == "$EXPECTED_RECOVERY" ]] || fail "set approved recovery deployment"
 
-for i in 0 1 2 3; do
+for i in 0 1 2 3 4; do
   [[ -f "${FILES[$i]}" ]] || fail "missing migration ${FILES[$i]}"
   actual="$(shasum -a 256 "${FILES[$i]}" | awk '{print $1}')"
   [[ "$actual" == "${HASHES[$i]}" ]] || fail "hash mismatch: ${FILES[$i]}"
@@ -65,7 +67,7 @@ preflight(){
 }
 
 echo "PASS: candidate, project, recovery target, allowlist and SQL hashes verified"
-echo "ORDER: 004 002 003 001_scoped"
+echo "ORDER: 004 002 003 001_scoped composite_fk"
 echo "ROLLBACK: preserve 004/003/002 manifests and data; restore 001 RPC artifact only"
 
 if [[ "${SITEQUBE_APPLY:-0}" != "1" ]]; then
@@ -92,4 +94,4 @@ for i in 0 1 2 3; do
     fail "disposable failure hook after migration $((i + 1))"
   fi
 done
-echo "PASS: approved four-migration sequence completed"
+echo "PASS: approved five-migration sequence completed"
