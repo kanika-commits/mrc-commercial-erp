@@ -43,15 +43,26 @@ export async function GET(request: Request) {
       );
     }
 
-    const { data: accessRows, error: accessError } = await admin
-      .from("user_access_assignments")
-      .select("user_id")
-      .eq("organization_id", employee.organization_id);
+    const [{ data: accessRows, error: accessError }, { data: membershipRows, error: membershipError }] = await Promise.all([
+      admin
+        .from("user_access_assignments")
+        .select("user_id")
+        .eq("organization_id", employee.organization_id),
+      admin
+        .from("organization_memberships")
+        .select("user_id")
+        .eq("organization_id", employee.organization_id)
+        .eq("membership_status", "active"),
+    ]);
 
     if (accessError) throw accessError;
+    if (membershipError) throw membershipError;
 
     const userIds = Array.from(
-      new Set((accessRows || []).map((row) => row.user_id).filter(Boolean)),
+      new Set([
+        ...(accessRows || []).map((row) => row.user_id),
+        ...(membershipRows || []).map((row) => row.user_id),
+      ].filter(Boolean)),
     ) as string[];
 
     // Include the explicitly linked user even when legacy/global access
@@ -69,11 +80,12 @@ export async function GET(request: Request) {
       if (row.user_id && !userIds.includes(row.user_id)) userIds.push(row.user_id);
     }
 
-    if (employee.email) {
+    if (employee.email && userIds.length > 0) {
       const { data: matchingProfile, error: matchingProfileError } = await admin
         .from("profiles")
         .select("id")
         .eq("email", employee.email)
+        .in("id", userIds)
         .maybeSingle();
       if (matchingProfileError) throw matchingProfileError;
       if (matchingProfile?.id && !userIds.includes(matchingProfile.id)) {

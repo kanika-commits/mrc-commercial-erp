@@ -19,7 +19,11 @@ const tables = {
     { id: "site-a", organization_id: "org-a", company_id: "legacy-company", site_name: "A Site", site_code: "AS", status: "active" },
     { id: "site-b", organization_id: "org-b", company_id: "company-b", site_name: "B Site", site_code: "BS", status: "active" },
   ],
-  profiles: [{ id: "target", email: "target@test", full_name: "Target", status: "active" }],
+  profiles: [
+    { id: "target", email: "target@test", full_name: "Target", status: "active" },
+    { id: "member-only", email: "member@test", full_name: "Member Only", status: "active" },
+  ],
+  organization_memberships: [{ user_id: "member-only", organization_id: "org-a", membership_status: "active" }],
   user_roles: [{ user_id: "target", role_id: "role-member" }],
   roles: [{ id: "role-member", role_name: "Member", role_code: "member", status: "active" }],
 };
@@ -69,6 +73,15 @@ describe("Stage 4F-8 organization read boundaries", () => {
     expect(body.organizations.map((row) => row.id)).toEqual(["org-a"]);
     expect(body.accessRows.every((row) => row.organization_id === "org-a")).toBe(true);
     expect(JSON.stringify(body)).not.toContain("org-b");
+  });
+
+  it("includes an active tenant member even when legacy access assignments are absent", async () => {
+    const route = await import("../../app/api/admin/users/route.ts");
+    const response = await route.GET(request("/api/admin/users?organization_id=org-a"));
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.profiles.map((row) => row.id)).toContain("member-only");
+    expect(body.profiles.map((row) => row.id)).not.toContain("org-b");
   });
 
   it("rejects an invalid Platform Owner selection before returning directory data", async () => {
