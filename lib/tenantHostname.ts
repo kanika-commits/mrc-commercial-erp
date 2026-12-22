@@ -77,5 +77,20 @@ export function trustedRequestHost(request: Request) {
   // The direct Host header is the only tenant evidence accepted here. Proxy
   // headers are deliberately ignored so an otherwise valid direct request is
   // not rejected and cannot be redirected across tenants by caller input.
-  return normalizeTrustedHost(request.headers.get("host"));
+  const requestHost = normalizeTrustedHost(request.headers.get("host"));
+  const previewHost = process.env.SITEQUBE_PREVIEW_HOSTNAME
+    ? normalizeTrustedHost(process.env.SITEQUBE_PREVIEW_HOSTNAME)
+    : null;
+  const previewTenantHost = process.env.SITEQUBE_PREVIEW_TENANT_HOSTNAME
+    ? normalizeTrustedHost(process.env.SITEQUBE_PREVIEW_TENANT_HOSTNAME)
+    : null;
+  if (
+    process.env.VERCEL_ENV === "preview" &&
+    previewHost &&
+    previewTenantHost &&
+    requestHost === previewHost
+  ) {
+    return previewTenantHost;
+  }
+  return requestHost;
 }
