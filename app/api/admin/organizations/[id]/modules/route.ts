@@ -37,6 +37,30 @@ function isDisposableTestOrganization(row: any) {
     && row.disposable_test_run_id.length > 0;
 }
 
+async function loadOrganization(admin: ReturnType<typeof platformAdminClient>, organizationId: string) {
+  const base = await admin
+    .from("organizations")
+    .select("id,name,code,status")
+    .eq("id", organizationId)
+    .eq("status", "active")
+    .maybeSingle();
+  if (base.error) throw base.error;
+  const disposableSchemaOptIn = previewTestControlsEnabled() || process.env.SITEQUBE_DISPOSABLE_TESTS_ENABLED === "true";
+  if (!base.data || !disposableSchemaOptIn) return base.data;
+
+  // Disposable markers are Preview-only optional schema. Production must not
+  // fail merely because the legacy organizations table does not contain them.
+  const marker = await admin
+    .from("organizations")
+    .select("is_disposable_test,disposable_test_run_id,disposable_test_status")
+    .eq("id", organizationId)
+    .maybeSingle();
+  if (marker.error && !["42703", "42P01", "PGRST204", "PGRST205"].includes(marker.error.code || "")) {
+    throw marker.error;
+  }
+  return { ...base.data, ...(marker.data || {}) };
+}
+
 export async function GET(request: Request, { params }: Params) {
   try {
     const auth = await requirePlatformOwner(request);
@@ -44,14 +68,13 @@ export async function GET(request: Request, { params }: Params) {
 
     const { id: organizationId } = await params;
     const admin = platformAdminClient();
-    const [organizationResult, catalogResult, assignedResult] = await Promise.all([
-      admin.from("organizations").select("id,name,code,status,is_disposable_test,disposable_test_run_id,disposable_test_status").eq("id", organizationId).eq("status", "active").maybeSingle(),
+    const [organization, catalogResult, assignedResult] = await Promise.all([
+      loadOrganization(admin, organizationId),
       admin.from("erp_modules").select("module_code,module_name,module_group,route,status,sort_order").eq("status", "active").order("sort_order"),
       admin.from("organization_modules").select("module_code,enabled").eq("organization_id", organizationId),
     ]);
-    if (organizationResult.error) throw organizationResult.error;
-    if (!organizationResult.data) return NextResponse.json({ error: "Organization was not found or is inactive." }, { status: 404 });
-    const organizationRow = organizationResult.data;
+    if (!organization) return NextResponse.json({ error: "Organization was not found or is inactive." }, { status: 404 });
+    const organizationRow = organization;
     if (catalogResult.error) throw catalogResult.error;
     if (assignedResult.error) throw assignedResult.error;
 
@@ -86,8 +109,8 @@ export async function GET(request: Request, { params }: Params) {
       if (!catalog.some((module: any) => module.module_code === controlPlaneModule.module_code)) catalog.push(controlPlaneModule);
     }
     const assigned = new Map((assignedResult.data || []).map((row: any) => [row.module_code, row.enabled === true]));
-    const isCloneRuntimeTestOrganization = organizationResult.data.code === CLONE_RUNTIME_TEST_ORGANIZATION_CODE;
-    const isDisposableTest = isDisposableTestOrganization(organizationResult.data);
+    const isCloneRuntimeTestOrganization = organizationRow.code === CLONE_RUNTIME_TEST_ORGANIZATION_CODE;
+    const isDisposableTest = isDisposableTestOrganization(organizationRow);
     const modules = catalog.map((module: any) => {
       const readiness = platformModuleReadiness(module.module_code);
       const isActiveCatalogModule = catalogByCode.has(module.module_code) || module.module_code === "procurement_site_contact_master" || SOURCE_BACKED_ASSIGNABLE_MODULES.has(module.module_code);
@@ -116,7 +139,7 @@ export async function GET(request: Request, { params }: Params) {
         testOnlyAssignment: previewTestControlsEnabled() && testOnlyAssignable && assigned.get(module.module_code) === true,
       };
     });
-    return NextResponse.json({ organization: organizationResult.data, modules });
+    return NextResponse.json({ organization: organizationRow, modules });
   } catch (error: any) {
     return NextResponse.json({ error: error?.message || "Could not load organization modules." }, { status: 500 });
   }
@@ -151,9 +174,8 @@ export async function PUT(request: Request, { params }: Params) {
     }
 
     const admin = platformAdminClient();
-    const organization = await admin.from("organizations").select("id,code,is_disposable_test,disposable_test_run_id,disposable_test_status").eq("id", organizationId).eq("status", "active").maybeSingle();
-    if (organization.error) throw organization.error;
-    if (!organization.data) return NextResponse.json({ error: "Organization was not found or is inactive." }, { status: 404 });
+    const organizationRow = await loadOrganization(admin, organizationId);
+    if (!organizationRow) return NextResponse.json({ error: "Organization was not found or is inactive." }, { status: 404 });
 
     const catalog = await admin.from("erp_modules").select("module_code").eq("module_code", moduleCode).eq("status", "active").maybeSingle();
     if (catalog.error) throw catalog.error;
@@ -163,13 +185,13 @@ export async function PUT(request: Request, { params }: Params) {
     const isSourceBackedDisposableModule = moduleCode === "procurement_site_contact_master";
     const isSourceBackedAssignableModule = SOURCE_BACKED_ASSIGNABLE_MODULES.has(moduleCode);
     const isSourceBackedCloneModule = moduleCode === "labour_wages"
-      && (organization.data.code === CLONE_RUNTIME_TEST_ORGANIZATION_CODE
-        || organization.data.code === CLONE_RUNTIME_TEST_PROCUREMENT_ORGANIZATION_CODE);
+      && (organizationRow.code === CLONE_RUNTIME_TEST_ORGANIZATION_CODE
+        || organizationRow.code === CLONE_RUNTIME_TEST_PROCUREMENT_ORGANIZATION_CODE);
     if (!catalog.data && !isControlPlaneModule && !isSourceBackedDisposableModule && !isSourceBackedAssignableModule && !isSourceBackedCloneModule) return NextResponse.json({ error: `Module is not an active catalog module: ${moduleCode}.` }, { status: 404 });
 
     const readiness = platformModuleReadiness(moduleCode);
-    const isCloneRuntimeTestAssignment = enabled && !readiness.ready && ((organization.data.code === CLONE_RUNTIME_TEST_ORGANIZATION_CODE && CLONE_RUNTIME_TEST_MODULES.has(moduleCode)) || (organization.data.code === CLONE_RUNTIME_TEST_PROCUREMENT_ORGANIZATION_CODE && CLONE_RUNTIME_TEST_PROCUREMENT_MODULES.has(moduleCode))) && payload.runtime_test === true;
-    const isDisposableTestAssignment = enabled && !readiness.ready && isDisposableTestOrganization(organization.data) && DISPOSABLE_TEST_MODULES.has(moduleCode) && payload.runtime_test === true;
+    const isCloneRuntimeTestAssignment = enabled && !readiness.ready && ((organizationRow.code === CLONE_RUNTIME_TEST_ORGANIZATION_CODE && CLONE_RUNTIME_TEST_MODULES.has(moduleCode)) || (organizationRow.code === CLONE_RUNTIME_TEST_PROCUREMENT_ORGANIZATION_CODE && CLONE_RUNTIME_TEST_PROCUREMENT_MODULES.has(moduleCode))) && payload.runtime_test === true;
+    const isDisposableTestAssignment = enabled && !readiness.ready && isDisposableTestOrganization(organizationRow) && DISPOSABLE_TEST_MODULES.has(moduleCode) && payload.runtime_test === true;
     if (enabled && !readiness.ready) {
       if (!isCloneRuntimeTestAssignment && !isDisposableTestAssignment) {
         return NextResponse.json({ error: readiness.reason, module_code: moduleCode, ready: false }, { status: 409 });

@@ -7,6 +7,10 @@ function adminClient() {
   return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 }
 
+function organizationScopeUnavailable(error: any) {
+  return error?.code === "42703" || error?.code === "42P01";
+}
+
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const auth = await loadPermissionContext(request);
@@ -41,10 +45,38 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const userIds = Array.from(new Set((accessRows || []).map((row: any) => row.user_id).filter(Boolean)));
     const { data: profileRows, error: profileError } = userIds.length ? await admin.from("profiles").select("id, email, full_name, status").in("id", userIds) : { data: [], error: null };
     if (profileError) throw profileError;
-    const { data: userRoleRows, error: userRoleError } = userIds.length ? await admin.from("user_roles").select("user_id, role_id, organization_id").in("user_id", userIds).eq("organization_id", id) : { data: [], error: null };
+    let userRoleRows: any[] = [];
+    let userRoleError: any = null;
+    if (userIds.length) {
+      const scopedRoles = await admin.from("user_roles").select("user_id, role_id, organization_id").in("user_id", userIds).eq("organization_id", id);
+      if (organizationScopeUnavailable(scopedRoles.error)) {
+        // Older installations have global user_roles rows without the
+        // optional organization_id column. The users are already restricted
+        // to this organization by user_access_assignments above, so retain
+        // that scope while reading their legacy role rows.
+        const legacyRoles = await admin.from("user_roles").select("user_id, role_id").in("user_id", userIds);
+        userRoleRows = legacyRoles.data || [];
+        userRoleError = legacyRoles.error;
+      } else {
+        userRoleRows = scopedRoles.data || [];
+        userRoleError = scopedRoles.error;
+      }
+    }
     if (userRoleError) throw userRoleError;
     const roleIds = Array.from(new Set((userRoleRows || []).map((row: any) => row.role_id).filter(Boolean)));
-    const { data: roleRows, error: roleError } = roleIds.length ? await admin.from("roles").select("id, role_name, role_code, organization_id").in("id", roleIds).eq("organization_id", id) : { data: [], error: null };
+    let roleRows: any[] = [];
+    let roleError: any = null;
+    if (roleIds.length) {
+      const scopedRoles = await admin.from("roles").select("id, role_name, role_code, organization_id").in("id", roleIds).eq("organization_id", id);
+      if (organizationScopeUnavailable(scopedRoles.error)) {
+        const legacyRoles = await admin.from("roles").select("id, role_name, role_code").in("id", roleIds);
+        roleRows = legacyRoles.data || [];
+        roleError = legacyRoles.error;
+      } else {
+        roleRows = scopedRoles.data || [];
+        roleError = scopedRoles.error;
+      }
+    }
     if (roleError) throw roleError;
     const rolesById = new Map((roleRows || []).map((role: any) => [role.id, role]));
     const rolesByUserId = new Map<string, string[]>();

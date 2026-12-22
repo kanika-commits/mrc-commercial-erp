@@ -39,6 +39,9 @@ export async function GET(request: Request) {
     let requestedOrganizationId = new URL(request.url).searchParams.get("organization_id");
     if (!requestedOrganizationId && isGlobalScope(actorOrganizationIds)) {
       requestedOrganizationId = await resolveTrustedHostOrganization(supabase, request);
+      if (!requestedOrganizationId && process.env.NODE_ENV === "development" && new URL(request.url).hostname === "localhost") {
+        requestedOrganizationId = process.env.SITEQUBE_LOCAL_TENANT_ORGANIZATION_ID || null;
+      }
     }
     if (isGlobalScope(actorOrganizationIds) && !requestedOrganizationId) {
       return NextResponse.json({ error: "An organization selection is required." }, { status: 400 });
@@ -109,11 +112,8 @@ export async function GET(request: Request) {
       : sitesQuery;
     const rolesQuery = supabase
       .from("roles")
-      .select("id, organization_id, role_name, role_code, status, is_system_role, created_at")
+      .select("id, role_name, role_code, status, is_system_role, created_at")
       .order("role_name");
-    const scopedRolesQuery = visibleScope
-      ? rolesQuery.in("organization_id", visibleScope)
-      : rolesQuery;
 
     const [
       profiles,
@@ -125,7 +125,7 @@ export async function GET(request: Request) {
       sites,
     ] = await Promise.all([
       scopedProfilesQuery,
-      scopedRolesQuery,
+      rolesQuery,
       scopedUserRolesQuery,
       scopedAccessRowsByOrganizationQuery,
       scopedOrganizationsQuery,
@@ -145,9 +145,7 @@ export async function GET(request: Request) {
       if (result.error) throw result.error;
     }
 
-    const visibleRoles = (roles.data || []).filter((role: any) =>
-      role.role_code !== "platform_owner" && role.organization_id !== null
-    );
+    const visibleRoles = (roles.data || []).filter((role: any) => role.role_code !== "platform_owner");
 
     return NextResponse.json({
       profiles: profiles.data || [],

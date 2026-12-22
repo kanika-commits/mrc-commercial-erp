@@ -40,21 +40,17 @@ export async function GET(request: Request) {
     if ("response" in permission) return permission.response;
 
     const admin = adminClient();
-    const roleQuery = admin.from("roles").select("id, organization_id, role_name, role_code, is_system_role").eq("status", "active").order("role_name");
-    const selectedOrganizationId = (permission as any).tenantContext?.organizationId || "";
-    const scopedRoleQuery = roleQuery.eq("organization_id", selectedOrganizationId);
+    const roleQuery = admin.from("roles").select("id, role_name, role_code, is_system_role").eq("status", "active").order("role_name");
     const permissionsQuery = admin
       .from("role_permissions")
-      .select("id, organization_id, role_id, module_code, action_code, allowed");
-    const scopedPermissionsQuery = permissionsQuery.eq("organization_id", selectedOrganizationId);
+      .select("id, role_id, module_code, action_code, allowed");
     const [roles, modules, permissions] = await Promise.all([
-      scopedRoleQuery,
+      roleQuery,
       admin.from("erp_modules").select("id, module_group, module_code, module_name, sort_order, status").eq("status", "active"),
-      scopedPermissionsQuery,
+      permissionsQuery,
     ]);
     for (const result of [roles, modules, permissions]) if (result.error) throw result.error;
     const visibleRoles = (roles.data || []).filter((role: any) =>
-      role.organization_id === selectedOrganizationId &&
       role.role_code !== "platform_owner" &&
       role.is_system_role !== true
     );

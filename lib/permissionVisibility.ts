@@ -81,6 +81,7 @@ export function specializedPermissionActions(module: PresentedModuleInput): stri
 
 const PERMISSION_PRESENTATION: Record<string, VisiblePermissionPresentation> = {
   dashboard: { visible_group: "Dashboard", visible_name: "Dashboard", visible_sort_order: 1 },
+  chat: { visible_group: "Dashboard", visible_name: "Chat", visible_sort_order: 2, visible_actions: ["view", "send"] },
 
   ra_bills: { visible_group: "Project Management", visible_name: "RA Bills", visible_sort_order: 10 },
   ra_bill_forms: { visible_group: "Project Management", visible_name: "RA Bill Form", visible_sort_order: 15, visible_actions: ["view", "add", "edit"] },
@@ -415,6 +416,9 @@ export function prepareVisiblePermissionModules<T extends PermissionModuleRow>(m
   }
   if (!registryModules.some((module) => module.module_code === "labour_attendance_unlock")) {
     registryModules.push({ module_code: "labour_attendance_unlock", module_group: "labour_management", module_name: "Attendance Date Access", sort_order: 162, status: "active" } as T);
+  }
+  if (!registryModules.some((module) => module.module_code === "chat")) {
+    registryModules.push({ module_code: "chat", module_group: "dashboard", module_name: "Chat", sort_order: 2, status: "active" } as T);
   }
   const visibleModules = filterVisiblePermissionModules(registryModules)
     .map(presentVisiblePermissionModule);

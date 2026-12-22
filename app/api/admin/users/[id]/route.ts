@@ -315,12 +315,9 @@ export async function GET(
 
     const rolesQuery = supabase
       .from("roles")
-      .select("id, organization_id, role_name, role_code, status")
+      .select("id, role_name, role_code, status")
       .eq("status", "active")
       .order("role_name");
-    const scopedRolesQuery = actorOrganizationIds
-      ? rolesQuery.in("organization_id", actorOrganizationIds)
-      : rolesQuery;
 
     const [
       profile,
@@ -339,7 +336,7 @@ export async function GET(
         .select("*")
         .eq("id", id)
         .maybeSingle(),
-      scopedRolesQuery,
+      rolesQuery,
       actorOrganizationIds
         ? organizationsQuery.in("id", actorOrganizationIds)
         : organizationsQuery,
@@ -404,9 +401,7 @@ export async function GET(
 
     if (rolePermissions.error) throw rolePermissions.error;
 
-    const visibleRoles = (roles.data || []).filter((role: any) =>
-      role.role_code !== "platform_owner" && role.organization_id !== null
-    );
+    const visibleRoles = (roles.data || []).filter((role: any) => role.role_code !== "platform_owner");
     const visibleRoleIdSet = new Set(visibleRoles.map((role: any) => role.id));
 
     return NextResponse.json({

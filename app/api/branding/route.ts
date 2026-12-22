@@ -8,7 +8,13 @@ export async function GET(request: Request) {
   try {
     const admin = createBrandingAdmin();
     const hostname = trustedRequestHost(request);
-    const domains = await admin.from("organization_domains").select("hostname,organization_id,status,slug").eq("hostname", hostname);
+    const localOrganizationId = process.env.NODE_ENV === "development"
+      && hostname === "localhost"
+      ? String(process.env.SITEQUBE_LOCAL_TENANT_ORGANIZATION_ID || "").trim()
+      : "";
+    const domains = localOrganizationId
+      ? { data: [{ hostname, organization_id: localOrganizationId, status: "active", slug: null }], error: null }
+      : await admin.from("organization_domains").select("hostname,organization_id,status,slug").eq("hostname", hostname);
     if (domains.error) throw domains.error;
     const organizationIds = Array.from(new Set((domains.data || []).map((row: any) => row.organization_id).filter(Boolean)));
     const organizations = organizationIds.length

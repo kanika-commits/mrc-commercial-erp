@@ -140,6 +140,16 @@ export async function resolveTenantContextForRequest(
     if (error instanceof TenantHostError) return null;
     throw error;
   }
+  const localDevelopmentOrganizationId = process.env.NODE_ENV === "development"
+    && hostname === "localhost"
+    ? String(process.env.SITEQUBE_LOCAL_TENANT_ORGANIZATION_ID || "").trim()
+    : "";
+  if (localDevelopmentOrganizationId) {
+    return resolveTenantContext(admin, user, {
+      organizationId: localDevelopmentOrganizationId,
+      contextSource: "hostname",
+    });
+  }
   const domains = await admin.from("organization_domains").select("hostname,organization_id,status,slug").eq("hostname", hostname);
   if (domains.error) throw domains.error;
   const organizationIds = unique((domains.data || []).map((row: any) => row.organization_id));

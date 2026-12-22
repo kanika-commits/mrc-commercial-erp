@@ -204,11 +204,9 @@ export async function DELETE(
       );
     }
 
-    const { error: deleteError } = await admin
-      .from("organizations")
-      .delete()
-      .eq("id", id);
-
+    const { data: deletion, error: deleteError } = await admin.rpc("delete_organization_atomic", {
+      p_organization_id: id,
+    });
     if (deleteError) throw deleteError;
 
     try {
@@ -236,8 +234,15 @@ export async function DELETE(
       console.error("[Admin Audit] Organization delete audit failed", auditError);
     }
 
-    return NextResponse.json({ deleted: true, organization_id: id });
+    return NextResponse.json(deletion || { deleted: true, organization_id: id });
   } catch (error: any) {
+    const code = String(error?.code || "");
+    if (code === "42883" || code === "PGRST202" || /delete_organization_atomic/i.test(String(error?.message || ""))) {
+      return NextResponse.json(
+        { error: "Organization deletion is not enabled in this environment. Apply the reviewed delete_organization_atomic migration to the disposable/Preview database first." },
+        { status: 503 },
+      );
+    }
     return NextResponse.json(
       { error: error.message || "Failed to delete organization." },
       { status: 500 }

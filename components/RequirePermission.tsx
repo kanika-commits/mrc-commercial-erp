@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useAccessContext } from "@/components/AccessContext";
-import { can, hasEnabledModule, hasGlobalAccess, isPlatformOwnerControlPlaneModule } from "@/lib/accessControl";
+import { can, canExplicitChat, hasEnabledModule, hasGlobalAccess, isPlatformOwnerControlPlaneModule } from "@/lib/accessControl";
+import { chatClientEnabled } from "@/lib/chatAvailability";
 
 export default function RequirePermission({
   moduleCode,
@@ -22,12 +23,16 @@ export default function RequirePermission({
   const platformOwnerControlPlaneAccess =
     access?.roleCodes?.includes("platform_owner") === true &&
     isPlatformOwnerControlPlaneModule(moduleCode);
-  const allowed =
-    (globalAccess && isPlatformOwnerControlPlaneModule(moduleCode)) ||
+  const allowed = moduleCode === "chat"
+    ? chatClientEnabled() && canExplicitChat(permissions, actionCode)
+    : (globalAccess && isPlatformOwnerControlPlaneModule(moduleCode)) ||
     platformOwnerControlPlaneAccess ||
     (hasEnabledModule(access, moduleCode) && can(permissions, moduleCode, actionCode));
 
-  if (loading) {
+  // Background permission refresh must not blank already-authorized content.
+  // AuthGuard clears access immediately on logout, tenant switch, expiry, or
+  // revoked access, so retaining this snapshot does not bypass authorization.
+  if (loading && !access) {
     return <div className="p-8 text-gray-500">Checking access...</div>;
   }
 

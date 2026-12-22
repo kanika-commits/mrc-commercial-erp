@@ -6,9 +6,10 @@ import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import AppShell from "@/components/AppShell";
 import { AccessProvider } from "@/components/AccessContext";
-import { can, hasEnabledModule, hasGlobalAccess, type CurrentUserAccess } from "@/lib/accessControl";
+import { can, canExplicitChat, hasGlobalAccess, type CurrentUserAccess } from "@/lib/accessControl";
 import { ACCOUNT_INACTIVE_CODE, INACTIVE_ACCOUNT_MESSAGE } from "@/lib/accountStatus";
 import { clearSessionActivityId, heartbeatSessionActivity, startSessionActivity } from "@/lib/sessionActivityClient";
+import { chatClientEnabled } from "@/lib/chatAvailability";
 
 type ModuleNavigation = {
   groups: any[];
@@ -25,6 +26,22 @@ const EMPTY_NAVIGATION: ModuleNavigation = {
   modules: [],
 };
 
+const AUTH_SESSION_TIMEOUT_MS = 12_000;
+
+async function getSessionWithTimeout() {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      supabase.auth.getSession(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Authentication session check timed out.")), AUTH_SESSION_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 function isUnrestrictedPath(pathname: string) {
   return pathname === "/modules";
 }
@@ -40,16 +57,20 @@ function hasAnyPermission(
   checks: Array<{ moduleCode: string; actionCode: string }>,
 ) {
   return checks.some((check) =>
-    canUseModule(access, check.moduleCode, check.actionCode),
+    can(access.permissions, check.moduleCode, check.actionCode),
   );
 }
 
 function canViewModule(access: CurrentUserAccess, moduleCode: string) {
-  return hasEnabledModule(access, moduleCode) && can(access.permissions, moduleCode, "view");
+  return moduleCode === "chat"
+    ? chatClientEnabled() && canExplicitChat(access.permissions, "view")
+    : hasGlobalAccess(access) || can(access.permissions, moduleCode, "view");
 }
 
 function canUseModule(access: CurrentUserAccess, moduleCode: string, actionCode: string) {
-  return hasEnabledModule(access, moduleCode) && can(access.permissions, moduleCode, actionCode);
+  return moduleCode === "chat"
+    ? chatClientEnabled() && canExplicitChat(access.permissions, actionCode)
+    : hasGlobalAccess(access) || can(access.permissions, moduleCode, actionCode);
 }
 
 function hasAccessibleModuleInGroup(
@@ -274,21 +295,12 @@ function hasRouteAccess(
 ) {
   if (isUnrestrictedPath(pathname)) return true;
 
-  const tenantScoped = access.tenantContext?.scope === "organization";
-  const globalAccess = hasGlobalAccess(access) && !tenantScoped;
-  const platformOwner = access.canAccessControlPlane === true;
-
-  // The clone's localhost mapping is a tenant hostname, so Platform Owners
-  // need an explicit, server-authorized control-plane path even while viewing
-  // that workspace. This does not grant tenant business-module access.
-  if (platformOwner && (pathname === "/organizations" || pathname.startsWith("/organizations/") || pathname === "/admin/branding")) {
-    return true;
-  }
+  const globalAccess = hasGlobalAccess(access);
 
   if (globalAccess) return true;
 
   if (pathname === "/admin/activity") {
-    return access.canAccessControlPlane === true;
+    return access.roleCodes.includes("super_admin") || can(access.permissions, "system_activity", "view");
   }
 
   if (pathname === "/") {
@@ -296,7 +308,7 @@ function hasRouteAccess(
   }
 
   if (pathname === "/reports" || pathname.startsWith("/reports/") || pathname === "/modules/reports") {
-    return canViewModule(access, "reports");
+    return can(access.permissions, "reports", "view");
   }
 
   if (pathname === "/settings/password") return true;
@@ -333,7 +345,7 @@ function hasRouteAccess(
   // organization role permissions are derived server-side. The enabled
   // module entitlement remains mandatory, so this does not broaden tenant
   // scope or grant access to disabled modules.
-  return hasEnabledModule(access, matchedModule.module_code) && (
+  return globalAccess || (
     access.roleCodes.includes("super_admin") ||
     can(access.permissions, matchedModule.module_code, actionForPath(pathname))
   );
@@ -357,6 +369,8 @@ export default function AuthGuard({
   const userRef = useRef<User | null>(null);
   const accessRef = useRef<CurrentUserAccess | null>(null);
   const moduleNavigationRef = useRef<ModuleNavigation>(EMPTY_NAVIGATION);
+  const accessRefreshRef = useRef<Promise<void> | null>(null);
+  const accessLoadedAtRef = useRef(0);
 
   useEffect(() => {
     userRef.current = user;
@@ -372,6 +386,10 @@ export default function AuthGuard({
   }, []);
 
   const loadAccessAndNavigation = useCallback(async (accessToken?: string) => {
+    if (accessRefreshRef.current) return accessRefreshRef.current;
+    const refresh = (async () => {
+    const startedAt = Date.now();
+    if (process.env.NODE_ENV === "development") console.debug("[dev-auth] bootstrap:start", { hasSuppliedToken: Boolean(accessToken) });
     setAccessLoading(true);
     setError(null);
 
@@ -381,7 +399,7 @@ export default function AuthGuard({
       if (!token) {
         const {
           data: { session },
-        } = await supabase.auth.getSession();
+        } = await getSessionWithTimeout();
         token = session?.access_token;
       }
 
@@ -396,6 +414,7 @@ export default function AuthGuard({
         },
       });
       const bootstrap = await response.json().catch(() => null);
+      if (process.env.NODE_ENV === "development") console.debug("[dev-auth] bootstrap:response", { ms: Date.now() - startedAt, status: response.status, hasAccess: Boolean(bootstrap?.access) });
 
       if (!response.ok) {
         const message = bootstrap?.error || "Failed to load app access.";
@@ -418,12 +437,22 @@ export default function AuthGuard({
       setModuleNavigation(nextNavigation);
       setUser(bootstrap.user || nextAccess.user || null);
     } catch (loadError: any) {
+      if (process.env.NODE_ENV === "development") console.warn("[dev-auth] bootstrap:failure", { ms: Date.now() - startedAt, message: loadError?.message || "unknown" });
       setError(loadError.message || "Failed to load user access.");
-      setAccess(null);
-      setModuleNavigation(EMPTY_NAVIGATION);
+      // Keep the last authorized snapshot during a transient refresh failure;
+      // clear it only when there was no usable snapshot to begin with.
+      if (!accessRef.current) {
+        setAccess(null);
+        setModuleNavigation(EMPTY_NAVIGATION);
+      }
     } finally {
       setAccessLoading(false);
+      accessLoadedAtRef.current = Date.now();
+      if (process.env.NODE_ENV === "development") console.debug("[dev-auth] bootstrap:finished", { ms: Date.now() - startedAt });
     }
+    })();
+    accessRefreshRef.current = refresh;
+    try { await refresh; } finally { accessRefreshRef.current = null; }
   }, [clearAccessState, router]);
 
   useEffect(() => {
@@ -439,22 +468,29 @@ export default function AuthGuard({
       setAuthChecked(false);
       setError(null);
 
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      const currentUser = session?.user || null;
+      try {
+        const {
+          data: { session },
+        } = await getSessionWithTimeout();
+        const currentUser = session?.user || null;
 
-      if (cancelled) return;
+        if (cancelled) return;
 
-      if (!currentUser) {
-        clearAccessState();
-        router.replace("/login");
-        return;
+        if (!currentUser) {
+          clearAccessState();
+          router.replace("/login");
+          return;
+        }
+
+        setUser(currentUser);
+        setAuthChecked(true);
+        await loadAccessAndNavigation(session?.access_token);
+      } catch (authError: any) {
+        if (cancelled) return;
+        setError(authError?.message || "Unable to verify your session.");
+        setAuthChecked(true);
+        setAccessLoading(false);
       }
-
-      setUser(currentUser);
-      setAuthChecked(true);
-      await loadAccessAndNavigation(session?.access_token);
     }
 
     checkAuth();
@@ -467,8 +503,16 @@ export default function AuthGuard({
   useEffect(() => {
     if (isLoginPage || !user) return;
 
-    const refreshAccess = () => {
-      if (document.visibilityState === "visible") void loadAccessAndNavigation();
+    const refreshAccess = async () => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - accessLoadedAtRef.current < 30_000) return;
+      const { data: { session } } = await getSessionWithTimeout();
+      if (!session?.user) return;
+      try {
+        await loadAccessAndNavigation(session.access_token);
+      } catch {
+        // The existing authorized snapshot remains visible; the next focus can retry.
+      }
     };
 
     window.addEventListener("focus", refreshAccess);
@@ -595,7 +639,7 @@ export default function AuthGuard({
     if (isLoginPage) return false;
     if (!authChecked) return false;
     if (isUnrestrictedPath(pathname)) return false;
-    if (error && !access) return true;
+    if (error && !access) return false;
     if (accessLoading || !access) return false;
     return !hasRouteAccess(pathname, access, moduleNavigation);
   }, [access, accessLoading, authChecked, error, isLoginPage, moduleNavigation, pathname]);
@@ -636,6 +680,22 @@ export default function AuthGuard({
                 Access Denied
               </h1>
               <p>You do not have permission to view this page.</p>
+            </div>
+          </div>
+        </AppShell>
+      </AccessProvider>
+    );
+  }
+
+  if (error && !access) {
+    return (
+      <AccessProvider value={contextValue}>
+        <AppShell>
+          <div className="p-8">
+            <div className="rounded-lg border border-red-200 bg-white p-6 text-sm text-red-800">
+              <h1 className="mb-2 text-xl font-semibold text-slate-900">Unable to load access</h1>
+              <p>{error}</p>
+              <button type="button" onClick={() => void loadAccessAndNavigation()} className="mt-4 rounded-lg bg-slate-900 px-4 py-2 font-semibold text-white">Retry</button>
             </div>
           </div>
         </AppShell>

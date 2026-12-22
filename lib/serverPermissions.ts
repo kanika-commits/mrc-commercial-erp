@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import type { User } from "@supabase/supabase-js";
 import { loadActiveAccountContext, type ActiveAccountContext } from "@/lib/serverAccountAccess";
 import { resolveTenantContext, resolveTenantContextForRequest } from "@/lib/serverTenantContext";
+import { supabaseServerFetch } from "@/lib/serverSupabase";
 
 export type ServerPermission = {
   module_code: string;
@@ -30,6 +31,28 @@ function hasPermission(
       ((permission.module_code === "*" && permission.action_code === "*") ||
         (acceptedModuleCodes.includes(permission.module_code) &&
           permission.action_code === actionCode))
+  );
+}
+
+function legacyEntitlementCompatibilityEnabled() {
+  return (
+    (process.env.NODE_ENV === "development" || process.env.VERCEL_ENV === "preview") &&
+    process.env.SITEQUBE_LEGACY_ENTITLEMENT_COMPAT === "true"
+  );
+}
+
+function hasEffectiveModuleEntitlement(
+  context: Pick<ServerPermissionContext, "permissions" | "tenantContext">,
+  moduleCodes: string[],
+) {
+  const configured = moduleCodes.some((code) => context.tenantContext?.enabledModules.includes(code));
+  if (configured) return true;
+  if (!legacyEntitlementCompatibilityEnabled()) return false;
+  return moduleCodes.some((code) =>
+    hasPermission(context.permissions, code, "view") ||
+    hasPermission(context.permissions, code, "add") ||
+    hasPermission(context.permissions, code, "edit") ||
+    hasPermission(context.permissions, code, "approve")
   );
 }
 
@@ -65,8 +88,8 @@ export async function loadPermissionContext(request: Request, requestedOrganizat
     throw new Error("Missing SUPABASE_SERVICE_ROLE_KEY.");
   }
 
-  const authClient = createClient(supabaseUrl, anonKey);
-  const admin = createClient(supabaseUrl, serviceRoleKey);
+  const authClient = createClient(supabaseUrl, anonKey, { global: { fetch: supabaseServerFetch } });
+  const admin = createClient(supabaseUrl, serviceRoleKey, { global: { fetch: supabaseServerFetch } });
 
   const {
     data: { user },
@@ -200,7 +223,7 @@ async function enforceOrganizationModule(
       : moduleCode === "ra_bills"
         ? ["ra_bills", "ra_bill_forms"]
         : [moduleCode];
-    if (!acceptedModuleCodes.some((code) => tenant.enabledModules.includes(code))) {
+    if (!hasEffectiveModuleEntitlement(context, acceptedModuleCodes)) {
       return failure(`The ${moduleCode} module is not enabled for this organization.`, 403);
     }
     return { ...context, tenantContext: tenant } as ServerPermissionContext & { tenantContext: typeof tenant };

@@ -11,6 +11,7 @@ export const FINANCE_MODULES = {
 
 export const PERMISSION_ACTIONS = [
   "view",
+  "send",
   "create",
   "add",
   "edit",
@@ -47,6 +48,7 @@ export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
 
 const ACTION_LABELS: Record<PermissionAction, string> = {
   view: "View",
+  send: "Send Messages",
   create: "Create",
   add: "Add",
   edit: "Edit",
@@ -82,6 +84,7 @@ const ACTION_LABELS: Record<PermissionAction, string> = {
 const MODULE_ACTIONS: Record<string, PermissionAction[]> = {
   dashboard: ["view"],
   reports: ["view"],
+  chat: ["view", "send"],
 
   organizations: ["view", "add", "edit", "delete"],
   users: ["view", "add", "edit", "delete"],

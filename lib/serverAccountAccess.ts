@@ -266,7 +266,7 @@ export async function loadActiveAccountContext(
     return inactiveAccountResponse();
   }
 
-  const enabledModules = await loadEnabledModules(admin, organizationId ? [organizationId] : activeOrganizationIds);
+  const configuredModules = await loadEnabledModules(admin, organizationId ? [organizationId] : activeOrganizationIds);
 
   const permissionMap = new Map<string, AccountPermission>();
 
@@ -274,6 +274,27 @@ export async function loadActiveAccountContext(
     ...((rolePermissionsResult.data || []) as AccountPermission[]),
     ...((legacyRoleSchema ? userPermissionsResult.data || [] : organizationId ? [] : userPermissionsResult.data || []) as AccountPermission[]),
   ];
+
+  // A Platform Owner retains wildcard authority while a tenant hostname still
+  // supplies the mandatory organization data scope. This matches mrc-main:
+  // permission gates may pass, but every tenant query remains constrained by
+  // serverTenantContext/serverOrganizationScope.
+  if (organizationId && activeGlobalPlatformOwner) {
+    permissions.push({ module_code: "*", action_code: "*", allowed: true });
+  }
+
+  // The legacy MRC application used allowed tenant role permissions as the
+  // effective navigation entitlement. Keep that compatibility opt-in for
+  // local review only; deployed environments continue to require the explicit
+  // organization_modules catalog.
+  const legacyEntitlementCompatEnabled = (process.env.NODE_ENV === "development" || process.env.VERCEL_ENV === "preview")
+    && process.env.SITEQUBE_LEGACY_ENTITLEMENT_COMPAT === "true";
+  const legacyPermissionModules = legacyEntitlementCompatEnabled
+    ? uniqueValues(permissions
+      .filter((permission) => permission.allowed === true && permission.action_code === "view")
+      .map((permission) => permission.module_code))
+    : [];
+  const enabledModules = uniqueValues([...configuredModules, ...legacyPermissionModules]);
 
   permissions.forEach((permission) => {
     permissionMap.set(`${permission.module_code}:${permission.action_code}`, {

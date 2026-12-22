@@ -30,14 +30,9 @@ export async function GET(request: Request) {
 
     const query = supabase
       .from("roles")
-      .select("id, organization_id, role_name, role_code, status, is_system_role, created_at")
+      .select("id, role_name, role_code, status, is_system_role, created_at")
       .order("created_at", { ascending: true });
-
-    const selectedOrganizationId = (permission as any).tenantContext?.organizationId || "";
-    // Platform Owners may use this page, but the tenant Roles directory must
-    // never expose global control-plane roles or another organization's roles.
-    const scopedQuery = query.eq("organization_id", selectedOrganizationId);
-    const { data, error } = await scopedQuery;
+    const { data, error } = await query;
 
     if (error) throw error;
 
