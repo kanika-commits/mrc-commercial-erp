@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { loadActiveAccountContext } from "@/lib/serverAccountAccess";
 import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
+import { hasModuleEntitlement } from "@/lib/moduleEntitlements";
 
 export async function requireTenantVendorPermission(
   request: Request,
@@ -22,7 +23,7 @@ export async function requireTenantVendorPermission(
   if (!tenant) return { error: "Tenant context could not be verified.", status: 403 } as const;
   const organizationId = tenant.organizationId;
   if (!organizationId) return { error: "Tenant organization could not be verified.", status: 403 } as const;
-  if (!tenant.enabledModules.includes("vendors")) {
+  if (!hasModuleEntitlement(tenant.enabledModules, "vendors")) {
     return { error: "The vendors module is not enabled for this organization.", status: 403 } as const;
   }
 

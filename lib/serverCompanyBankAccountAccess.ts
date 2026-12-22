@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { loadActiveAccountContext } from "@/lib/serverAccountAccess";
 import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
+import { hasModuleEntitlement } from "@/lib/moduleEntitlements";
 
 const MODULE_CODE = "company_bank_accounts";
 
@@ -35,7 +36,7 @@ export async function assertCompanyBankAccountPermission(
   if (!tenant) return { error: "Tenant context could not be verified.", status: 403 };
   const organizationId = tenant.organizationId;
   if (!organizationId) return { error: "Tenant organization could not be verified.", status: 403 };
-  if (!tenant.enabledModules.includes(MODULE_CODE)) {
+  if (!hasModuleEntitlement(tenant.enabledModules, MODULE_CODE)) {
     return { error: "The company_bank_accounts module is not enabled for this organization.", status: 403 };
   }
 
