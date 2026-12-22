@@ -386,13 +386,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     ]);
 
     const systemItems = compact<SidebarTopGroup>([
-      topNested(
-        "module-reports",
-        "Reports",
-        [navLeaf("Reports", "reports", "/reports")],
-        "/modules/reports",
-        BarChart3,
-      ),
+      { id: "module-reports", label: "Reports", href: "/reports", icon: BarChart3 },
       settingsChildren.length > 0 ? { id: "module-settings", label: "Settings", href: "/modules/settings", icon: Settings, activeChildren: settingsChildren } : null,
       topNested(
         "module-administration",

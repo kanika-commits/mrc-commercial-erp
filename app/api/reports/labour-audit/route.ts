@@ -20,11 +20,15 @@ function rejected(message: string, code: string) { return { response: NextRespon
 function normalizeRow(row: any, maps: LabourAuditReferenceMaps): ReportRow { const presented = presentAuditChanges(row.old_values, row.new_values, maps); const changes = presented.map((change) => ({ field: change.label, before: change.before, after: change.after })); const summaryChanges = presented.filter((change) => change.bothSnapshotsPresent !== false); const before = row.old_values || {}; const after = row.new_values || {}; const identity = resolveLabourIdentity(row.record_id, before, after, maps, row.action); return { id: row.id, at: row.created_at, labour_id: identity.code || "", labour_name: identity.display, event: deriveAuditEvent(row.action, presented), summary: conciseAuditSummary(summaryChanges) || String(row.description || "—"), site: row.site_name || maps.sites?.get(String(row.site_id || "")) || "Unavailable", company: row.company_name || maps.companies?.get(String(row.company_id || "")) || "Unavailable", from_site: before.from_site_name || "—", to_site: after.to_site_name || "—", contractor: after.contractor_name || before.contractor_name || "—", performed_by: row.created_by_name || row.created_by_email || "Unavailable", reason: after.__audit?.reason || "Unavailable", changes }; }
 async function loadAuthorizedActors(admin: any, organizationId: string, assignments: { companyIds: string[] | null; siteIds: string[] | null }, selectedCompanyId: string | null, selectedSiteId: string | null) {
   const actorMetadataLimit = 200;
+  const assignedUsersResult = await admin.from("user_access_assignments").select("user_id,company_id,site_id").eq("organization_id", organizationId).range(0, actorMetadataLimit - 1);
+  if (assignedUsersResult.error) throw assignedUsersResult.error;
+  const assignedUserIds = Array.from(new Set((assignedUsersResult.data || []).map((row: any) => row.user_id).filter(Boolean)));
+  if (!assignedUserIds.length) return [];
   const [profilesResult, assignmentsResult, userRolesResult, userPermissionsResult] = await Promise.all([
-    admin.from("profiles").select("id,full_name,email,status").eq("status", "active").range(0, actorMetadataLimit - 1),
-    admin.from("user_access_assignments").select("user_id,organization_id,company_id,site_id").eq("organization_id", organizationId).range(0, actorMetadataLimit - 1),
-    admin.from("user_roles").select("user_id,role_id").range(0, actorMetadataLimit - 1),
-    admin.from("user_permissions").select("user_id,module_code,action_code,allowed").eq("allowed", true).range(0, actorMetadataLimit - 1),
+    admin.from("profiles").select("id,full_name,email,status").eq("status", "active").in("id", assignedUserIds),
+    Promise.resolve({ data: assignedUsersResult.data || [], error: null }),
+    admin.from("user_roles").select("user_id,role_id").in("user_id", assignedUserIds),
+    admin.from("user_permissions").select("user_id,module_code,action_code,allowed").eq("allowed", true).in("user_id", assignedUserIds),
   ]);
   if (profilesResult.error || assignmentsResult.error || userRolesResult.error || userPermissionsResult.error) throw profilesResult.error || assignmentsResult.error || userRolesResult.error || userPermissionsResult.error;
   const roleIds = Array.from(new Set((userRolesResult.data || []).map((row: any) => row.role_id).filter(Boolean)));
@@ -90,6 +94,7 @@ async function loadRows(request: Request, exportMode: boolean) {
   if (companyId && assignments.companyIds !== null && !assignments.companyIds.includes(companyId)) return { response: NextResponse.json({ error: "Selected company is outside your authorized scope." }, { status: 403 }) } as const;
   if (siteId && assignments.siteIds !== null && !assignments.siteIds.includes(siteId)) return { response: NextResponse.json({ error: "Selected site is outside your authorized scope." }, { status: 403 }) } as const;
   if (params.get("metadata") === "true") {
+    const actorsPromise = loadAuthorizedActors(admin, organizationId, assignments, companyId, siteId);
     const organizationResult = await admin.from("organizations").select("name,code").eq("id", organizationId).maybeSingle();
     if (organizationResult.error) throw organizationResult.error;
     let companiesQuery: any = admin.from("companies").select("id,company_name").eq("organization_id", organizationId).eq("status", "active").order("company_name").range(0, METADATA_LIMIT - 1);
@@ -108,7 +113,7 @@ async function loadRows(request: Request, exportMode: boolean) {
     workersQuery = applyCompanySiteScope(workersQuery, assignments, "current_company_id", "current_site_id");
     const workersResult = workersQuery ? await workersQuery : { data: [], error: null };
     if (workersResult.error) throw workersResult.error;
-    const actors = await loadAuthorizedActors(admin, organizationId, assignments, companyId, siteId);
+    const actors = await actorsPromise;
     const metadata = { metadata: true, report_available: true, organization_id: organizationId, companies: companiesResult.data || [], sites: sitesResult.data || [], labour: workersResult.data || [], actors };
     if (process.env.NODE_ENV === "development") {
       return {

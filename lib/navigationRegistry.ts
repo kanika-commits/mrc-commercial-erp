@@ -14,8 +14,8 @@ import {
 } from "lucide-react";
 
 export const PLATFORM_OWNER_DESTINATIONS = [
+  { key: "tenant_platform", label: "Tenant Platform", moduleCode: "tenant_platform", route: "/organizations", description: "Manage organizations, onboarding, domains and module configuration.", icon: Landmark, className: "from-violet-50 to-white border-violet-100 text-violet-700" },
   { key: "branding", label: "Tenant Branding", moduleCode: "tenant_branding", route: "/admin/branding", description: "Manage branding for an explicitly selected organization.", icon: Settings, className: "from-sky-50 to-white border-sky-100 text-sky-700" },
-  { key: "onboarding", label: "Organizations", moduleCode: "organizations", route: "/organizations", description: "Manage organization-level setup.", icon: Landmark, className: "from-blue-50 to-white border-blue-100 text-blue-700" },
   { key: "users", label: "Users", moduleCode: "users", route: "/admin/users", description: "Manage ERP users and access.", icon: Users, className: "from-indigo-50 to-white border-indigo-100 text-indigo-700" },
   { key: "roles", label: "Roles", moduleCode: "roles", route: "/admin/roles", description: "Manage organization-scoped role templates.", icon: ShieldCheck, className: "from-purple-50 to-white border-purple-100 text-purple-700" },
   { key: "permissions", label: "Permissions", moduleCode: "permissions", route: "/admin/permissions", description: "Configure organization-scoped access permissions.", icon: Settings, className: "from-slate-50 to-white border-slate-200 text-slate-700" },
