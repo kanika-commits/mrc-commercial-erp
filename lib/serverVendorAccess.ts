@@ -29,7 +29,7 @@ export async function requireTenantVendorPermission(
 
   const account = await loadActiveAccountContext(admin, user, { organizationId });
   if ("response" in account) return { error: "Tenant account access could not be verified.", status: 403 } as const;
-  const allowed = account.roleCodes.includes("super_admin") || account.permissions.some((permission) =>
+  const allowed = account.roleCodes.includes("super_admin") || account.roleCodes.includes("platform_owner") || account.permissions.some((permission) =>
     permission.allowed === true &&
     permission.module_code === "vendors" &&
     permission.action_code === actionCode,
