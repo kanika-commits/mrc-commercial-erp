@@ -151,8 +151,9 @@ const toneClasses = {
 export default function ModulesPage() {
   const { access, moduleNavigation, loading } = useAccessContext();
   const permissions = access?.permissions || [];
-  const tenantScoped = access?.tenantContext?.scope === "organization";
-  const globalAccess = hasGlobalAccess(access) && !tenantScoped;
+  // Keep module landing cards aligned with the authorized sidebar for
+  // Platform Owners operating on a verified tenant hostname.
+  const globalAccess = hasGlobalAccess(access);
   const effectiveNavigation =
     (moduleNavigation.modules || []).length === 0
       ? DEFAULT_MODULE_NAVIGATION

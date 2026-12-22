@@ -244,8 +244,10 @@ export default function ModulePage({
   const { access, moduleNavigation, loading } = useAccessContext();
   const pages = useMemo(() => {
     const permissions = access?.permissions || [];
-    const tenantScoped = access?.tenantContext?.scope === "organization";
-    const globalAccess = hasGlobalAccess(access) && !tenantScoped;
+    // Match the sidebar: a verified Platform Owner retains global navigation
+    // visibility on a tenant hostname. Server-side tenant checks still scope
+    // every data request to the resolved organization.
+    const globalAccess = hasGlobalAccess(access);
     const effectiveNavigation =
       (moduleNavigation.modules || []).length === 0
         ? DEFAULT_MODULE_NAVIGATION
