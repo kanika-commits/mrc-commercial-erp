@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { CreditCard, Plus, Search, Trash2, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
@@ -11,6 +11,7 @@ import { formatIstTimestamp } from "@/lib/dateTime";
 import { recordClientAuditEvent } from "@/lib/clientAudit";
 
 const PAGE_SIZE = 50;
+const activePaymentLoads = new Set<string>();
 
 function money(value: any) {
   return `₹ ${Number(value || 0).toLocaleString("en-IN")}`;
@@ -34,6 +35,8 @@ export default function PaymentsPage() {
   const [deletePayment, setDeletePayment] = useState<any | null>(null);
   const [deletionReason, setDeletionReason] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const lastLoadKeyRef = useRef("");
+  const loadSequenceRef = useRef(0);
 
   const canDelete = can(access?.permissions || [], "payments", "delete");
 
@@ -42,6 +45,12 @@ export default function PaymentsPage() {
   }, [page, search]);
 
   async function loadPayments() {
+    const loadKey = `${page}:${search}`;
+    if (activePaymentLoads.has(loadKey) || lastLoadKeyRef.current === loadKey) return;
+    activePaymentLoads.add(loadKey);
+    lastLoadKeyRef.current = loadKey;
+    const loadSequence = ++loadSequenceRef.current;
+
     try {
       setLoading(true);
       setError("");
@@ -76,11 +85,14 @@ export default function PaymentsPage() {
         throw new Error(result.error || "Failed to load payments.");
       }
 
+      if (loadSequence !== loadSequenceRef.current) return;
       setPayments(result.rows || []);
       setTotal(Number(result.total || 0));
     } catch (loadError: any) {
+      if (loadSequence !== loadSequenceRef.current) return;
       setError(loadError.message || "Failed to load payments.");
     } finally {
+      activePaymentLoads.delete(loadKey);
       setLoading(false);
     }
   }

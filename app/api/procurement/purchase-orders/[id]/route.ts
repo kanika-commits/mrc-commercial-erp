@@ -24,7 +24,13 @@ function normalizePurchaseOrderItems(items: any[]) {
 function actor(auth: any) { return { user_id: auth.user.id, name: text(auth.user.user_metadata?.full_name || auth.user.user_metadata?.name || auth.user.email), email: auth.user.email || null }; }
 async function load(request: Request, id: string, action: string) {
   const auth = action === "view" ? await requirePurchaseOrderAny(request, [{ moduleCode: MODULE, actionCode: "view" }, { moduleCode: MODULE, actionCode: "edit" }, { moduleCode: MODULE, actionCode: "approve" }, { moduleCode: MODULE, actionCode: "issue" }]) : await requirePurchaseOrderPermission(request, MODULE, action);
-  if ("response" in auth) return { response: auth.response } as const; const admin = adminClient(); let query: any = applyOrganizationAccess(admin.from("procurement_purchase_orders").select("*, site:sites(id,site_name,site_code), items:procurement_purchase_order_items!procurement_po_items_purchase_order_org_fk(*), events:procurement_purchase_order_events!procurement_po_events_purchase_order_org_fk(*)").eq("id", id), auth); query = query && applyCompanySiteAccess(query, auth); if (!query) return { response: jsonError("Purchase Order was not found.", 404) } as const; const { data, error } = await query.maybeSingle(); if (error) throw error; if (!data) return { response: jsonError("Purchase Order was not found.", 404) } as const;
+  if ("response" in auth) return { response: auth.response } as const; const admin = adminClient(); let query: any = applyOrganizationAccess(admin.from("procurement_purchase_orders").select("*, site:sites(id,site_name,site_code)").eq("id", id), auth); query = query && applyCompanySiteAccess(query, auth); if (!query) return { response: jsonError("Purchase Order was not found.", 404) } as const; const { data, error } = await query.maybeSingle(); if (error) throw error; if (!data) return { response: jsonError("Purchase Order was not found.", 404) } as const;
+  const eventResult = await admin.from("procurement_purchase_order_events").select("*").eq("purchase_order_id", data.id).order("created_at", { ascending: true });
+  if (eventResult.error) throw eventResult.error;
+  data.events = eventResult.data || [];
+  const itemResult = await admin.from("procurement_purchase_order_items").select("*").eq("purchase_order_id", data.id);
+  if (itemResult.error) throw itemResult.error;
+  data.items = itemResult.data || [];
   const companyResult = await admin.from("companies").select("id,company_name,company_code,organization_id").eq("id", data.company_id).eq("organization_id", data.organization_id).maybeSingle();
   if (companyResult.error) throw companyResult.error;
   if (!companyResult.data) return { response: jsonError("Purchase Order company was not found.", 404) } as const;

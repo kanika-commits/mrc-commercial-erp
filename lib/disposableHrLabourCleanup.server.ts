@@ -153,6 +153,12 @@ export async function recordHrLabourRecord(admin: any, row: HrLabourRecordManife
 
 export async function trackHrLabourRecordIfActive(admin: any, organizationId: string, table: string, id: string) {
   const marker = await admin.from("organizations").select("is_disposable_test,disposable_test_run_id,disposable_test_status").eq("id", organizationId).maybeSingle();
+  // Legacy MRC schemas predate disposable-run marker columns. Tracking is
+  // optional post-write bookkeeping; do not make an otherwise authorized
+  // master-data write fail after the RPC has committed. Disposable runs still
+  // fail closed when the marker schema exists, because all marker validation
+  // below remains unchanged.
+  if (marker.error && ["42703", "PGRST204"].includes(String(marker.error.code || ""))) return;
   if (marker.error) throw marker.error;
   if (!marker.data?.is_disposable_test || marker.data.disposable_test_status !== "active" || !marker.data.disposable_test_run_id) return;
   await recordHrLabourRecord(admin, { table, id, organizationId, runId: marker.data.disposable_test_run_id, ownership: { strategy: "direct", column: "organization_id" } });

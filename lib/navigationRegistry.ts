@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   FileText,
   HardDrive,
-  LayoutDashboard,
   Landmark,
   ReceiptText,
   Settings,
@@ -15,7 +14,6 @@ import {
 } from "lucide-react";
 
 export const PLATFORM_OWNER_DESTINATIONS = [
-  { key: "tenant-platform", label: "Tenant Platform", moduleCode: "tenant_platform", route: "/platform", description: "Manage organizations, tenant access, modules and platform operations.", icon: LayoutDashboard, className: "from-violet-50 to-white border-violet-100 text-violet-700" },
   { key: "branding", label: "Tenant Branding", moduleCode: "tenant_branding", route: "/admin/branding", description: "Manage branding for an explicitly selected organization.", icon: Settings, className: "from-sky-50 to-white border-sky-100 text-sky-700" },
   { key: "onboarding", label: "Organizations", moduleCode: "organizations", route: "/organizations", description: "Manage organization-level setup.", icon: Landmark, className: "from-blue-50 to-white border-blue-100 text-blue-700" },
   { key: "users", label: "Users", moduleCode: "users", route: "/admin/users", description: "Manage ERP users and access.", icon: Users, className: "from-indigo-50 to-white border-indigo-100 text-indigo-700" },

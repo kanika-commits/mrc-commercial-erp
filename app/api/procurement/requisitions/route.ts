@@ -152,7 +152,7 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const admin = adminClient();
     const isApprovalAdmin = auth.isGlobalAccess === true || (auth.roleCodes || []).includes("super_admin") || (auth.roleCodes || []).includes("platform_owner");
-    let query = admin.from("purchase_requisitions").select("*, company:companies(id, company_name, company_code), site:sites(id, site_name, site_code), items:purchase_requisition_items!purchase_requisition_items_requisition_org_fk(*, approved_makes:purchase_requisition_item_approved_makes(*))").eq("organization_id", tenantId(auth)).neq("status", "deleted").order("created_at", { ascending: false });
+    let query = admin.from("purchase_requisitions").select("*, company:companies(id, company_name, company_code), site:sites(id, site_name, site_code)").eq("organization_id", tenantId(auth)).neq("status", "deleted").order("created_at", { ascending: false });
     if (!query) return NextResponse.json({ requisitions: [], total_all: 0 });
     query = applyCompanySiteAccess(query, auth);
     if (!query) return NextResponse.json({ requisitions: [], total_all: 0 });
@@ -171,6 +171,13 @@ export async function GET(request: Request) {
     const { data, error } = await query;
     if (error) throw error;
     let rows = data || [];
+    const itemsByRequisition = new Map<string, any[]>();
+    if (rows.length) {
+      const itemResult = await admin.from("purchase_requisition_items").select("*").in("requisition_id", rows.map((row: any) => row.id));
+      if (itemResult.error) throw itemResult.error;
+      for (const item of itemResult.data || []) itemsByRequisition.set(String(item.requisition_id), [...(itemsByRequisition.get(String(item.requisition_id)) || []), item]);
+    }
+    for (const row of rows) row.items = itemsByRequisition.get(String(row.id)) || [];
     if (rows.length) {
       const { data: lineStates, error: lineStateError } = await admin.from("purchase_requisition_line_approval_state").select("requisition_id, requisition_item_line_key, workflow_version, submission_cycle, current_approval_layer, approval_status, final_approved_at").in("requisition_id", rows.map((row: any) => row.id));
       if (lineStateError) throw lineStateError;

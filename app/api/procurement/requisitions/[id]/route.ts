@@ -46,11 +46,14 @@ async function ensureSiteItemMakes(admin: any, organizationId: string, siteId: s
 }
 
 async function loadRequisition(admin: any, auth: any, id: string) {
-  let query = applyOrganizationAccess(admin.from("purchase_requisitions").select("*, company:companies(id, company_name, company_code), site:sites(id, site_name, site_code), items:purchase_requisition_items!purchase_requisition_items_requisition_org_fk(*, approved_makes:purchase_requisition_item_approved_makes(*)), events:purchase_requisition_events!purchase_requisition_events_requisition_org_fk(*), approval_steps:purchase_requisition_approval_steps!purchase_requisition_approval_steps_requisition_org_fk(*)").eq("id", id).neq("status", "deleted"), auth);
+  let query = applyOrganizationAccess(admin.from("purchase_requisitions").select("*, company:companies(id, company_name, company_code), site:sites(id, site_name, site_code), events:purchase_requisition_events!purchase_requisition_events_requisition_org_fk(*), approval_steps:purchase_requisition_approval_steps!purchase_requisition_approval_steps_requisition_org_fk(*)").eq("id", id).neq("status", "deleted"), auth);
   if (!query) return null;
   const { data, error } = await query.maybeSingle();
   if (error) throw error;
   if (!data) return null;
+  const itemResult = await admin.from("purchase_requisition_items").select("*").eq("requisition_id", id);
+  if (itemResult.error) throw itemResult.error;
+  data.items = itemResult.data || [];
   const scope = await validateOrganizationSiteAccess(admin, auth, data.company_id, data.site_id);
   if ("error" in scope) return null;
   if (data?.items) data.items = [...data.items].sort((a: any, b: any) => Number(a.sort_order || 0) - Number(b.sort_order || 0));

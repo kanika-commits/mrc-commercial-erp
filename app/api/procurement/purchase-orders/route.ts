@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError, text, validateOrganizationSiteAccess } from "@/lib/serverProcurementAccess";
 import { requirePurchaseOrderPermission } from "@/lib/serverPurchaseOrderAccess";
-import { createPrivateStorageAdapter } from "@/lib/storage/privateStorage";
 import { attachCurrentSendBackComments } from "@/lib/procurement/poSendBackPresentation";
 import { trackDisposableProcurementRecord } from "@/lib/disposableProcurementCleanup.server";
 
@@ -33,10 +32,13 @@ function normalizeAdditionalCharges(value: unknown) {
 }
 
 export async function GET(request: Request) {
+  const startedAt = Date.now();
+  const stage = (name: string) => { if (process.env.NODE_ENV !== "production") console.info(`[po-runtime] ${name} ${Date.now() - startedAt}ms`); };
   try {
     const auth = await requirePurchaseOrderPermission(request, MODULE, "view"); if ("response" in auth) return auth.response;
+    stage("authorization");
     const params = new URL(request.url).searchParams;
-    const admin = adminClient(); let query: any = applyOrganizationAccess(admin.from("procurement_purchase_orders").select("*, company:companies!procurement_purchase_orders_company_id_fkey(id,company_name,company_code), site:sites(id,site_name,site_code), items:procurement_purchase_order_items!procurement_po_items_purchase_order_org_fk(*)").order("created_at", { ascending: false }), auth);
+    const admin = adminClient(); let query: any = applyOrganizationAccess(admin.from("procurement_purchase_orders").select("*, company:companies!procurement_purchase_orders_company_id_fkey(id,company_name,company_code), site:sites(id,site_name,site_code)").order("created_at", { ascending: false }), auth);
     query = query && applyCompanySiteAccess(query, auth); if (!query) return NextResponse.json({ purchase_orders: [] });
     if (text(params.get("source_type"))) query = query.eq("source_type", text(params.get("source_type")));
     if (text(params.get("status"))) query = query.eq("status", text(params.get("status")));
@@ -46,7 +48,20 @@ export async function GET(request: Request) {
     if (text(params.get("from_date"))) query = query.gte("po_date", text(params.get("from_date")));
     if (text(params.get("to_date"))) query = query.lte("po_date", text(params.get("to_date")));
     const { data, error } = await query; if (error) throw error;
+    stage(`purchase-orders rows=${data?.length || 0}`);
     const allPurchaseOrders = data || [];
+    const itemsByPurchaseOrder = new Map<string, any[]>();
+    const purchaseOrderIdsForItems = allPurchaseOrders.map((row: any) => row.id).filter(Boolean);
+    if (purchaseOrderIdsForItems.length) {
+      const itemResult = await admin.from("procurement_purchase_order_items").select("*").in("purchase_order_id", purchaseOrderIdsForItems);
+      if (itemResult.error) throw itemResult.error;
+      for (const item of itemResult.data || []) {
+        const key = String(item.purchase_order_id || "");
+        itemsByPurchaseOrder.set(key, [...(itemsByPurchaseOrder.get(key) || []), item]);
+      }
+    }
+    stage(`items rows=${[...itemsByPurchaseOrder.values()].reduce((sum, rows) => sum + rows.length, 0)}`);
+    for (const row of allPurchaseOrders) row.items = itemsByPurchaseOrder.get(String(row.id)) || [];
     const families = new Map<string, any[]>();
     for (const row of allPurchaseOrders) {
       const key = row.revision_family_id || row.id;
@@ -78,23 +93,23 @@ export async function GET(request: Request) {
         .in("purchase_order_id", approvedIds).in("organization_id", signedDocumentOrganizationIds).eq("document_type", "signed_po").eq("status", "active")
         .order("created_at", { ascending: false });
       if (signedDocuments.error) throw signedDocuments.error;
-      const storage = createPrivateStorageAdapter(admin);
       const latestByPo = new Map<string, any>();
-      for (const document of signedDocuments.data || []) {
-        if (latestByPo.has(document.purchase_order_id)) continue;
-        latestByPo.set(document.purchase_order_id, {
+      const latestDocuments = (signedDocuments.data || []).filter((document: any, index: number, documents: any[]) => documents.findIndex((candidate) => candidate.purchase_order_id === document.purchase_order_id) === index);
+      const signedRows = latestDocuments.map((document: any) => ({
+        purchase_order_id: document.purchase_order_id,
+        value: {
           id: document.id,
           original_file_name: document.original_file_name,
           mime_type: document.mime_type,
           size_bytes: document.size_bytes,
           created_at: document.created_at,
-          signed_url: document.storage_bucket && document.storage_key
-            ? await storage.createSignedReadUrl({ bucket: document.storage_bucket, key: document.storage_key })
-            : null,
-        });
-      }
+          signed_url: null,
+        },
+      }));
+      for (const row of signedRows) latestByPo.set(row.purchase_order_id, row.value);
       for (const row of purchaseOrders) row.signed_po_document = latestByPo.get(row.id) || null;
     }
+    stage(`complete rows=${purchaseOrders.length}`);
     return NextResponse.json({ purchase_orders: purchaseOrders });
   } catch (error: any) { return jsonError(error.message || "Failed to load Purchase Orders.", 500); }
 }

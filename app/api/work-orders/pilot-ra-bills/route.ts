@@ -69,10 +69,19 @@ export async function GET(request: Request) {
       const audits = await auditQuery; if (audits.error) throw audits.error;
       const auditRows = audits.data || []; const ids = auditRows.map((row: any) => row.ra_bill_id).filter(Boolean);
       if (!ids.length) return NextResponse.json({ pending_deletions: auditRows.map((audit: any) => ({ ...audit, bill: null, failure_stage: "External cleanup" })) });
-      let billQuery = admin.from("work_order_pilot_ra_bills").select("id,bill_number,status,organization_id,work_order_id,work_order:work_orders!inner(id,organization_id,creation_request_id,wo_number)").in("id", ids).not("work_order.creation_request_id", "is", null);
+      let billQuery = admin.from("work_order_pilot_ra_bills").select("id,bill_number,status,organization_id,work_order_id").in("id", ids);
       billQuery = applyOrganizationScope(billQuery, scope); if (!billQuery) return NextResponse.json({ pending_deletions: [] });
       const bills = await billQuery; if (bills.error) throw bills.error;
-      const byId = new Map((bills.data || []).map((bill: any) => [bill.id, bill]));
+      const workOrderIds = (bills.data || []).map((bill: any) => bill.work_order_id).filter(Boolean);
+      const workOrders = workOrderIds.length
+        ? await admin.from("work_orders").select("id,organization_id,creation_request_id,wo_number").in("id", workOrderIds).not("creation_request_id", "is", null)
+        : { data: [], error: null };
+      if (workOrders.error) throw workOrders.error;
+      const workOrdersById = new Map((workOrders.data || []).map((order: any) => [order.id, order]));
+      const byId = new Map((bills.data || []).flatMap((bill: any) => {
+        const workOrder = workOrdersById.get(bill.work_order_id);
+        return workOrder && workOrder.organization_id === bill.organization_id ? [[bill.id, { ...bill, work_order: workOrder }]] : [];
+      }));
       return NextResponse.json({ pending_deletions: auditRows.flatMap((audit: any) => { const bill = byId.get(audit.ra_bill_id); if (!bill && audit.cleanup_status !== "db_deleted_external_pending") return []; if (bill && (bill.organization_id !== audit.organization_id || bill.work_order?.organization_id !== bill.organization_id)) return []; const message = String(audit.cleanup_error || ""); const failure_stage = message.includes("Drive") ? "Drive cleanup" : message.includes("Storage") ? "Storage cleanup" : audit.cleanup_status === "failed" ? "External cleanup" : audit.cleanup_status === "db_deleted_external_pending" ? "Drive/Storage cleanup" : "Pending cleanup"; return [{ ...audit, bill: bill || null, failure_stage }]; }) });
     }
     if (new URL(request.url).searchParams.get("lookup") === "number") {

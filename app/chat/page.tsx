@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
+import { chatClientEnabled } from "@/lib/chatAvailability";
 
 type Conversation = { id: string; title: string | null; is_group: boolean; updated_at: string; unread_count: number };
 type Person = { id: string; email: string | null; full_name: string | null };
@@ -18,6 +19,7 @@ async function api(path: string, init?: RequestInit) {
 }
 
 export default function ChatPage() {
+  if (!chatClientEnabled()) return <main className="mx-auto max-w-3xl p-8"><h1 className="text-2xl font-semibold">Chat is unavailable</h1><p className="mt-2 text-sm text-slate-600">Chat has not been enabled for this Preview.</p></main>;
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);

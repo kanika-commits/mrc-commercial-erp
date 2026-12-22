@@ -19,6 +19,15 @@ export function parseTermsDocument(input: string, richTextHtml = ""): { clauses:
     if (boldIndexes.length) return { clauses: boldIndexes.map((start, index) => ({ heading: start.line, clause_body: lines.slice(start.index + 1, boldIndexes[index + 1]?.index ?? lines.length).join("\n").trim(), sort_order: index, status: "active" as const, uncertain: false })), uncertain: false };
   }
   if (!starts.length || starts[0].index > 1) return { clauses: [{ heading: "Pasted Terms", clause_body: text, sort_order: 0, status: "active", uncertain: true }], uncertain: true };
-  const clauses = starts.map((start, index) => { const next = starts[index + 1]?.index ?? lines.length; const heading = start.match![2].trim(); const body = lines.slice(start.index + 1, next).join("\n").trim(); return { heading, clause_body: body, sort_order: index, status: "active" as const, uncertain: !boldHeadings.size || !Array.from(boldHeadings).some((value) => value.includes(heading)) }; });
+  const clauses = starts.map((start, index) => {
+    const next = starts[index + 1]?.index ?? lines.length;
+    const label = start.match![2].trim();
+    const separator = label.indexOf(":");
+    const heading = separator >= 0 ? label.slice(0, separator).trim() : label;
+    const inlineClause = separator >= 0 ? label.slice(separator + 1).trim() : "";
+    const continuation = lines.slice(start.index + 1, next).join("\n").trim();
+    const body = [inlineClause, continuation].filter(Boolean).join("\n");
+    return { heading, clause_body: body, sort_order: index, status: "active" as const, uncertain: !boldHeadings.size || !Array.from(boldHeadings).some((value) => value.includes(heading)) };
+  });
   return { clauses, uncertain: starts.length < 2 && lines.length > 2 };
 }

@@ -152,7 +152,7 @@ export default function AdministrationPage() {
       }))
     : visibleCards;
 
-  if (loading) {
+  if (loading && !access) {
     return (
       <section className="min-h-[60vh] bg-[#f6f3f5] px-6 py-8 text-sm font-medium text-slate-500 md:px-10">
         Loading administration...

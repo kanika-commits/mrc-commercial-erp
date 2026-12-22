@@ -45,7 +45,7 @@ export async function getEmployeeSignatureBlock(
   }
   let query = admin
     .from("hr_employees")
-    .select("id, email, employee_code, employee_name, organization_id, company:companies!hr_employees_company_organization_fkey(company_name), site:sites!hr_employees_site_organization_fkey(site_name), department:hr_departments!hr_employees_department_organization_fkey(department_name), designation:hr_designations!hr_employees_designation_organization_fkey(designation_name)")
+    .select("id, email, employee_code, employee_name, organization_id, company_id, site_id, department_id, designation_id")
     .neq("status", "deleted")
     .limit(1);
 
@@ -61,6 +61,26 @@ export async function getEmployeeSignatureBlock(
   const { data: employee, error: employeeError } = await query.maybeSingle();
   if (employeeError) throw employeeError;
   if (!employee) return null;
+
+  // Do not depend on optional PostgREST relationship names here. Older MRC
+  // schemas have the same tenant-scoped foreign keys but not the relationship
+  // names emitted by the newer schema cache. Resolve each lookup explicitly.
+  const [companyResult, siteResult, departmentResult, designationResult] = await Promise.all([
+    employee.company_id
+      ? admin.from("companies").select("company_name").eq("id", employee.company_id).eq("organization_id", employee.organization_id).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+    employee.site_id
+      ? admin.from("sites").select("site_name").eq("id", employee.site_id).eq("organization_id", employee.organization_id).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+    employee.department_id
+      ? admin.from("hr_departments").select("department_name").eq("id", employee.department_id).eq("organization_id", employee.organization_id).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+    employee.designation_id
+      ? admin.from("hr_designations").select("designation_name").eq("id", employee.designation_id).eq("organization_id", employee.organization_id).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+  ]);
+  const lookupError = companyResult.error || siteResult.error || departmentResult.error || designationResult.error;
+  if (lookupError) throw lookupError;
 
   let signatureQuery = admin
     .from("employee_signature_profiles")
@@ -86,10 +106,10 @@ export async function getEmployeeSignatureBlock(
     userId: input.userId || null,
     employeeName: employee.employee_name || null,
     employeeCode: employee.employee_code || null,
-    designation: employee.designation?.designation_name || null,
-    department: employee.department?.department_name || null,
-    company: employee.company?.company_name || null,
-    site: employee.site?.site_name || null,
+    designation: designationResult.data?.designation_name || null,
+    department: departmentResult.data?.department_name || null,
+    company: companyResult.data?.company_name || null,
+    site: siteResult.data?.site_name || null,
     displayTitle: signature?.display_title || null,
     initials: signature?.initials || null,
     signatureImageUrl,

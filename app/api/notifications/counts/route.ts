@@ -130,6 +130,7 @@ export async function GET(request: Request) {
       ? { companyIds: [], siteIds: [] }
       : await loadActorAccessAssignments(admin, auth.user.id);
     const allowedWorkOrderIds = isGlobalScope(organizationScope)
+      || (assignments.companyIds.length === 0 && assignments.siteIds.length === 0)
       ? null
       : await loadAllowedWorkOrderIds(
           admin,

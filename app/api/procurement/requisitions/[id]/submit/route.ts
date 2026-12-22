@@ -4,11 +4,14 @@ import { actorFields, adminClient, applyOrganizationAccess, jsonError, REQUISITI
 import { requirePurchaseOrderPermission } from "@/lib/serverPurchaseOrderAccess";
 
 async function load(admin: any, auth: any, id: string) {
-  let query = applyOrganizationAccess(admin.from("purchase_requisitions").select("*, items:purchase_requisition_items!purchase_requisition_items_requisition_org_fk(id, required_by_date)").eq("id", id).neq("status", "deleted"), auth);
+  let query = applyOrganizationAccess(admin.from("purchase_requisitions").select("*").eq("id", id).neq("status", "deleted"), auth);
   if (!query) return null;
   const { data, error } = await query.maybeSingle();
   if (error) throw error;
   if (!data) return null;
+  const itemResult = await admin.from("purchase_requisition_items").select("id, required_by_date").eq("requisition_id", id);
+  if (itemResult.error) throw itemResult.error;
+  data.items = itemResult.data || [];
   const scope = await validateOrganizationSiteAccess(admin, auth, data.company_id, data.site_id);
   if ("error" in scope) return null;
   return data;

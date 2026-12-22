@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { useMemo } from "react";
 import { useAccessContext } from "@/components/AccessContext";
-import { can, hasEnabledModule, hasGlobalAccess } from "@/lib/accessControl";
+import { can, hasEnabledModule as hasEnabledModuleFromAccess, hasGlobalAccess } from "@/lib/accessControl";
 import { DEFAULT_MODULE_NAVIGATION } from "@/lib/defaultModuleNavigation";
 
 type ModuleRow = {
@@ -244,12 +244,11 @@ export default function ModulePage({
   const { access, moduleNavigation, loading } = useAccessContext();
   const pages = useMemo(() => {
     const permissions = access?.permissions || [];
-    // Match the sidebar: a verified Platform Owner retains global navigation
-    // visibility on a tenant hostname. Server-side tenant checks still scope
-    // every data request to the resolved organization.
     const globalAccess = hasGlobalAccess(access);
+    const hasEnabledModule = (_access: typeof access, moduleCode: string) =>
+      globalAccess || hasEnabledModuleFromAccess(_access, moduleCode) || can(permissions, moduleCode, "view");
     const effectiveNavigation =
-      (moduleNavigation.modules || []).length === 0
+      globalAccess && (moduleNavigation.groups || []).length === 0
         ? DEFAULT_MODULE_NAVIGATION
         : moduleNavigation;
 
@@ -398,7 +397,9 @@ export default function ModulePage({
     return [...settingsRows, ...additionalRows].sort((first, second) => first.sort_order - second.sort_order);
   }, [access, groupCode, moduleNavigation]);
 
-  if (loading) {
+  // Keep the authorized snapshot visible while AuthGuard revalidates in the
+  // background. Only show the blocking loader on the first access resolution.
+  if (loading && !access) {
     return <p className="text-sm text-gray-500">Loading module...</p>;
   }
 

@@ -151,9 +151,8 @@ const toneClasses = {
 export default function ModulesPage() {
   const { access, moduleNavigation, loading } = useAccessContext();
   const permissions = access?.permissions || [];
-  // Keep module landing cards aligned with the authorized sidebar for
-  // Platform Owners operating on a verified tenant hostname.
-  const globalAccess = hasGlobalAccess(access);
+  const tenantScoped = access?.tenantContext?.scope === "organization";
+  const globalAccess = hasGlobalAccess(access) && !tenantScoped;
   const effectiveNavigation =
     (moduleNavigation.modules || []).length === 0
       ? DEFAULT_MODULE_NAVIGATION
@@ -161,7 +160,7 @@ export default function ModulesPage() {
   const groups = effectiveNavigation.groups || [];
   const modules = effectiveNavigation.modules || [];
 
-  if (loading) {
+  if (loading && !access) {
     return (
       <section className="min-h-[60vh] bg-[#f6f3f5] px-6 py-8 text-sm font-medium text-slate-500 md:px-10">
         Loading modules...

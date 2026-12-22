@@ -1,9 +1,11 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { loadPermissionContext } from "@/lib/serverPermissions";
+import { chatPreviewEnabled } from "@/lib/chatAvailability";
 
 export const CHAT_PERMISSION = "chat";
 
 export async function chatContext(request: Request, action: "view" | "send") {
+  if (!chatPreviewEnabled()) return { response: Response.json({ error: "Chat is not enabled for this Preview." }, { status: 403 }) } as const;
   const context = await loadPermissionContext(request);
   if ("response" in context) return context;
   const organizationId = context.tenantContext?.scope === "organization" ? context.tenantContext.organizationId : null;
