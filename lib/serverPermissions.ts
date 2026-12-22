@@ -45,7 +45,23 @@ function hasEffectiveModuleEntitlement(
   context: Pick<ServerPermissionContext, "permissions" | "tenantContext">,
   moduleCodes: string[],
 ) {
-  const configured = moduleCodes.some((code) => context.tenantContext?.enabledModules.includes(code));
+  const parentCodes: Record<string, string[]> = {
+    invoices: ["accounts", "commercial"],
+    itc_claims: ["accounts", "commercial"],
+    payments: ["accounts", "commercial"],
+    debit_notes: ["accounts", "commercial"],
+    credit_notes: ["accounts", "commercial"],
+    ra_bills: ["accounts", "commercial"],
+    ra_approval: ["accounts", "commercial"],
+    work_orders: ["purchase"],
+    wo_approval: ["purchase"],
+    procurement_purchase_queue: ["purchase"],
+    procurement_purchase_orders: ["purchase"],
+    purchase_requisitions: ["purchase"],
+    purchase_requisition_approval: ["purchase"],
+  };
+  const enabledModules = context.tenantContext?.enabledModules || [];
+  const configured = moduleCodes.some((code) => enabledModules.includes(code) || (parentCodes[code] || []).some((parent) => enabledModules.includes(parent)));
   if (configured) return true;
   if (!legacyEntitlementCompatibilityEnabled()) return false;
   return moduleCodes.some((code) =>
