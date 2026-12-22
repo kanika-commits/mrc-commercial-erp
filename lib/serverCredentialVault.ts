@@ -6,7 +6,7 @@ export type GoogleOAuthCredential = {
 
 export type ServerCredentialVault = {
   storeGoogleOAuthCredential(input: { organizationId: string; actorUserId: string; credential: GoogleOAuthCredential; diagnosticCorrelationId?: string }): Promise<{ reference: string }>;
-  storeGoogleOAuthCredentialForInvitation(input: { invitationId: string; googleEmail: string; credential: GoogleOAuthCredential }): Promise<{ reference: string }>;
+  storeGoogleOAuthCredentialForInvitation(input: { invitationId: string; googleEmail: string; credential: GoogleOAuthCredential; attemptHash: string }): Promise<{ reference: string }>;
   loadGoogleOAuthCredential(reference: string, organizationId: string): Promise<GoogleOAuthCredential>;
   updateGoogleOAuthCredential(reference: string, organizationId: string, credential: GoogleOAuthCredential): Promise<void>;
   revoke(reference: string, organizationId: string): Promise<void>;
@@ -87,9 +87,9 @@ function createSupabaseVaultAdapter(): ServerCredentialVault {
       if (error) throw new Error("The organization OAuth credential could not be loaded from Vault.");
       return readCredential(data);
     },
-    async storeGoogleOAuthCredentialForInvitation({ invitationId, googleEmail, credential }) {
+    async storeGoogleOAuthCredentialForInvitation({ invitationId, googleEmail, credential, attemptHash }) {
       requireVaultRpcEnabled();
-      const { data, error } = await vaultClient().rpc("store_organization_google_oauth_credential_for_invitation", { p_invitation_id: invitationId, p_google_email: googleEmail, p_credential: credential });
+      const { data, error } = await vaultClient().rpc("store_organization_google_oauth_credential_for_invitation", { p_invitation_id: invitationId, p_google_email: googleEmail, p_credential: credential, p_attempt_hash: attemptHash });
       if (error) throw new Error("The invited organization OAuth credential could not be stored in Vault.");
       if (typeof data !== "string" || !data) throw new Error("Vault did not return an opaque secret reference.");
       return { reference: data };
