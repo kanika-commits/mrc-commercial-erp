@@ -12,6 +12,11 @@ function integrationReadiness() {
   return { oauthConfigured, vaultEnabled, serverCredentialsConfigured, integrationAvailable: oauthConfigured && vaultEnabled && serverCredentialsConfigured };
 }
 
+function isMissingStorageTable(error: any) {
+  const message = String(error?.message || "");
+  return error?.code === "42P01" || /organization_storage_configurations.*(does not exist|schema cache)/i.test(message);
+}
+
 function publicConfig(config: any, id: string) {
   if (!config) return { organizationId: id, configured: false, verificationStatus: null };
   return {
@@ -45,9 +50,9 @@ export async function GET(request: Request) {
       const result = await admin.from("organizations").select("id,name,status").eq("status", "active").order("name", { ascending: true });
       if (result.error) throw result.error;
       const configs = await admin.from("organization_storage_configurations").select("organization_id,provider,drive_root_id,drive_destination_ids,secret_ref,verification_status,verification_error,verified_at,updated_at");
-      if (configs.error) throw configs.error;
+      if (configs.error && !isMissingStorageTable(configs.error)) throw configs.error;
       const configByOrganization = new Map((configs.data || []).map((config: any) => [config.organization_id, config]));
-      return NextResponse.json({ readiness: integrationReadiness(), organizations: (result.data || []).map((organization: any) => ({ id: organization.id, name: organization.name, status: organization.status, storage: publicConfig(configByOrganization.get(organization.id) || null, organization.id) })) });
+      return NextResponse.json({ readiness: { ...integrationReadiness(), storageSchemaAvailable: !configs.error }, organizations: (result.data || []).map((organization: any) => ({ id: organization.id, name: organization.name, status: organization.status, storage: publicConfig(configByOrganization.get(organization.id) || null, organization.id) })) });
     }
     const selected = await selectedOrganization(admin, requestedId);
     if ("response" in selected) return selected.response;
