@@ -78,17 +78,18 @@ export function trustedRequestHost(request: Request) {
   // headers are deliberately ignored so an otherwise valid direct request is
   // not rejected and cannot be redirected across tenants by caller input.
   const requestHost = normalizeTrustedHost(request.headers.get("host"));
-  const previewHost = process.env.SITEQUBE_PREVIEW_HOSTNAME
-    ? normalizeTrustedHost(process.env.SITEQUBE_PREVIEW_HOSTNAME)
-    : null;
   const previewTenantHost = process.env.SITEQUBE_PREVIEW_TENANT_HOSTNAME
     ? normalizeTrustedHost(process.env.SITEQUBE_PREVIEW_TENANT_HOSTNAME)
     : null;
+  const previewBranch = process.env.SITEQUBE_PREVIEW_BRANCH || "codex/siteqube-verified-release";
+  const vercelHosts = [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL]
+    .filter(Boolean)
+    .map((host) => normalizeTrustedHost(host));
   if (
     process.env.VERCEL_ENV === "preview" &&
-    previewHost &&
     previewTenantHost &&
-    requestHost === previewHost
+    process.env.VERCEL_GIT_COMMIT_REF === previewBranch &&
+    vercelHosts.includes(requestHost)
   ) {
     return previewTenantHost;
   }
