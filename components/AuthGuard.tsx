@@ -348,8 +348,9 @@ function hasRouteAccess(
   // module entitlement remains mandatory, so this does not broaden tenant
   // scope or grant access to disabled modules.
   return globalAccess || (
-    access.roleCodes.includes("super_admin") ||
-    can(access.permissions, matchedModule.module_code, actionForPath(pathname))
+    hasEnabledModule(access, matchedModule.module_code) &&
+    (access.roleCodes.includes("super_admin") ||
+      can(access.permissions, matchedModule.module_code, actionForPath(pathname)))
   );
 }
 
