@@ -168,10 +168,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   const permissions = access?.permissions || [];
   const tenantScoped = access?.tenantContext?.scope === "organization";
-  // Match the working MRC application: a verified Platform Owner retains
-  // global UI visibility on a tenant hostname. Server-side requests still use
-  // the resolved tenant context and keep organization filters in place.
-  const globalAccess = hasGlobalAccess(access);
+  // A selected organization is always tenant-scoped in the UI. Platform
+  // Owner/control-plane access must not make unrelated modules or submenus
+  // visible when the organization has not enabled them.
+  const globalAccess = hasGlobalAccess(access) && !tenantScoped;
   const controlPlaneAccess = access?.canAccessControlPlane === true;
   const effectiveNavigation =
     (moduleNavigation.modules || []).length === 0

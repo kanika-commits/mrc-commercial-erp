@@ -244,7 +244,7 @@ export default function ModulePage({
   const { access, moduleNavigation, loading } = useAccessContext();
   const pages = useMemo(() => {
     const permissions = access?.permissions || [];
-    const globalAccess = hasGlobalAccess(access);
+    const globalAccess = hasGlobalAccess(access) && access?.tenantContext?.scope !== "organization";
     const hasEnabledModule = (_access: typeof access, moduleCode: string) =>
       globalAccess || hasEnabledModuleFromAccess(_access, moduleCode) || can(permissions, moduleCode, "view");
     const effectiveNavigation =

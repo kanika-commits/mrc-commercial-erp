@@ -47,7 +47,9 @@ assert(exists("lib/reports/reportCatalog.ts"), "the report catalogue must be ret
 assert(exists("lib/reports/workOrderDataset.ts"), "the Work Order report dataset contract must be retained");
 
 assert.match(authGuard, /pathname === "\/reports" \|\| pathname\.startsWith\("\/reports\/"\) \|\| pathname === "\/modules\/reports"/);
-assert.match(authGuard, /can\(access\.permissions, "reports", "view"\)/);
+assert.match(authGuard, /hasEnabledModule/);
+assert.match(authGuard, /canViewModule\(access, "reports"\)/);
+assert.match(authGuard, /hasGlobalAccess\(access\) && access\.tenantContext\?\.scope !== "organization"/);
 assert.match(visibility, /visible_group: "Reports"/);
 assert.match(visibility, /visible_actions: \["view"\]/);
 
