@@ -1,6 +1,7 @@
 import { supabase } from "@/lib/supabase";
 import type { User } from "@supabase/supabase-js";
 import { ACCOUNT_INACTIVE_CODE } from "@/lib/accountStatus";
+import { hasModuleEntitlement } from "@/lib/moduleEntitlements";
 
 export type UserPermission = {
   module_code: string;
@@ -140,24 +141,13 @@ export function isPlatformOwnerControlPlaneModule(moduleCode: string) {
 
 export function hasEnabledModule(access: CurrentUserAccess | null | undefined, moduleCode: string) {
   const enabledModules = Array.isArray(access?.enabledModules) ? access.enabledModules : [];
-  const parentCodes: Record<string, string[]> = {
-    invoices: ["accounts", "commercial"],
-    itc_claims: ["accounts", "commercial"],
-    payments: ["accounts", "commercial"],
-    work_orders: ["purchase"],
-    wo_approval: ["purchase"],
-    procurement_purchase_queue: ["purchase"],
-    procurement_purchase_orders: ["purchase"],
-    purchase_requisitions: ["purchase"],
-    purchase_requisition_approval: ["purchase"],
-  };
   return Boolean(
     access &&
       (moduleCode === "settings_password" ||
         (access.canAccessControlPlane === true &&
           isPlatformOwnerControlPlaneModule(moduleCode)) ||
         enabledModules.includes(moduleCode) ||
-        (parentCodes[moduleCode] || []).some((parent) => enabledModules.includes(parent))),
+        hasModuleEntitlement(enabledModules, moduleCode)),
   );
 }
 
