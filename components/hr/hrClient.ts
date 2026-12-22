@@ -3,13 +3,22 @@
 import { supabase } from "@/lib/supabase";
 
 export async function getAccessToken() {
+  const startedAt = Date.now();
+  if (process.env.NODE_ENV === "development") console.debug("[dev-auth] getSession:start");
+  const sessionResult = await Promise.race([
+    supabase.auth.getSession(),
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Authentication session lookup timed out. Please retry.")), 15_000)),
+  ]);
   const {
     data: { session },
-  } = await supabase.auth.getSession();
+  } = sessionResult;
 
   if (!session?.access_token) {
+    if (process.env.NODE_ENV === "development") console.warn("[dev-auth] getSession:no-session", { ms: Date.now() - startedAt });
     throw new Error("Your session expired. Please log in again.");
   }
+
+  if (process.env.NODE_ENV === "development") console.debug("[dev-auth] getSession:success", { ms: Date.now() - startedAt, userId: session.user?.id || null });
 
   return session.access_token;
 }

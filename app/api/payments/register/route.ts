@@ -178,6 +178,7 @@ function applyPaymentFilters(
   query: any,
   filters: {
     companyIds: string[];
+    siteIds: string[];
     scopedWorkOrderIds: string[] | null;
     search: string;
     searchWorkOrderIds: string[] | null;
@@ -202,6 +203,9 @@ function applyPaymentFilters(
     }
   } else if (filters.companyIds.length > 0) {
     next = next.in("company_id", filters.companyIds);
+  }
+  if (filters.siteIds.length > 0) {
+    next = next.in("site_id", filters.siteIds);
   }
 
   if (filters.search) {
@@ -339,10 +343,8 @@ export async function GET(request: Request) {
     const assignments = isGlobalScope(organizationScope)
       ? { companyIds: [], siteIds: [] }
       : await loadActorAssignments(admin, auth.user.id);
-    const [scopedWorkOrderIds, searchMatches] = await Promise.all([
-      loadScopedWorkOrderIds(admin, organizationScope, assignments),
-      loadSearchMatches(admin, organizationScope, assignments, search),
-    ]);
+    const searchMatches = await loadSearchMatches(admin, organizationScope, assignments, search);
+    const scopedWorkOrderIds = search ? await loadScopedWorkOrderIds(admin, organizationScope, assignments) : null;
 
     let query = selectPaymentRows(admin, organizationScope);
 
@@ -352,6 +354,7 @@ export async function GET(request: Request) {
 
     query = applyPaymentFilters(query, {
       companyIds: assignments.companyIds,
+      siteIds: assignments.siteIds,
       scopedWorkOrderIds,
       search,
       searchWorkOrderIds: searchMatches.workOrderIds,

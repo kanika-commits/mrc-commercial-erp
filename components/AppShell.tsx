@@ -30,9 +30,10 @@ import {
   NotificationCountsProvider,
   type NotificationCounts,
 } from "@/components/NotificationCountsContext";
-import { can, hasEnabledModule, hasGlobalAccess, isPlatformOwnerControlPlaneModule } from "@/lib/accessControl";
+import { can, canExplicitChat, hasEnabledModule, hasGlobalAccess, isPlatformOwnerControlPlaneModule } from "@/lib/accessControl";
 import { CUSTOMER_HR_NAVIGATION, PLATFORM_OWNER_DESTINATIONS } from "@/lib/navigationRegistry";
 import { recordClientAuditEvent } from "@/lib/clientAudit";
+import { chatClientEnabled } from "@/lib/chatAvailability";
 import { DEFAULT_MODULE_NAVIGATION } from "@/lib/defaultModuleNavigation";
 import {
   isLabourRouteAllowedForAttendanceSystem,
@@ -167,7 +168,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   const permissions = access?.permissions || [];
   const tenantScoped = access?.tenantContext?.scope === "organization";
-  const globalAccess = hasGlobalAccess(access) && !tenantScoped;
+  // Match the working MRC application: a verified Platform Owner retains
+  // global UI visibility on a tenant hostname. Server-side requests still use
+  // the resolved tenant context and keep organization filters in place.
+  const globalAccess = hasGlobalAccess(access);
   const controlPlaneAccess = access?.canAccessControlPlane === true;
   const effectiveNavigation =
     (moduleNavigation.modules || []).length === 0
@@ -189,8 +193,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   const canViewModule = useCallback(
     (moduleCode: string) =>
-      (moduleCode === "settings_password" || hasEnabledModule(access, moduleCode)) &&
-      (moduleCode === "settings_password" || ((globalAccess || controlPlaneAccess) && isPlatformOwnerControlPlaneModule(moduleCode)) || can(permissions, moduleCode, "view")),
+      moduleCode === "chat"
+        ? chatClientEnabled() && canExplicitChat(permissions, "view")
+        : globalAccess || (
+        (moduleCode === "settings_password" || hasEnabledModule(access, moduleCode)) &&
+        (moduleCode === "settings_password" || (controlPlaneAccess && isPlatformOwnerControlPlaneModule(moduleCode)) || can(permissions, moduleCode, "view"))
+      ),
     [access, controlPlaneAccess, globalAccess, permissions],
   );
 
@@ -214,8 +222,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   );
   const navActionLeaf = useCallback(
     (label: string, moduleCode: string, actionCode: string, href: string): SidebarLeaf | null => {
-      if (moduleCode !== "settings_password" && !hasEnabledModule(access, moduleCode)) return null;
-      if (moduleCode !== "settings_password" && !can(permissions, moduleCode, actionCode)) return null;
+      if (moduleCode === "chat") {
+        if (!chatClientEnabled() || !canExplicitChat(permissions, actionCode)) return null;
+      } else {
+        if (!globalAccess && moduleCode !== "settings_password" && !hasEnabledModule(access, moduleCode)) return null;
+        if (!globalAccess && moduleCode !== "settings_password" && !can(permissions, moduleCode, actionCode)) return null;
+      }
       if (!isLabourRouteAllowedForAttendanceSystem(moduleCode, labourWorkflow)) return null;
       return { type: "leaf", label, moduleCode, href };
     },
@@ -292,12 +304,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         "Human Resources",
         [
           ...CUSTOMER_HR_NAVIGATION
-            .filter((card) => ["hr_employees", "reimbursements", "hr_attendance", "hr_attendance_register", "hr_attendance_approval", "hr_salary"].includes(card.moduleCode))
+            .filter((card) => ["hr_employees", "reimbursements", "hr_attendance", "hr_attendance_register", "hr_attendance_approval"].includes(card.moduleCode))
             .map((card) => navLeaf(card.title, card.moduleCode, card.href)),
           nested("hr-muster", "Muster", [
             canViewAnyMusterModule() && showLabourWorkspace ? { type: "leaf", label: "Attendance Workspace", moduleCode: "labour_workspace", href: "/labour" } : null,
             ...CUSTOMER_HR_NAVIGATION
-              .filter((card) => ["labour_workers", "labour_attendance", "labour_daily_submission"].includes(card.moduleCode))
+              .filter((card) => ["labour_workers", "labour_attendance", "labour_site_in", "labour_engineer_daily", "labour_daily_submission"].includes(card.moduleCode))
               .map((card) => navLeaf(card.title, card.moduleCode, card.href)),
           ]),
         ],
@@ -323,8 +335,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         "Accounts / Finance",
         [
           navLeaf("Invoices", "invoices", "/invoices"),
-          navLeaf("Payments", "payments", "/payments"),
           navLeaf("ITC Review", "itc_claims", "/invoices/itc"),
+          navLeaf("Payments", "payments", "/payments"),
         ],
         "/modules/accounts",
         Building2,
@@ -352,6 +364,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         navLeaf("Companies", "companies", "/companies"),
         navLeaf("Vendors", "vendors", "/vendors"),
         navLeaf("Sites", "sites", "/sites"),
+        navLeaf("Departments", "hr_departments", "/hr/departments"),
+        navLeaf("Designations", "hr_designations", "/hr/designations"),
         navLeaf("Labour Categories", "labour_trades", "/labour/trades"),
         navLeaf("Item / Material Master", "procurement_items", "/settings/items"),
         navLeaf("Work Order Item Master", "procurement_items", "/work-orders/item-masters"),
@@ -364,6 +378,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         navLeaf("Letterhead Master", "procurement_letterhead_master", "/settings/purchase-order-masters/letterheads"),
       ]),
       nested("settings-policies", "Policies", [
+        navLeaf("Employee Attendance Policy", "hr_employee_attendance_policy", "/settings/policies/employee-attendance"),
         navLeaf("Labour Attendance Policy", "labour_muster_configuration", "/labour/configuration"),
         navLeaf("Indent Approval Policy", "purchase_requisition_approval_configuration", "/purchase/requisitions/configuration"),
       ]),
@@ -611,15 +626,19 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
 
   useEffect(() => {
-    if (!user || notificationsStartedRef.current) return;
-
-    notificationsStartedRef.current = true;
+    if (!user || accessLoading) return;
     const timer = window.setTimeout(() => {
       loadNotificationCounts();
     }, 0);
+    const interval = window.setInterval(() => {
+      loadNotificationCounts();
+    }, 5000);
 
-    return () => window.clearTimeout(timer);
-  }, [loadNotificationCounts, user]);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(interval);
+    };
+  }, [accessLoading, loadNotificationCounts, user]);
 
   useEffect(() => {
     setMobileSidebarOpen(false);

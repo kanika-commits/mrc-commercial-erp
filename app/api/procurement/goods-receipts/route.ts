@@ -2,11 +2,12 @@ import { NextResponse } from "next/server";
 import { adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError, actorName, text } from "@/lib/serverProcurementAccess";
 import { requirePurchaseOrderPermission } from "@/lib/serverPurchaseOrderAccess";
 import { effectiveRevisionIds } from "@/lib/procurement/poRevisionEffective";
-import { loadFamilyReceiptTotals, remainingQuantity } from "@/lib/procurement/poRevisionRuntime";
+import { loadFamilyReceiptTotals } from "@/lib/procurement/poRevisionRuntime";
 import { trackDisposableProcurementRecord } from "@/lib/disposableProcurementCleanup.server";
 import { classifyGoodsReceiptStatus } from "@/lib/procurement/goodsReceiptStatus";
 
 const MODULE = "procurement_goods_receipts";
+const PO_ID_BATCH_SIZE = 100;
 function actor(user: any) { return { id: user.id, name: actorName(user), email: user.email || null }; }
 
 export async function GET(request: Request) {
@@ -18,31 +19,48 @@ export async function GET(request: Request) {
     query = query && applyCompanySiteAccess(query, access);
     const { data: grns, error } = query ? await query : { data: [], error: null };
     if (error) throw error;
-    let poQuery: any = applyOrganizationAccess(admin.from("procurement_purchase_orders").select("id,po_number,po_date,organization_id,company_id,site_id,total_amount,vendor_name_snapshot,revision_family_id,revision_no,superseded_by_revision_id,created_at,company:companies!procurement_purchase_orders_company_id_fkey(id,company_name),site:sites(id,site_name),items:procurement_purchase_order_items!procurement_po_items_purchase_order_org_fk(*)").in("status", ["approved", "issued"]).order("po_date", { ascending: false }), access);
+    let poQuery: any = applyOrganizationAccess(admin.from("procurement_purchase_orders").select("id,po_number,po_date,organization_id,company_id,site_id,total_amount,vendor_name_snapshot,revision_family_id,revision_no,superseded_by_revision_id,created_at,company:companies!procurement_purchase_orders_company_id_fkey(id,company_name),site:sites(id,site_name)").in("status", ["approved", "issued"]).order("po_date", { ascending: false }), access);
     poQuery = poQuery && applyCompanySiteAccess(poQuery, access);
     const { data: purchaseOrders, error: poError } = poQuery ? await poQuery : { data: [], error: null };
     if (poError) throw poError;
-    const effectiveIds = effectiveRevisionIds(purchaseOrders || []);
-    const enrichedOrders = await Promise.all((purchaseOrders || []).filter((order: any) => effectiveIds.has(order.id)).map(async (order: any) => {
-      const orderGrns = (grns || []).filter((grn: any) => grn.purchase_order_id === order.id);
-      const lineage = await loadFamilyReceiptTotals(admin, order);
-      const draftCount = orderGrns.filter((grn: any) => grn.status === "draft").length;
-      const { data: finalized, error: finalizedError } = await admin.from("procurement_goods_receipts").select("id").eq("organization_id", order.organization_id).eq("company_id", order.company_id).eq("site_id", order.site_id).eq("purchase_order_id", order.id).eq("status", "finalized");
-      if (finalizedError) throw finalizedError;
-      const totalsByItem = new Map<string, { received: number; accepted: number; rejected: number; hold: number }>();
-      const receiptIds = (finalized || []).map((receipt: any) => receipt.id);
-      if (receiptIds.length) {
-        const { data: acceptedRows, error: acceptedError } = await admin.from("procurement_goods_receipt_items").select("purchase_order_item_id,received_quantity,accepted_quantity,rejected_quantity,hold_quantity").in("grn_id", receiptIds);
-        if (acceptedError) throw acceptedError;
-        for (const row of acceptedRows || []) {
-          const current = totalsByItem.get(row.purchase_order_item_id) || { received: 0, accepted: 0, rejected: 0, hold: 0 };
-          totalsByItem.set(row.purchase_order_item_id, { received: current.received + Number(row.received_quantity || 0), accepted: current.accepted + Number(row.accepted_quantity || 0), rejected: current.rejected + Number(row.rejected_quantity || 0), hold: current.hold + Number(row.hold_quantity || 0) });
-        }
+    const poIds = (purchaseOrders || []).map((row: any) => row.id).filter(Boolean);
+    const poIdBatches = Array.from({ length: Math.ceil(poIds.length / PO_ID_BATCH_SIZE) }, (_, index) => poIds.slice(index * PO_ID_BATCH_SIZE, (index + 1) * PO_ID_BATCH_SIZE));
+    const itemResults = await Promise.all(poIdBatches.map((batch) => admin.from("procurement_purchase_order_items").select("*").in("purchase_order_id", batch)));
+    const itemError = itemResults.find((result) => result.error)?.error;
+    if (itemError) throw itemError;
+    const itemsByPo = new Map<string, any[]>();
+    const allItems = itemResults.flatMap((result) => result.data || []);
+    for (const item of allItems) itemsByPo.set(String(item.purchase_order_id), [...(itemsByPo.get(String(item.purchase_order_id)) || []), item]);
+    for (const order of purchaseOrders || []) order.items = itemsByPo.get(String(order.id)) || [];
+    const effectiveIds = effectiveRevisionIds((purchaseOrders || []) as any[]);
+    const finalizedIds = (grns || []).filter((grn: any) => grn.status === "finalized").map((grn: any) => grn.id);
+    const receiptItemResults = await Promise.all(Array.from({ length: Math.ceil(finalizedIds.length / PO_ID_BATCH_SIZE) }, (_, index) => finalizedIds.slice(index * PO_ID_BATCH_SIZE, (index + 1) * PO_ID_BATCH_SIZE)).filter((batch) => batch.length).map((batch) => admin.from("procurement_goods_receipt_items").select("grn_id,purchase_order_item_id,received_quantity,accepted_quantity,rejected_quantity,hold_quantity").in("grn_id", batch)));
+    const receiptItemError = receiptItemResults.find((result) => result.error)?.error;
+    if (receiptItemError) throw receiptItemError;
+    const receiptItems = receiptItemResults.flatMap((result) => result.data || []);
+    const totalsByItem = new Map<string, { received: number; accepted: number; rejected: number; hold: number }>();
+    for (const row of receiptItems) {
+      const current = totalsByItem.get(row.purchase_order_item_id) || { received: 0, accepted: 0, rejected: 0, hold: 0 };
+      totalsByItem.set(row.purchase_order_item_id, { received: current.received + Number(row.received_quantity || 0), accepted: current.accepted + Number(row.accepted_quantity || 0), rejected: current.rejected + Number(row.rejected_quantity || 0), hold: current.hold + Number(row.hold_quantity || 0) });
+    }
+    const orderById = new Map<string, any>((purchaseOrders || []).map((order: any) => [String(order.id), order]));
+    const acceptedByLineage = new Map<string, number>();
+    for (const row of receiptItems) {
+      const item = allItems.find((candidate: any) => candidate.id === row.purchase_order_item_id);
+      const order = item ? orderById.get(String(item.purchase_order_id)) : null;
+      if (item && order && item.revision_line_key) {
+        const key = `${order.revision_family_id || order.id}:${item.revision_line_key}`;
+        acceptedByLineage.set(key, (acceptedByLineage.get(key) || 0) + Number(row.accepted_quantity || 0));
       }
-      const items = (order.items || []).map((item: any) => { const accepted = Number(lineage.received.get(`${order.revision_family_id || order.id}:${item.revision_line_key || item.id}`) || 0); const totals = totalsByItem.get(item.id) || { received: accepted, accepted, rejected: 0, hold: 0 }; return { ...item, previously_accepted_quantity: accepted, finalized_received_quantity: totals.received, finalized_accepted_quantity: accepted, finalized_rejected_quantity: totals.rejected, finalized_hold_quantity: totals.hold, remaining_quantity: remainingQuantity(lineage.orders, item, lineage.received), received_quantity: 0, accepted_quantity: 0, rejected_quantity: 0, hold_quantity: 0, rejection_reason: "", remarks: "" }; });
+    }
+    const enrichedOrders = (purchaseOrders || []).filter((order: any) => effectiveIds.has(order.id)).map((order: any) => {
+      const orderGrns = (grns || []).filter((grn: any) => grn.purchase_order_id === order.id);
+      const draftCount = orderGrns.filter((grn: any) => grn.status === "draft").length;
+      const receiptIds = orderGrns.filter((grn: any) => grn.status === "finalized").map((grn: any) => grn.id);
+      const items = (order.items || []).map((item: any) => { const accepted = Number(acceptedByLineage.get(`${order.revision_family_id || order.id}:${item.revision_line_key || item.id}`) || totalsByItem.get(item.id)?.accepted || 0); const itemTotals = totalsByItem.get(item.id) || { received: accepted, accepted, rejected: 0, hold: 0 }; return { ...item, previously_accepted_quantity: accepted, finalized_received_quantity: itemTotals.received, finalized_accepted_quantity: accepted, finalized_rejected_quantity: itemTotals.rejected, finalized_hold_quantity: itemTotals.hold, remaining_quantity: Math.max(Number(item.quantity || 0) - accepted, 0), received_quantity: 0, accepted_quantity: 0, rejected_quantity: 0, hold_quantity: 0, rejection_reason: "", remarks: "" }; });
       const totals = items.reduce((sum: any, item: any) => ({ po_quantity: sum.po_quantity + Number(item.quantity || 0), received: sum.received + Number(item.finalized_received_quantity || 0), accepted: sum.accepted + Number(item.finalized_accepted_quantity || 0), rejected: sum.rejected + Number(item.finalized_rejected_quantity || 0), hold: sum.hold + Number(item.finalized_hold_quantity || 0), remaining: sum.remaining + Number(item.remaining_quantity || 0) }), { po_quantity: 0, received: 0, accepted: 0, rejected: 0, hold: 0, remaining: 0 });
       return { ...order, items, receipt_count: orderGrns.length, finalized_receipt_count: receiptIds.length, draft_receipt_count: draftCount, totals, receipt_status: classifyGoodsReceiptStatus(items, draftCount), draft_exists: draftCount > 0, grns: orderGrns };
-    }));
+    });
     const receipt_register = enrichedOrders;
     return NextResponse.json({ grns: grns || [], purchase_orders: enrichedOrders, receipt_register });
   } catch (error: any) { return jsonError(error.message || "Failed to load Purchase Order Tracking.", 500); }
@@ -54,12 +72,15 @@ export async function POST(request: Request) {
     if ("response" in access) return access.response;
     const body = await request.json().catch(() => ({}));
     const admin = adminClient();
-    let poQuery: any = applyOrganizationAccess(admin.from("procurement_purchase_orders").select("*, items:procurement_purchase_order_items!procurement_po_items_purchase_order_org_fk(*)").eq("id", text(body.purchase_order_id)).in("status", ["approved", "issued"]), access);
+    let poQuery: any = applyOrganizationAccess(admin.from("procurement_purchase_orders").select("*").eq("id", text(body.purchase_order_id)).in("status", ["approved", "issued"]), access);
     poQuery = poQuery && applyCompanySiteAccess(poQuery, access);
     if (!poQuery) return jsonError("Purchase Order is outside your access scope.", 403);
     const { data: po, error: poError } = await poQuery.maybeSingle();
     if (poError) throw poError;
     if (!po) return jsonError("Only an approved Purchase Order can create a GRN.", 400);
+    const poItems = await admin.from("procurement_purchase_order_items").select("*").eq("purchase_order_id", po.id);
+    if (poItems.error) throw poItems.error;
+    po.items = poItems.data || [];
     const lineage = await loadFamilyReceiptTotals(admin, po);
     if (po.revision_family_id) {
       const family = await admin.from("procurement_purchase_orders").select("id,revision_family_id,revision_no,status,superseded_by_revision_id,created_at").eq("organization_id", po.organization_id).eq("revision_family_id", po.revision_family_id).in("status", ["approved", "issued"]);

@@ -17,7 +17,7 @@ export async function GET(request: Request) {
     const auth = await requirePurchaseOrderAny(request, [{ moduleCode: QUEUE, actionCode: "view" }]);
     if ("response" in auth) return auth.response;
     const admin = adminClient();
-    let query: any = applyOrganizationAccess(admin.from("purchase_requisitions").select("id,requisition_number,requisition_date,organization_id,company_id,site_id,requested_by_name,priority,purchase_pending_at,purchase_taken_up_at,company:companies(company_name),site:sites(site_name),items:purchase_requisition_items!purchase_requisition_items_requisition_org_fk(line_key,item_code_snapshot,item_name_snapshot,quantity,sort_order)" ).in("procurement_flow", ["billing_engineer", "standard"]).neq("status", "deleted").order("created_at", { ascending: true }), auth);
+    let query: any = applyOrganizationAccess(admin.from("purchase_requisitions").select("id,requisition_number,requisition_date,organization_id,company_id,site_id,requested_by_name,priority,purchase_pending_at,purchase_taken_up_at,company:companies(company_name),site:sites(site_name)" ).in("procurement_flow", ["billing_engineer", "standard"]).neq("status", "deleted").order("created_at", { ascending: true }), auth);
     query = query && applyCompanySiteAccess(query, auth);
     if (!query) return NextResponse.json({ requisitions: [] });
     const { data, error } = await query;
@@ -25,9 +25,14 @@ export async function GET(request: Request) {
     const rows = data || [];
     if (!rows.length) return NextResponse.json({ requisitions: [] });
     const requisitionIds = rows.map((row: any) => row.id);
+    const itemResult = await admin.from("purchase_requisition_items").select("*").in("requisition_id", requisitionIds);
+    if (itemResult.error) throw itemResult.error;
+    const itemsById = new Map<string, any[]>();
+    for (const item of itemResult.data || []) itemsById.set(String(item.requisition_id), [...(itemsById.get(String(item.requisition_id)) || []), item]);
+    for (const row of rows) row.items = itemsById.get(String(row.id)) || [];
     const [lineStateResult, orderedResult] = await Promise.all([
       admin.from("purchase_requisition_line_approval_state").select("requisition_id,requisition_item_line_key,approval_status,current_approval_layer").in("requisition_id", requisitionIds),
-      admin.from("procurement_purchase_order_items").select("source_requisition_id,source_requisition_line_key,quantity,purchase_order:procurement_purchase_orders!procurement_po_items_purchase_order_org_fk!inner(organization_id,status)").eq("purchase_order.organization_id", auth.tenantContext?.organizationId || "").in("source_requisition_id", requisitionIds),
+      admin.from("procurement_purchase_order_items").select("source_requisition_id,source_requisition_line_key,quantity,purchase_order:procurement_purchase_orders!inner(id,organization_id,status)").eq("purchase_order.organization_id", auth.tenantContext?.organizationId || "").in("source_requisition_id", requisitionIds),
     ]);
     for (const result of [lineStateResult, orderedResult]) if (result.error) throw result.error;
     const quantitiesByLine = new Map<string, any>();

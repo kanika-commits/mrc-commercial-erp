@@ -18,8 +18,8 @@ import {
 
 const primaryModules = CUSTOMER_HR_NAVIGATION;
 
-const directHrModuleCodes = new Set(["hr_employees", "reimbursements", "hr_attendance", "hr_attendance_register", "hr_attendance_approval", "hr_salary"]);
-const musterModuleCodes = new Set(["labour_workspace", "labour_workers", "labour_attendance", "labour_daily_submission"]);
+const directHrModuleCodes = new Set(["hr_employees", "reimbursements", "hr_attendance", "hr_attendance_register", "hr_attendance_approval"]);
+const musterModuleCodes = new Set(["labour_workspace", "labour_workers", "labour_attendance", "labour_site_in", "labour_engineer_daily", "labour_daily_submission"]);
 
 export default function HrLauncherPage() {
   const { access, loading } = useAccessContext();
@@ -42,7 +42,8 @@ export default function HrLauncherPage() {
         (hasEnabledModule(access, "labour_daily_submission") && can(permissions, "labour_daily_submission", "view")) ||
         (hasEnabledModule(access, "labour_muster_configuration") && can(permissions, "labour_muster_configuration", "view")));
     }
-    if (!global && !hasEnabledModule(access, card.moduleCode)) return false;
+    const entitled = global || hasEnabledModule(access, card.moduleCode) || can(permissions, card.moduleCode, "view") || can(permissions, card.moduleCode, "add") || can(permissions, card.moduleCode, "edit");
+    if (!entitled) return false;
     if (card.moduleCode === "labour_daily_submission" && !global && !can(permissions, "labour_daily_submission", "view")) return false;
     if (card.moduleCode !== "labour_daily_submission" && !global && !can(permissions, card.moduleCode, "view")) return false;
     // Keep the authorized Attendance entry visible even before a site has a
@@ -54,7 +55,7 @@ export default function HrLauncherPage() {
   const directHrModules = visiblePrimaryModules.filter((card) => directHrModuleCodes.has(card.moduleCode));
   const musterModules = visiblePrimaryModules.filter((card) => musterModuleCodes.has(card.moduleCode));
 
-  if (loading) return <p className="text-sm text-gray-500">Loading module...</p>;
+  if (loading && !access) return <p className="text-sm text-gray-500">Loading module...</p>;
 
   return (
     <section className="space-y-5">

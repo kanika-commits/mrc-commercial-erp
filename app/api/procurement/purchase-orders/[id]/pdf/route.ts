@@ -93,6 +93,13 @@ async function appendPackage(poPdf: Buffer, row: any, admin: any) {
   return Buffer.from(await output.save());
 }
 
+async function attachEmployeeCompany(admin: any, organizationId: string, employee: any) {
+  if (!employee?.company_id) return employee;
+  const company = await admin.from("companies").select("company_name").eq("id", employee.company_id).eq("organization_id", organizationId).maybeSingle();
+  if (company.error) throw company.error;
+  return { ...employee, company: company.data || null };
+}
+
 async function watermarkDraftPackage(pdfBytes: Buffer) {
   const pdf = await PDFDocument.load(pdfBytes);
   for (const page of pdf.getPages()) {
@@ -245,12 +252,18 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     const auth = await requirePurchaseOrderAny(request, [{ moduleCode: "procurement_purchase_orders", actionCode: "view" }, { moduleCode: "procurement_purchase_orders", actionCode: "edit" }, { moduleCode: "procurement_purchase_orders", actionCode: "approve" }]);
     if ("response" in auth) return auth.response;
     const admin = adminClient();
-    let query: any = applyOrganizationAccess(admin.from("procurement_purchase_orders").select("*, site:sites(site_name,site_code), items:procurement_purchase_order_items!procurement_po_items_purchase_order_org_fk(*), events:procurement_purchase_order_events!procurement_po_events_purchase_order_org_fk(event_type,actor_id,actor_name,actor_email,created_at)").eq("id", id), auth);
+    let query: any = applyOrganizationAccess(admin.from("procurement_purchase_orders").select("*, site:sites(site_name,site_code)").eq("id", id), auth);
     query = query && applyCompanySiteAccess(query, auth);
     if (!query) return jsonError("Purchase Order was not found.", 404);
     const { data, error } = await query.maybeSingle();
     if (error) throw error;
     if (!data) return jsonError("Purchase Order was not found.", 404);
+    const itemResult = await admin.from("procurement_purchase_order_items").select("*").eq("purchase_order_id", data.id);
+    if (itemResult.error) throw itemResult.error;
+    data.items = itemResult.data || [];
+    const eventResult = await admin.from("procurement_purchase_order_events").select("event_type,actor_id,actor_name,actor_email,created_at").eq("purchase_order_id", data.id).order("created_at", { ascending: true });
+    if (eventResult.error) throw eventResult.error;
+    data.events = eventResult.data || [];
     const companyResult = await admin.from("companies").select("id,company_name,company_code,organization_id").eq("id", data.company_id).eq("organization_id", data.organization_id).maybeSingle();
     if (companyResult.error) throw companyResult.error;
     if (!companyResult.data) return jsonError("Purchase Order company was not found.", 404);
@@ -259,7 +272,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     const revisionPdfRequested = Number(data.revision_no || 0) > 0 && Boolean(data.previous_revision_id);
     if ((comparisonRequested || revisionPdfRequested) && revisionPdfRequested) {
       let previousQuery: any = applyOrganizationAccess(
-        admin.from("procurement_purchase_orders").select("*, items:procurement_purchase_order_items!procurement_po_items_purchase_order_org_fk(*)").eq("id", data.previous_revision_id).eq("organization_id", data.organization_id),
+        admin.from("procurement_purchase_orders").select("*").eq("id", data.previous_revision_id).eq("organization_id", data.organization_id),
         auth,
       );
       previousQuery = previousQuery && applyCompanySiteAccess(previousQuery, auth);
@@ -267,13 +280,19 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       if (previousResult.error) throw previousResult.error;
       if (!previousResult.data) throw new Error("Previous Purchase Order revision was not found.");
       previousRevisionData = previousResult.data;
+      const previousItems = await admin.from("procurement_purchase_order_items").select("*").eq("purchase_order_id", previousResult.data.id);
+      if (previousItems.error) throw previousItems.error;
+      previousRevisionData.items = previousItems.data || [];
       data.revisionComparison = buildPurchaseOrderRevisionComparison(previousResult.data, data);
     }
     let creatorResult: { data: any; error: any } = { data: null, error: null };
     if (data.created_by) {
       try {
         const employeeIds = await employeeIdsForUser(admin, data.organization_id, data.created_by);
-        if (employeeIds.length) creatorResult = await admin.from("hr_employees").select("employee_name,email,phone,personal_phone,company:companies(company_name),designation:hr_designations(designation_name)").eq("organization_id", data.organization_id).eq("id", employeeIds[0]).eq("status", "active").maybeSingle();
+        if (employeeIds.length) {
+          creatorResult = await admin.from("hr_employees").select("employee_name,email,phone,personal_phone,company_id,designation:hr_designations(designation_name)").eq("organization_id", data.organization_id).eq("id", employeeIds[0]).eq("status", "active").maybeSingle();
+          if (creatorResult.data) creatorResult = { ...creatorResult, data: await attachEmployeeCompany(admin, data.organization_id, creatorResult.data) };
+        }
       } catch (error: any) {
         console.warn("Purchase Order creator metadata unavailable; rendering without it", { purchaseOrderId: data.id, reason: error?.message || "creator lookup failed" });
       }
@@ -297,7 +316,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       try {
         const link = await admin.from("hr_employee_user_links").select("employee_id").eq("organization_id", data.organization_id).eq("user_id", approverId).maybeSingle();
         if (link.error && !["42P01", "PGRST205"].includes(link.error.code || "")) throw link.error;
-        let employeeQuery = admin.from("hr_employees").select("employee_name,email,phone,personal_phone,company:companies(company_name),designation:hr_designations(designation_name)").eq("organization_id", data.organization_id).eq("status", "active");
+        let employeeQuery = admin.from("hr_employees").select("employee_name,email,phone,personal_phone,company_id,designation:hr_designations(designation_name)").eq("organization_id", data.organization_id).eq("status", "active");
         if (link.data?.employee_id) employeeQuery = employeeQuery.eq("id", link.data.employee_id);
         else {
           const profile = await admin.from("profiles").select("email").eq("id", approverId).maybeSingle();
@@ -305,6 +324,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
           employeeQuery = employeeQuery.eq("email", profile.data?.email || "");
         }
         approverResult = await employeeQuery.maybeSingle();
+        if (approverResult.data) approverResult = { ...approverResult, data: await attachEmployeeCompany(admin, data.organization_id, approverResult.data) };
       } catch (error: any) {
         console.warn("Purchase Order approver metadata unavailable; rendering without it", { purchaseOrderId: data.id, reason: error?.message || "approver lookup failed" });
       }

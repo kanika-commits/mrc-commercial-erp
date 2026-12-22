@@ -45,7 +45,7 @@ export default function GoodsReceiptsPage() {
   }), [rows, filters]);
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const visibleRows = useMemo(() => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), [filtered, page]);
-  const counts = useMemo(() => ({ operational: filtered.length, fully: filtered.filter((row) => row.receipt_status === "fully_received").length, partial: filtered.filter((row) => row.receipt_status === "partially_received" || row.receipt_status === "receipt_in_progress").length, none: filtered.filter((row) => row.receipt_status === "not_received").length }), [filtered]);
+  const counts = useMemo(() => ({ operational: filtered.length, fully: filtered.filter((row) => row.receipt_status === "fully_received").length, partial: filtered.filter((row) => row.receipt_status === "partially_received").length, none: filtered.filter((row) => row.receipt_status === "not_received" || row.receipt_status === "receipt_in_progress").length }), [filtered]);
   useEffect(() => { setPage((current) => Math.min(current, totalPages)); }, [totalPages]);
   if (accessLoading) return <section className="p-6 text-sm text-slate-500">Checking Purchase Order Tracking access...</section>;
   if (!canView) return <section className="space-y-3 rounded-xl border bg-white p-6"><h1 className="text-xl font-semibold">Purchase Order Tracking unavailable</h1><p className="text-sm text-slate-600">You do not have view access to Purchase Order Tracking.</p></section>;

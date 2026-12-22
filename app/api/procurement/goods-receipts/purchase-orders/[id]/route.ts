@@ -25,7 +25,7 @@ export async function GET(
       admin
         .from("procurement_purchase_orders")
         .select(
-          "id,po_number,po_date,status,total_amount,organization_id,company_id,site_id,vendor_name_snapshot,revision_family_id,revision_no,superseded_by_revision_id,created_at,company:companies!procurement_purchase_orders_company_id_fkey(id,company_name),site:sites(id,site_name),items:procurement_purchase_order_items!procurement_po_items_purchase_order_org_fk(*)",
+          "id,po_number,po_date,status,total_amount,organization_id,company_id,site_id,vendor_name_snapshot,revision_family_id,revision_no,superseded_by_revision_id,created_at,company:companies!procurement_purchase_orders_company_id_fkey(id,company_name),site:sites(id,site_name)",
         )
         .eq("id", id)
         .in("status", ["approved", "issued"]),
@@ -37,6 +37,9 @@ export async function GET(
     const { data: po, error } = await query.maybeSingle();
     if (error) throw error;
     if (!po) return jsonError("Purchase Order was not found.", 404);
+    const itemResult = await admin.from("procurement_purchase_order_items").select("*").eq("purchase_order_id", po.id);
+    if (itemResult.error) throw itemResult.error;
+    po.items = itemResult.data || [];
     const lineage = await loadFamilyReceiptTotals(admin, po);
     const { data: grns, error: grnError } = await admin
       .from("procurement_goods_receipts")

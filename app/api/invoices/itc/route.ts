@@ -2,9 +2,8 @@ import { NextResponse } from "next/server";
 import { requireAnyPermission } from "@/lib/serverPermissions";
 import {
   adminClient,
-  applyWorkOrderScope,
+  applyCompanySiteScope,
   canAny,
-  loadAllowedWorkOrderIds,
   loadApprovalScope,
   safeQuery,
 } from "@/app/api/approvals/_shared";
@@ -29,13 +28,7 @@ export async function GET(request: Request) {
 
     const admin = adminClient();
     const { organizationScope, assignments } = await loadApprovalScope(admin, auth);
-    const allowedWorkOrderIds = await loadAllowedWorkOrderIds(
-      admin,
-      organizationScope,
-      assignments,
-    );
-
-    let query = applyWorkOrderScope(
+    let query = applyCompanySiteScope(
       applyOrganizationScope(
         admin
           .from("invoices")
@@ -60,7 +53,7 @@ export async function GET(request: Request) {
           .order("invoice_date", { ascending: false }),
         organizationScope,
       ),
-      allowedWorkOrderIds,
+      assignments,
     );
 
     const invoices = await safeQuery(query);

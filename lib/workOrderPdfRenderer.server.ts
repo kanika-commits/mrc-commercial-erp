@@ -86,6 +86,22 @@ function normalizeStructuredTerms(input: unknown): Array<{ heading: string; clau
       identity: String(clause.id || clause.clause_id || clause.standard_term_id || clause.sort_order || clause.heading || index),
     }))
     .sort((a, b) => a.sort_order - b.sort_order);
+  // Some older Work Order snapshots stored each clause heading and its
+  // description as adjacent heading-only records. Treat each pair as one
+  // clause, matching MRC's live renderer and preventing duplicate clause
+  // numbers from colliding with the following heading.
+  if (normalized.length > 1 && normalized.length % 2 === 0 && normalized.every((clause) => !clause.clause_body.trim())) {
+    const paired: typeof normalized = [];
+    for (let index = 0; index < normalized.length; index += 2) {
+      paired.push({
+        heading: normalized[index].heading,
+        clause_body: normalized[index + 1].heading,
+        sort_order: normalized[index].sort_order,
+        identity: normalized[index].identity,
+      });
+    }
+    return paired;
+  }
   if (normalized.length === 1 && /^saved terms(?: &| and) conditions$/i.test(normalized[0].heading)) {
     const rawBody = normalized[0].clause_body.replace(/^saved terms(?: &| and) conditions\s*/i, "").trim();
     const blocks = rawBody.split(/\r?\n\s*\r?\n/).map((block) => block.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)).filter((block) => block.length > 1);
@@ -223,7 +239,7 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
   const newPage = () => { page = pdf.addPage([PAGE_W, PAGE_H]); pages.push(page); drawPageFrame(); };
   const ensure = (height: number) => { if (y - height < Math.max(BODY_BOTTOM, footerHeight + 22)) newPage(); };
   const draw = (text: string, x: number, yy: number, size = BODY_SIZE, strong = false) => page.drawText(pdfText(text), { x, y: yy, size, font: strong ? bold : regular, color: rgb(0.05, 0.08, 0.12) });
-  const drawRight = (text: string, x: number, yy: number, width: number, size = BODY_SIZE) => { const safe = pdfText(text); draw(safe, x + width - 7 - regular.widthOfTextAtSize(safe, size), yy, size); };
+  const drawRight = (text: string, x: number, yy: number, width: number, size = BODY_SIZE) => { const safe = pdfText(text); const fitted = Math.min(size, Math.max(6.5, size * ((width - 10) / Math.max(width - 10, regular.widthOfTextAtSize(safe, size))))); draw(safe, x + width - 5 - regular.widthOfTextAtSize(safe, fitted), yy, fitted); };
   const rect = (x: number, topY: number, width: number, height: number, fill = false) => page.drawRectangle({ x, y: topY - height, width, height, borderWidth: 0.6, borderColor: BORDER, color: fill ? HEADER_FILL : undefined, opacity: fill ? 1 : 0 });
   const wrapCell = (input: unknown, maxWidth: number, size = BODY_SIZE) => pdfText(input).split(/\r?\n/).flatMap((raw) => {
     const words = raw.split(/\s+/).filter(Boolean).flatMap((word) => {
@@ -404,15 +420,26 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
           : wrapCell(`${label}${part.mode}`, width, fontSize).length;
       };
       const heights = rowParts.map((part, index) => part.styled ? part.styled.reduce((sum: number, line: any) => sum + revisionLineCount(line.diff, widths[index] - 14, fontSize), 0) + modeLineCount(part, widths[index] - 14) : part.diff && part.diff.kind !== "unchanged" ? revisionLineCount(part.diff, widths[index] - 14, fontSize) : part.normal.length + modeLineCount(part, widths[index] - 14));
-      return Math.max(24, Math.max(...heights) * LEADING + 12);
+      const continuation = rowParts.some((part: any) => part.source?.__continuation || part.source?.__continuationLast);
+      return Math.max(continuation ? LEADING : 24, Math.max(...heights) * LEADING + (continuation ? 2 : 12));
     };
     const drawRow = (cells: any[], isHeader = false) => {
       const rowParts = rowPartsFor(cells, isHeader);
       const height = rowHeightFor(rowParts);
       const pageCountBeforeEnsure = pages.length;
+      const continuation = cells.some((cell: any) => cell?.__continuation);
+      const willBreak = y - height < Math.max(BODY_BOTTOM, footerHeight + 22);
+      // A continuation fragment has no internal horizontal rule, but the
+      // table must still be visibly closed at the bottom of the page before
+      // the next fragment starts on a new page.
+      if (!isHeader && continuation && willBreak) {
+        page.drawLine({ start: { x: LEFT, y }, end: { x: LEFT + tableWidth, y }, thickness: 0.6, color: BORDER });
+      }
       ensure(height);
       if (!isHeader && pages.length > pageCountBeforeEnsure) drawRow(headers, true);
-      rect(LEFT, y, tableWidth, height, isHeader);
+      const continuationLast = cells.some((cell: any) => cell?.__continuationLast);
+      if (continuation) page.drawRectangle({ x: LEFT, y: y - height, width: tableWidth, height, borderWidth: 0, color: undefined, opacity: 0 });
+      else rect(LEFT, y, tableWidth, height, isHeader);
       let x = LEFT;
       rowParts.forEach((part, index) => {
         if (index >= widths.length) throw new Error(`${layoutName} PDF layout has more cells than column widths.`);
@@ -420,7 +447,8 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
         page.pushOperators(pushGraphicsState(), rectangle(x + 1, y - height + 1, widths[index] - 2, height - 2), clip(), endPath());
         const lines = part.normal;
         if (part.styled) {
-          let styledY = y - 9;
+          const continuation = cells.some((cell: any) => cell?.__continuation);
+          let styledY = y - (continuation ? 7 : 9);
           for (const line of part.styled) {
             const count = line.diff
               ? drawRevisionLines(line.diff, x + 7, styledY, widths[index] - 14, fontSize, isHeader)
@@ -447,13 +475,14 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
             }
           }
         } else if (part.diff && part.diff.kind !== "unchanged") drawRevisionLines(part.diff, x + 7, y - 9, widths[index] - 14, fontSize, isHeader);
-        else lines.forEach((line, lineIndex) => draw(line, x + 7, y - 9 - lineIndex * LEADING, fontSize, isHeader));
+        else lines.forEach((line, lineIndex) => layoutName === "Work Order Items" && [2, 4, 5, 6, 7].includes(index) ? drawRight(line, x, y - (cells.some((cell: any) => cell?.__continuation) ? 7 : 9) - lineIndex * LEADING, widths[index], fontSize) : draw(line, x + 7, y - (cells.some((cell: any) => cell?.__continuation) ? 7 : 9) - lineIndex * LEADING, fontSize, isHeader));
         page.pushOperators(popGraphicsState());
         x = assertFiniteLayout(`cell x ${index + 1}`, x + widths[index]);
       });
       x = LEFT;
       widths.forEach((width) => { page.drawLine({ start: { x, y }, end: { x, y: y - height }, thickness: 0.6, color: BORDER }); x += width; });
       page.drawLine({ start: { x: LEFT + tableWidth, y }, end: { x: LEFT + tableWidth, y: y - height }, thickness: 0.6, color: BORDER });
+      if (continuationLast) page.drawLine({ start: { x: LEFT, y: y - height }, end: { x: LEFT + tableWidth, y: y - height }, thickness: 0.6, color: BORDER });
       y -= height;
     };
     const drawFooter = (footer: [string, string], isLast = false, diff?: WorkOrderRedline) => {
@@ -482,8 +511,12 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
     };
     if (sectionHeading) {
       const headingHeight = 18 + 16 + 12;
-      const firstRowHeight = rows.length ? rowHeightFor(rowPartsFor(rows[0])) : 0;
-      ensure(headingHeight + rowHeightFor(rowPartsFor(headers, true)) + firstRowHeight);
+      // Keep the section heading and table header together, but do not reserve
+      // the first data row here. Reserving it forced the entire Items section
+      // onto page 2 when the first row was tall, leaving usable page-1 space
+      // blank. drawRow() still performs the normal per-row fit check and
+      // repeats the header when a row genuinely continues on the next page.
+      ensure(headingHeight + rowHeightFor(rowPartsFor(headers, true)));
       y -= 18;
       draw(sectionHeading, LEFT, y, 10, true);
       y -= 10;
@@ -493,6 +526,14 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
     drawRow(headers, true);
     if (note) { ensure(20); rect(LEFT, y, tableWidth, 20); draw(note, LEFT + 7, y - 13, fontSize, true); y -= 20; }
     rows.forEach((row) => drawRow(row));
+    const footerTotalHeight = footerRows.reduce((sum, footer, index) => {
+      const labelColumnWidth = widths.slice(widths.length - 3, widths.length - 1).reduce((total, width) => total + width, 0);
+      const amountColumnWidth = widths[widths.length - 1];
+      const diff = revisionMeta?.redlines?.totals?.[["total_basic_amount", "total_gst_amount", "total_amount"][index]];
+      return sum + Math.max(22, wrapCell(footer[0], labelColumnWidth - 14).length * 9 + 8, diff && diff.kind !== "unchanged" ? revisionLineCount(diff, amountColumnWidth - 14, BODY_SIZE) * LEADING + 8 : 22);
+    }, 0);
+    // Keep the three total rows together whenever they can fit on a page.
+    ensure(footerTotalHeight);
     footerRows.forEach((footer, index) => {
       const totalKey = ["total_basic_amount", "total_gst_amount", "total_amount"][index];
       drawFooter(footer, index === footerRows.length - 1, revisionMeta?.redlines?.totals?.[totalKey]);
@@ -535,7 +576,7 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
     serial_no: itemRows.length + index + 1,
   }));
   const allItemRows = [...itemRows, ...deletedItemRows];
-  const itemWidths = row.wo_type === "Daily Wage" ? [42, 260, 70, 86] : [32, 168, 30, 45, 55, 65, 50, 66];
+  const itemWidths = row.wo_type === "Daily Wage" ? [42, 260, 70, 86] : [32, 145, 45, 45, 55, 65, 58, 72];
   const renderedItemRows = allItemRows.map((item: any) => {
     if (row.wo_type === "Daily Wage") return [String(item.serial_no), { text: item.description || item.description_snapshot || item.item_header_snapshot || item.item_name_snapshot || "—" }, display(item.unit || item.unit_snapshot || item.uom_snapshot), money(item.unit_rate)];
     const basicAmount = Number(item.quantity || 0) * Number(item.unit_rate || 0);
@@ -552,11 +593,24 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
     const description = source.description_snapshot || source.specification_snapshot || source.description || source.item_header_snapshot || "—";
     return [item[0], cell(description, "description_snapshot"), cell(item[2], "quantity"), cell(item[3], "unit_snapshot"), cell(item[4], "unit_rate", money), cell(item[5], "basic_amount", money), cell(item[6], "gst_amount"), cell(item[7], "total_amount", money)];
   });
-  table(row.wo_type === "Daily Wage" ? ["Sr. No.", "Description of item", "Unit", "Labour Rate (INR)"] : ["S.No.", "Work Description", "Qty", "Unit", "Unit Rate", "Basic Amount", "GST", "Amount"], renderedItemRows, itemWidths, row.wo_type !== "Daily Wage", row.wo_type === "Daily Wage" ? [] : [
+  const paginatedItemRows = row.wo_type === "Daily Wage" ? renderedItemRows : renderedItemRows.flatMap((cells: any[]) => {
+    const source = cells[1]?.itemSource;
+    const description = source?.description_snapshot || source?.specification_snapshot || source?.description || source?.item_header_snapshot || "—";
+    const lines = wrapCell(description, itemWidths[1] - 14, BODY_SIZE);
+    if (lines.length <= 5) return [cells];
+    const chunkCount = Math.ceil(lines.length / 5);
+    return Array.from({ length: chunkCount }, (_, chunkIndex) => {
+      const chunk = lines.slice(chunkIndex * 5, (chunkIndex + 1) * 5).join(" ");
+      const sourceForChunk = { ...source, item_name_snapshot: chunkIndex === 0 ? source.item_name_snapshot : "", description_snapshot: chunk, specification_snapshot: "", additional_description_snapshot: "", make_snapshot: chunkIndex === chunkCount - 1 ? source.make_snapshot : "", mode_of_measurement_snapshot: chunkIndex === chunkCount - 1 ? source.mode_of_measurement_snapshot : "" };
+      if (chunkIndex === 0) return cells.map((cell: any, index: number) => index === 1 ? { ...cell, __continuation: true, __continuationLast: chunkCount === 1, text: chunk, itemSource: sourceForChunk } : cell);
+      return cells.map((cell: any, index: number) => index === 0 ? { text: "", __continuation: true, __continuationLast: chunkIndex === chunkCount - 1 } : index === 1 ? { ...cell, __continuation: true, __continuationLast: chunkIndex === chunkCount - 1, text: chunk, diff: undefined, itemSource: sourceForChunk } : { text: "", __continuation: true, __continuationLast: chunkIndex === chunkCount - 1 });
+    });
+  });
+  table(row.wo_type === "Daily Wage" ? ["Sr. No.", "Description of item", "Unit", "Labour Rate (INR)"] : ["S.No.", "Work Description", "Qty", "Unit", "Unit Rate", "Basic Amount", "GST", "Amount"], paginatedItemRows, itemWidths, row.wo_type !== "Daily Wage", row.wo_type === "Daily Wage" ? [] : [
     ["Total Basic Amount", money(row.total_basic_amount)],
     ["GST", money(row.total_gst_amount)],
     ["Total Amount", money(row.total_amount)],
-  ], BODY_SIZE, row.wo_type === "Daily Wage" ? "Labour rate for 8 hours of work." : "", row.wo_type === "Daily Wage" ? "Daily Wage" : "Work Order", "ITEMS");
+  ], BODY_SIZE, row.wo_type === "Daily Wage" ? "Labour rate for 8 hours of work." : "", row.wo_type === "Daily Wage" ? "Daily Wage" : "Work Order Items", "ITEMS");
   const isDailyWage = row.wo_type === "Daily Wage";
   const keyTermDiffs: Array<{ label?: WorkOrderRedline; value?: WorkOrderRedline }> = isDailyWage ? [] : revisionMeta?.redlines?.keyTerms || [];
   const currentKeyTermRows = isDailyWage ? normalizeAdditionalKeyTerms(row.work_order_key_terms) : normalizeKeyTerms(row.work_order_key_terms);
@@ -602,7 +656,7 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
     const clauseGap = 5;
     if (headingLines.length) ensure(Math.min(Math.max(1, totalLines), 8) * termsLeading + clauseGap);
     const serial = `${clauseIndex + 1}.`;
-    draw(serial, LEFT, y - 4, TERMS_SIZE, true);
+    draw(serial, LEFT + 7, y - 4, TERMS_SIZE, true);
     let lineOffset = 0;
     const termDiff = revisionMeta?.redlines?.terms?.find((candidate: any) => candidate.identity === (clause as any).identity);
     const drawDeletedClauseText = (text: unknown, strong: boolean) => {

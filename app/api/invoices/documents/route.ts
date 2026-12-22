@@ -7,6 +7,7 @@ import {
 } from "@/app/api/approvals/_shared";
 
 const DOCUMENT_BUCKET = "invoice-documents";
+const INVOICE_ID_BATCH_SIZE = 100;
 
 function isGoogleDriveUrl(value: string | null | undefined) {
   const url = String(value || "").trim();
@@ -71,12 +72,16 @@ export async function GET(request: Request) {
     }
 
     const admin = adminClient();
-    const { data: invoices, error: invoicesError } = await admin
-      .from("invoices")
-      .select("id, organization_id, work_order_id")
-      .in("id", invoiceIds);
-
+    const invoiceBatches = Array.from(
+      { length: Math.ceil(invoiceIds.length / INVOICE_ID_BATCH_SIZE) },
+      (_, index) => invoiceIds.slice(index * INVOICE_ID_BATCH_SIZE, (index + 1) * INVOICE_ID_BATCH_SIZE),
+    );
+    const invoiceResults = await Promise.all(
+      invoiceBatches.map((batch) => admin.from("invoices").select("id, organization_id, work_order_id").in("id", batch)),
+    );
+    const invoicesError = invoiceResults.find((result) => result.error)?.error;
     if (invoicesError) throw invoicesError;
+    const invoices = invoiceResults.flatMap((result) => result.data || []);
 
     if ((invoices || []).length !== invoiceIds.length) {
       return NextResponse.json(
@@ -106,13 +111,14 @@ export async function GET(request: Request) {
       );
     }
 
-    const { data: documents, error } = await admin
-      .from("invoice_documents")
-      .select("id, invoice_id, file_name, file_url, uploaded_at")
-      .in("invoice_id", invoiceIds)
-      .order("uploaded_at", { ascending: false });
-
-    if (error) throw error;
+    const documentResults = await Promise.all(
+      invoiceBatches.map((batch) => admin.from("invoice_documents").select("id, invoice_id, file_name, file_url, uploaded_at").in("invoice_id", batch)),
+    );
+    const documentError = documentResults.find((result) => result.error)?.error;
+    if (documentError) throw documentError;
+    const documents = documentResults.flatMap((result) => result.data || []).sort(
+      (a, b) => String(b.uploaded_at || "").localeCompare(String(a.uploaded_at || "")),
+    );
 
     const signedDocuments = await Promise.all(
       (documents || []).map(async (document) => {

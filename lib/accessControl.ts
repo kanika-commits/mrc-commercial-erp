@@ -98,6 +98,10 @@ export function can(
           permission.action_code === actionCode))
   );
 }
+
+export function canExplicitChat(permissions: UserPermission[], actionCode: string) {
+  return permissions.some((permission) => permission.allowed === true && permission.module_code === "chat" && (permission.action_code === actionCode || permission.action_code === "admin"));
+}
 export function isSuperUser(access: CurrentUserAccess) {
   return hasGlobalAccess(access);
 }
