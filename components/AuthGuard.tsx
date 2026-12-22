@@ -6,7 +6,7 @@ import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import AppShell from "@/components/AppShell";
 import { AccessProvider } from "@/components/AccessContext";
-import { can, canExplicitChat, hasGlobalAccess, type CurrentUserAccess } from "@/lib/accessControl";
+import { can, canExplicitChat, hasEnabledModule, hasGlobalAccess, type CurrentUserAccess } from "@/lib/accessControl";
 import { ACCOUNT_INACTIVE_CODE, INACTIVE_ACCOUNT_MESSAGE } from "@/lib/accountStatus";
 import { clearSessionActivityId, heartbeatSessionActivity, startSessionActivity } from "@/lib/sessionActivityClient";
 import { chatClientEnabled } from "@/lib/chatAvailability";
@@ -64,13 +64,15 @@ function hasAnyPermission(
 function canViewModule(access: CurrentUserAccess, moduleCode: string) {
   return moduleCode === "chat"
     ? chatClientEnabled() && canExplicitChat(access.permissions, "view")
-    : hasGlobalAccess(access) || can(access.permissions, moduleCode, "view");
+    : (hasGlobalAccess(access) && access.tenantContext?.scope !== "organization") ||
+      (hasEnabledModule(access, moduleCode) && can(access.permissions, moduleCode, "view"));
 }
 
 function canUseModule(access: CurrentUserAccess, moduleCode: string, actionCode: string) {
   return moduleCode === "chat"
     ? chatClientEnabled() && canExplicitChat(access.permissions, actionCode)
-    : hasGlobalAccess(access) || can(access.permissions, moduleCode, actionCode);
+    : (hasGlobalAccess(access) && access.tenantContext?.scope !== "organization") ||
+      (hasEnabledModule(access, moduleCode) && can(access.permissions, moduleCode, actionCode));
 }
 
 function hasAccessibleModuleInGroup(
