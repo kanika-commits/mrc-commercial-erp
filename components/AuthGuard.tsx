@@ -297,7 +297,7 @@ function hasRouteAccess(
 ) {
   if (isUnrestrictedPath(pathname)) return true;
 
-  const globalAccess = hasGlobalAccess(access);
+  const globalAccess = hasGlobalAccess(access) && access.tenantContext?.scope !== "organization";
 
   if (globalAccess) return true;
 
@@ -310,7 +310,7 @@ function hasRouteAccess(
   }
 
   if (pathname === "/reports" || pathname.startsWith("/reports/") || pathname === "/modules/reports") {
-    return can(access.permissions, "reports", "view");
+    return canViewModule(access, "reports");
   }
 
   if (pathname === "/settings/password") return true;
