@@ -105,8 +105,10 @@ export async function POST(request: Request) {
 
 export async function GET(request: Request) {
   try {
-    const requestedOrganizationId = new URL(request.url).searchParams.get("organization_id") || undefined;
-    const auth = await requirePermission(request, "companies", "view", requestedOrganizationId);
+    const params = new URL(request.url).searchParams;
+    const requestedOrganizationId = params.get("organization_id") || undefined;
+    const permissionModule = params.get("purpose") === "employee_lookup" ? "hr_employees" : "companies";
+    const auth = await requirePermission(request, permissionModule, "view", requestedOrganizationId);
     if ("response" in auth) return auth.response;
     const admin = adminClient();
     const scope = await loadActorOrganizationScope(admin, auth);

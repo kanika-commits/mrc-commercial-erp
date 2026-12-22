@@ -88,8 +88,8 @@ export function useHrLookups(options: HrLookupOptions = {}) {
         : "";
       const [companyResult, siteResult, departmentResult, designationResult, employeeResult] =
         await Promise.all([
-          loadLookup("Companies", apiFetchWithToken(`/api/companies${organizationQuery}`, token)),
-          loadLookup("Sites", apiFetchWithToken(`/api/sites${organizationQuery}`, token)),
+          loadLookup("Companies", apiFetchWithToken(`/api/companies${organizationQuery ? `${organizationQuery}&purpose=employee_lookup` : "?purpose=employee_lookup"}`, token)),
+          loadLookup("Sites", apiFetchWithToken(`/api/sites${organizationQuery ? `${organizationQuery}&purpose=employee_lookup` : "?purpose=employee_lookup"}`, token)),
           loadLookup("Departments", apiFetchWithToken(`/api/hr/departments?purpose=employee_lookup${organizationQuery ? `&organization_id=${encodeURIComponent(selectedOrganizationId!)}` : ""}`, token)),
           loadLookup("Designations", apiFetchWithToken(`/api/hr/designations?purpose=employee_lookup${organizationQuery ? `&organization_id=${encodeURIComponent(selectedOrganizationId!)}` : ""}`, token)),
           includeEmployees

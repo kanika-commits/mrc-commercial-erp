@@ -111,11 +111,13 @@ export async function POST(request: Request) {
 
 export async function GET(request: Request) {
   try {
-    const auth = await requirePermission(request, "sites", "view");
+    const params = new URL(request.url).searchParams;
+    const permissionModule = params.get("purpose") === "employee_lookup" ? "hr_employees" : "sites";
+    const auth = await requirePermission(request, permissionModule, "view");
     if ("response" in auth) return auth.response;
     const admin = adminClient();
     const scope = await loadActorOrganizationScope(admin, auth);
-    let selectedOrganizationId = new URL(request.url).searchParams.get("organization_id");
+    let selectedOrganizationId = params.get("organization_id");
     if (!selectedOrganizationId && scope === null) selectedOrganizationId = await resolveTrustedHostOrganization(admin, request);
     const selected = await resolveActiveOrganizationSelection(admin, scope, selectedOrganizationId);
     // A trusted tenant hostname is an equivalent, server-verified organization
