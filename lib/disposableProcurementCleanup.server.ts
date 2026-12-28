@@ -291,6 +291,9 @@ export async function trackDisposableProcurementStorageObject(admin: any, organi
 /** Track a row created by a supported disposable Procurement flow. */
 export async function trackDisposableProcurementRecord(admin: any, organizationId: string, table: string, recordId: string) {
   if (!DIRECT_ORGANIZATION_TABLES.has(table)) throw new Error(`Disposable Procurement tracking refused for unsupported table ${table}.`);
+  // Disposable tracking is optional test infrastructure. Production flows must
+  // not require its marker columns or tables when the feature is disabled.
+  if (!featureEnabled()) return;
   const marker = await admin.from("organizations").select("is_disposable_test,disposable_test_run_id,disposable_test_status").eq("id", organizationId).maybeSingle();
   if (marker.error) throw marker.error;
   const runId = marker.data?.disposable_test_run_id;
