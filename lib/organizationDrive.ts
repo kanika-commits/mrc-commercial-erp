@@ -122,7 +122,7 @@ export async function provisionExistingOrganizationDriveTree(input: { organizati
   const rootId = String(input.rootId || "").trim();
   if (!organizationId || !rootId || !input.accessToken?.trim()) throw new Error("Organization, existing Drive root, and Google access token are required.");
   const provider = input.provider || getGoogleDriveOAuthProvider();
-  const root = await provider.verifyExistingOrganizationRoot({ accessToken: input.accessToken, rootId, organizationId, expectedName: input.rootName });
+  const root = await provider.verifyExistingOrganizationRoot({ accessToken: input.accessToken, rootId, organizationId, expectedName: input.rootName, workOrdersId: input.destinationIds?.work_orders });
   if (root.rootId !== rootId || root.folderName !== input.rootName) throw new Error("The selected Google Drive root did not match the clone configuration.");
   const destinationIds: Record<string, string> = {};
   for (const [key] of Object.entries({ work_orders: EXISTING_ROOT_DRIVE_DESTINATIONS.work_orders })) {
