@@ -22,12 +22,9 @@ function requiredCode(value: string, label: string, allowSlash = false) {
   return normalized;
 }
 
-export function workOrderDriveFolderName(serialNo: number, siteCode: string, companyCode: string, woNumber: string) {
-  if (!Number.isInteger(serialNo) || serialNo < 1) throw new Error("A positive Work Order Drive serial is required.");
-  const site = requiredCode(siteCode, "site code");
-  const company = requiredCode(companyCode, "company code");
+export function workOrderDriveFolderName(_serialNo: number, _siteCode: string, _companyCode: string, woNumber: string) {
   const number = requiredCode(woNumber, "Work Order number", true);
-  return `${serialNo}.${site}/${company}/${number}`;
+  return number;
 }
 
 export const workOrderDrivePath = workOrderDriveFolderName;

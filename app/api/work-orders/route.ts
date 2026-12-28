@@ -16,7 +16,6 @@ import {
 } from "@/lib/workOrderDocumentLifecycle.server";
 import { insertNotificationOnce, resolveNotificationRecipients } from "@/lib/serverNotificationRecipients";
 import { resolveTenantContextForRequest } from "@/lib/serverTenantContext";
-import { allocateWorkOrderDriveSerial } from "@/lib/workOrderDriveSerial.server";
 import { trackHrLabourRecordIfActive, trackHrLabourStorageObjectIfActive } from "@/lib/disposableHrLabourCleanup.server";
 
 const MODULE_CODE = "work_orders";
@@ -454,7 +453,6 @@ export async function POST(request: Request) {
       createdWorkOrderId = workOrder.id;
       await trackHrLabourRecordIfActive(admin, organizationId, "work_orders", workOrder.id);
 
-      await allocateWorkOrderDriveSerial(admin, organizationId, workOrder.id);
 
       const { data: vendorLink, error: vendorLinkError } = await admin
         .from("work_order_vendors")

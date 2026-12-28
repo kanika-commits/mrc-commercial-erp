@@ -92,7 +92,7 @@ async function tenantDriveDestination(organizationId: string, destinationId: str
 }
 
 export async function createWorkOrderDriveFolder(
-  serialNo: number,
+  _serialNo: number,
   siteCode: string,
   companyCode: string,
   woNumber: string,
@@ -108,7 +108,7 @@ export async function createWorkOrderDriveFolder(
   if (!workOrdersParent) throw new Error("The organization Work Order Files Drive destination is not configured.");
   const parentCheck = await drive.provider.verifyOrganizationDestination({ accessToken: drive.accessToken, rootId: root, destinationId: workOrdersParent, organizationId });
   if (parentCheck.destinationId !== workOrdersParent) throw new Error("The organization Work Order Files Drive destination could not be verified.");
-  const folderName = workOrderDrivePath(serialNo, siteCode, companyCode, woNumber);
+  const folderName = workOrderDrivePath(_serialNo, siteCode, companyCode, woNumber);
   const folderId = await ensureOrganizationDriveFolder(drive.provider, drive.accessToken, organizationId, workOrdersParent, folderName, `work-order:${woNumber}`);
   const folder = { folderId, folderName };
   await drive.provider.verifyOrganizationFolder({ accessToken: drive.accessToken, rootId: root, folderId, organizationId, expectedName: folderName, expectedKey: `work-order:${woNumber}` });

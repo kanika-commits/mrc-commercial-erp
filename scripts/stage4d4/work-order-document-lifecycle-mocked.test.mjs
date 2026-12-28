@@ -80,7 +80,7 @@ describe("Work Order document lifecycle with local mocks", () => {
     expect(approvalRoute).toContain('Only submitted pending Work Orders can be approved.');
     expect(approvalRoute).toContain("syncPilotWorkOrderToDrive");
     expect(syncSource).toContain("verifyWorkOrderDriveDocument");
-    expect(syncSource).toContain("workOrderDrivePath(serialNo");
+    expect(syncSource).toContain("createWorkOrderDriveFolder(0");
     for (const child of ["RA Bills", "Invoices", "Debit Notes", "Contractor Docs"]) expect(driveSource).toContain(`\"${child}\"`);
   });
 });

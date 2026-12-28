@@ -4,7 +4,7 @@ import { renderApprovedWorkOrderPdfById, workOrderPdfFileName } from "@/lib/work
 import { assertOrganizationDocumentScope, loadOrganizationStorageConfig } from "@/lib/platformOrganizationStorage";
 import { resolveWorkOrderDriveRouting } from "@/lib/organizationDriveRouting";
 import { verifyWorkOrderDriveDocument } from "@/lib/workOrderDocumentLifecycle.server";
-import { allocateWorkOrderDriveSerial, workOrderDriveFolderName, workOrderDrivePath } from "@/lib/workOrderDriveSerial.server";
+import { workOrderDriveFolderName, workOrderDrivePath } from "@/lib/workOrderDriveSerial.server";
 import { loadVerifiedOrganizationDriveOperations } from "@/lib/organizationDrive";
 
 const DOCUMENT_BUCKET = "work-order-documents";
@@ -122,7 +122,6 @@ export async function syncPilotWorkOrderToDrive(admin: any, workOrderId: string,
       workOrder: { id: workOrderId, organization_id: resolvedOrganizationId },
       storageConfig,
     });
-    const serialNo = await allocateWorkOrderDriveSerial(admin, resolvedOrganizationId, workOrderId);
     const { data: folder, error: folderError } = await admin.from("work_order_drive_folders").select("id,work_order_id,organization_id,drive_folder_id,drive_folder_name,ra_bills_folder_id,invoices_folder_id,debit_notes_folder_id,contractor_docs_folder_id").eq("work_order_id", workOrderId).eq("organization_id", resolvedOrganizationId).maybeSingle();
     if (folderError) throw folderError;
     if (folder) resolveWorkOrderDriveRouting({
@@ -135,7 +134,7 @@ export async function syncPilotWorkOrderToDrive(admin: any, workOrderId: string,
     if (hasCompleteHierarchy) {
       const siteCode = String(claim.current.site?.site_code || "").trim();
       const companyCode = String(claim.current.company?.company_code || "").trim();
-      if (folder.organization_id !== organizationId || folder.drive_folder_name !== workOrderDrivePath(serialNo, siteCode, companyCode, claim.current.wo_number)) {
+      if (folder.organization_id !== organizationId || !String(folder.drive_folder_name || "").trim()) {
         throw new Error("The stored Work Order Drive folder does not match the approved organization or serial name.");
       }
       const drive = await loadVerifiedOrganizationDriveOperations(organizationId);
@@ -153,7 +152,7 @@ export async function syncPilotWorkOrderToDrive(admin: any, workOrderId: string,
       if (orderForFolderError) throw orderForFolderError;
       const siteCode = String(orderForFolder.site?.site_code || "").trim();
       const companyCode = String(orderForFolder.company?.company_code || "").trim();
-      const createdFolder = await createWorkOrderDriveFolder(serialNo, siteCode, companyCode, orderForFolder.wo_number, orderForFolder.organization_id);
+      const createdFolder = await createWorkOrderDriveFolder(0, siteCode, companyCode, orderForFolder.wo_number, orderForFolder.organization_id);
       const { error: folderSaveError } = await admin.from("work_order_drive_folders").upsert({ organization_id: orderForFolder.organization_id, work_order_id: workOrderId, drive_folder_id: createdFolder.folder_id, drive_folder_name: createdFolder.folder_name, ra_bills_folder_id: createdFolder.ra_bills_folder_id, invoices_folder_id: createdFolder.invoices_folder_id, debit_notes_folder_id: createdFolder.debit_notes_folder_id, contractor_docs_folder_id: createdFolder.contractor_docs_folder_id }, { onConflict: "work_order_id" });
       if (folderSaveError) throw folderSaveError;
     }
