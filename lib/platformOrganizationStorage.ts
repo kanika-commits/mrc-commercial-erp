@@ -108,6 +108,24 @@ export async function requireOrganizationStorageConfig(admin: AdminClient, organ
 export async function resolveWorkOrderStorage(admin: AdminClient, organizationId: string) {
   const config = await loadOrganizationStorageConfig(admin, organizationId);
   if (config) return { mode: "configured" as const, config: assertVerifiedStorageConfig(config) };
+
+  // Preserve access to organizations that already use the legacy Google Drive
+  // workflow. This is intentionally tenant-scoped: a missing configuration is
+  // not enough to bypass setup readiness for a new organization.
+  const legacyDocuments = await admin
+    .from("work_order_documents")
+    .select("id")
+    .eq("organization_id", organizationId)
+    .or("file_url.ilike.https://drive.google.com/%,file_url.ilike.https://docs.google.com/%,file_path.ilike.https://drive.google.com/%,file_path.ilike.https://docs.google.com/%")
+    .limit(1);
+  if (legacyDocuments.error) {
+    const message = String(legacyDocuments.error.message || "");
+    if (!["42P01", "42703", "PGRST204", "PGRST205"].includes(legacyDocuments.error.code) && !/work_order_documents.*(does not exist|schema cache)/i.test(message)) {
+      throw legacyDocuments.error;
+    }
+  }
+  if (legacyDocuments.data?.length) return { mode: "legacy" as const, config: null };
+
   const setup = await admin.from("platform_organization_setup_states").select("lifecycle_status").eq("organization_id", organizationId).maybeSingle();
   if (setup.error && setup.error.code !== "42P01" && !/platform_organization_setup_states.*schema cache/i.test(String(setup.error.message || ""))) throw setup.error;
   if (setup.data) throw new Error("Organization storage is not configured and verified.");
