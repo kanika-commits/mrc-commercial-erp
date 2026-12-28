@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL(".", import.meta.url));
 
 export default defineConfig({
+  cacheDir: process.env.VITEST_CACHE_DIR || undefined,
   resolve: { alias: { "@": root, "next/server": `${root}/scripts/test-support/next-server.mjs` } },
   test: {
     environment: "node",
