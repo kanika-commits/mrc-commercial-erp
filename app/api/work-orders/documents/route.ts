@@ -111,12 +111,14 @@ export async function GET(request: Request) {
         if (!storageMode) throw new Error("Work Order storage configuration could not be resolved.");
         if (storageMode.mode === "configured") assertOrganizationDocumentScope(document.organization_id, document.organization_id, storageMode.config.organization_id);
         if (isGoogleDriveUrl(document.file_url)) {
-          await verifyWorkOrderDriveDocument(
-            document.organization_id,
-            document.file_url,
-            document.file_path,
-          );
-          if (storageMode.mode === "configured") throw new Error("Configured Supabase Storage Work Orders cannot use a Drive document.");
+          if (storageMode.mode === "configured") {
+            await verifyWorkOrderDriveDocument(
+              document.organization_id,
+              document.file_url,
+              document.file_path,
+            );
+            throw new Error("Configured Supabase Storage Work Orders cannot use a Drive document.");
+          }
           return {
             ...document,
             signed_url: document.file_url,
