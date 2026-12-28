@@ -55,6 +55,18 @@ export async function GET(request: Request) {
       console.error("[organization-drive-oauth] provider failure", { stage: error.stage, httpStatus: error.httpStatus, sanitizedErrorCategory: error.sanitizedErrorCategory, correlationId });
     }
   };
+  const logCredentialFailure = (error: unknown) => {
+    const credentialError = error as { name?: string; stage?: string; sqlState?: string | null; httpStatus?: number | null; sanitizedErrorCategory?: string } | null;
+    if (credentialError?.name === "CredentialStoreError") {
+      console.error("[organization-drive-oauth] credential failure", {
+        stage: credentialError.stage || "credential_store",
+        sqlState: credentialError.sqlState || null,
+        httpStatus: credentialError.httpStatus || null,
+        sanitizedErrorCategory: credentialError.sanitizedErrorCategory || "vault_error",
+        correlationId,
+      });
+    }
+  };
   try {
     const redirectUri = assertConfiguredCallback(request); const params = new URL(request.url).searchParams; const state = params.get("state") || ""; const code = params.get("code") || "";
     if (params.get("error")) {
@@ -100,7 +112,13 @@ export async function GET(request: Request) {
       if (invitation) await recoverInvitation(admin, invitation.id, invitationAttemptHash as string);
       return NextResponse.json({ error: "Google did not return a refreshable credential; configuration remains pending." }, { status: 502 });
     }
-    const vault = getServerCredentialVault();
+    let vault: ReturnType<typeof getServerCredentialVault>;
+    try {
+      vault = getServerCredentialVault();
+    } catch (error) {
+      logCredentialFailure(error);
+      throw error;
+    }
     let googleEmail: string | null = null;
     if (invitation) {
       let identity;
@@ -123,6 +141,7 @@ export async function GET(request: Request) {
         ? await vault.storeGoogleOAuthCredentialForInvitation({ invitationId: invitation.id, googleEmail: googleEmail as string, credential: tokens, attemptHash: invitationAttemptHash as string })
         : await vault.storeGoogleOAuthCredential({ organizationId: pending.organization_id, actorUserId: pending.oauth_actor_user_id, credential: tokens, diagnosticCorrelationId: correlationId });
     } catch (error) {
+      logCredentialFailure(error);
       if (invitation) await recoverInvitation(admin, invitation.id, invitationAttemptHash as string);
       throw error;
     }
@@ -168,5 +187,9 @@ export async function GET(request: Request) {
       if (update.error || !update.data) throw update.error || new Error("The organization Drive configuration is no longer pending.");
     }
     return NextResponse.json({ organizationId: pending.organization_id, verificationStatus: "verified" });
-  } catch (error: any) { return NextResponse.json({ error: error.message || "Google Drive authorization could not be completed; configuration remains pending." }, { status: 503 }); }
+  } catch (error: any) {
+    logProviderFailure(error);
+    logCredentialFailure(error);
+    return NextResponse.json({ error: error.message || "Google Drive authorization could not be completed; configuration remains pending." }, { status: 503 });
+  }
 }
