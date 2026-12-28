@@ -107,14 +107,21 @@ export async function GET(request: Request) {
     const itemsById = new Map<string, any[]>();
     for (const item of requisitionItems.data || []) itemsById.set(String(item.requisition_id), [...(itemsById.get(String(item.requisition_id)) || []), item]);
     for (const row of rows) row.items = itemsById.get(String(row.id)) || [];
-    const [stateResult, orderedResult] = await Promise.all([
+    const [stateResult, orderedItemsResult] = await Promise.all([
       admin.from("purchase_requisition_line_approval_state").select("requisition_id,requisition_item_line_key,approval_status,current_approval_layer").in("requisition_id", ids),
-      admin.from("procurement_purchase_order_items").select("source_requisition_id,source_requisition_line_key,quantity,purchase_order:procurement_purchase_orders!procurement_po_items_purchase_order_org_fk!inner(status)").in("source_requisition_id", ids),
+      admin.from("procurement_purchase_order_items").select("purchase_order_id,source_requisition_id,source_requisition_line_key,quantity").in("source_requisition_id", ids),
     ]);
-    if (stateResult.error) throw stateResult.error; if (orderedResult.error) throw orderedResult.error;
+    if (stateResult.error) throw stateResult.error; if (orderedItemsResult.error) throw orderedItemsResult.error;
+    const orderedItems = orderedItemsResult.data || [];
+    const purchaseOrderIds = Array.from(new Set(orderedItems.map((item: any) => item.purchase_order_id).filter(Boolean)));
+    const purchaseOrdersResult = purchaseOrderIds.length
+      ? await admin.from("procurement_purchase_orders").select("id,status").eq("organization_id", auth.tenantContext?.organizationId || "").in("id", purchaseOrderIds)
+      : { data: [], error: null };
+    if (purchaseOrdersResult.error) throw purchaseOrdersResult.error;
+    const purchaseOrderStatus = new Map((purchaseOrdersResult.data || []).map((order: any) => [String(order.id), order.status]));
     const eligible = new Set((stateResult.data || []).filter((state: any) => state.approval_status === "approved" && state.current_approval_layer === null).map((state: any) => `${state.requisition_id}:${state.requisition_item_line_key}`));
     const consumed = new Map<string, number>();
-    for (const row of orderedResult.data || []) if (!['rejected', 'cancelled'].includes(row.purchase_order?.[0]?.status)) consumed.set(`${row.source_requisition_id}:${row.source_requisition_line_key}`, (consumed.get(`${row.source_requisition_id}:${row.source_requisition_line_key}`) || 0) + Number(row.quantity || 0));
+    for (const row of orderedItems) if (!['rejected', 'cancelled'].includes(purchaseOrderStatus.get(String(row.purchase_order_id)))) consumed.set(`${row.source_requisition_id}:${row.source_requisition_line_key}`, (consumed.get(`${row.source_requisition_id}:${row.source_requisition_line_key}`) || 0) + Number(row.quantity || 0));
     const indents = rows.flatMap((row: any) => (row.items || []).filter((item: any) => eligible.has(`${row.id}:${item.line_key}`)).map((item: any) => ({ requisition_id: row.id, requisition_number: row.requisition_number, requisition_date: row.requisition_date, company_id: row.company_id, site_id: row.site_id, ...item, ordered_quantity: consumed.get(`${row.id}:${item.line_key}`) || 0, remaining_quantity: Math.max(0, Number(item.quantity || 0) - (consumed.get(`${row.id}:${item.line_key}`) || 0)) })).filter((item: any) => item.remaining_quantity > 0));
     return NextResponse.json({ companies: companyResult.data || [], sites: siteResult.data || [], vendors: vendorOptions, items: itemResult.data || [], work_orders: workOrderResult.data || [], indents, gst_billing_masters: gstBillingMasters, billing_addresses: billingAddresses, terms_templates: termsTemplates, delivery_locations: deliveryLocations, site_contacts: siteContacts, address_contacts: addressContacts, letterheads });
   } catch (error: any) {
