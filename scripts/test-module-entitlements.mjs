@@ -18,4 +18,8 @@ for (const [moduleCode, parent] of Object.entries(valid)) {
 }
 assert.equal(hasModuleEntitlement(["accounts"], "vendors"), false, "cross-module entitlement must remain denied");
 assert.equal(hasModuleEntitlement(["purchase"], "company_bank_accounts"), false, "cross-tenant parent mismatch must remain denied");
+assert.equal(hasModuleEntitlement(["labour"], "labour_attendance"), true, "Labour parent entitlement must enable Labour Attendance");
+assert.equal(hasModuleEntitlement(["labour"], "labour_workers"), true, "Labour parent entitlement must preserve Labour Registration");
+assert.equal(hasModuleEntitlement(["labour"], "accounts"), false, "Labour entitlement must not enable unrelated modules");
+assert.equal(hasModuleEntitlement([], "labour_attendance"), false, "Labour Attendance remains denied without an entitlement");
 console.log(`validated ${Object.keys(valid).length} parent mappings with legacy compatibility disabled`);
