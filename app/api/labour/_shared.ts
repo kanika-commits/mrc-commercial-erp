@@ -954,7 +954,25 @@ export async function isAssignedMusterPm(access: LabourAccess, input: {
 }) {
   if (isGlobalOrSuperAdmin(access)) return true;
   const configuration = await getActiveMusterConfiguration(access, input);
-  return configuration?.pm_user_id === access.auth.user.id;
+  if (!configuration) return false;
+  const layers = await access.admin
+    .from("labour_site_approval_layers")
+    .select("id")
+    .eq("configuration_id", configuration.id)
+    .eq("organization_id", input.organizationId)
+    .eq("company_id", input.companyId)
+    .eq("site_id", input.siteId)
+    .eq("workflow_version", configuration.approval_workflow_version)
+    .eq("layer_sequence", 1)
+    .eq("approver_user_id", access.auth.user.id)
+    .eq("status", "active")
+    .limit(1)
+    .maybeSingle();
+  if (!layers.error) return Boolean(layers.data);
+  if (layers.error.code !== "42P01" && layers.error.code !== "PGRST205") throw layers.error;
+  // Compatibility only for installations predating approval layers. Never
+  // use the legacy field when the current layer table is available.
+  return configuration.pm_user_id === access.auth.user.id;
 }
 
 export async function isAssignedLabourHoHr(access: LabourAccess, input: {

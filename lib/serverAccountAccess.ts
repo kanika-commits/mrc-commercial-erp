@@ -30,6 +30,14 @@ function organizationRoleSchemaUnavailable(error: any) {
   return error?.code === "42703" || error?.code === "42P01";
 }
 
+function optionalOrganizationUserPermissionsTableMissing(error: any) {
+  if (!error || error.code === "42703") return false;
+  const message = String(error.message || error.details || error.hint || "").toLowerCase();
+  if (!message.includes("organization_user_permissions")) return false;
+  return (error.code === "42P01" && (message.includes("relation") || message.includes("table")))
+    || (error.code === "PGRST205" && (message.includes("table") || message.includes("schema cache")));
+}
+
 function normalize(value: unknown) {
   return String(value || "").trim().toLowerCase();
 }
@@ -86,6 +94,7 @@ export async function loadActiveAccountContext(
     profileResult,
     userRolesResult,
     userPermissionsResult,
+    organizationUserPermissionsResult,
     accessRowsResult,
   ] = await Promise.all([
     admin.from("profiles").select("id, email, full_name, status").eq("id", user.id).maybeSingle(),
@@ -97,6 +106,9 @@ export async function loadActiveAccountContext(
     // and the legacy role schema is detected; never use them to establish
     // organization scope.
     admin.from("user_permissions").select("module_code, action_code, allowed").eq("user_id", user.id),
+    organizationId
+      ? admin.from("organization_user_permissions").select("module_code, action_code, allowed").eq("user_id", user.id).eq("organization_id", organizationId)
+      : Promise.resolve({ data: [], error: null }),
     organizationId
       ? admin
         .from("user_access_assignments")
@@ -117,6 +129,7 @@ export async function loadActiveAccountContext(
   }
   if (userRolesResult.error) throw userRolesResult.error;
   if (userPermissionsResult.error) throw userPermissionsResult.error;
+  if (organizationUserPermissionsResult.error && !optionalOrganizationUserPermissionsTableMissing(organizationUserPermissionsResult.error)) throw organizationUserPermissionsResult.error;
   if (accessRowsResult.error) throw accessRowsResult.error;
 
   const profile = profileResult.data;
@@ -273,6 +286,7 @@ export async function loadActiveAccountContext(
   const permissions = [
     ...((rolePermissionsResult.data || []) as AccountPermission[]),
     ...((legacyRoleSchema ? userPermissionsResult.data || [] : organizationId ? [] : userPermissionsResult.data || []) as AccountPermission[]),
+    ...((organizationUserPermissionsResult.data || []) as AccountPermission[]),
   ];
 
   // A Platform Owner retains wildcard authority while a tenant hostname still

@@ -32,6 +32,7 @@ const rows = {
     { organization_id: "org-a", module_code: "companies", enabled: true },
     { organization_id: "org-b", module_code: "work_orders", enabled: true },
   ],
+  organization_user_permissions: [],
 };
 
 function query(table) {
@@ -51,6 +52,7 @@ const admin = { from: query };
 
 beforeEach(() => {
   rows.user_permissions = [{ user_id: "user-a", module_code: "work_orders", action_code: "view", allowed: true }];
+  rows.organization_user_permissions = [];
 });
 
 describe("organization-scoped account access", () => {
@@ -129,6 +131,85 @@ describe("organization-scoped account access", () => {
     expect(context.roleCodes).toContain("platform_owner");
     expect(context.permissions).not.toContainEqual({ module_code: "*", action_code: "*", allowed: true });
     expect(context.isGlobalAccess).toBe(false);
+  });
+
+  it("applies only an explicit organization-scoped override and denies it in another tenant", async () => {
+    rows.user_roles = [{ user_id: "user-a", role_id: "role-a", organization_id: null }];
+    rows.roles = [{ id: "role-a", role_code: "hr_manager", status: "active", organization_id: null }];
+    rows.role_permissions = [];
+    rows.user_permissions = [];
+    rows.organization_modules = [
+      { organization_id: "org-a", module_code: "hr", enabled: true },
+      { organization_id: "org-b", module_code: "hr", enabled: true },
+    ];
+    rows.organization_user_permissions = [
+      { user_id: "user-a", organization_id: "org-a", module_code: "hr_attendance_approval", action_code: "view", allowed: true },
+      { user_id: "user-a", organization_id: "org-a", module_code: "hr_attendance_approval", action_code: "approve", allowed: true },
+      { user_id: "user-a", organization_id: "org-a", module_code: "hr_attendance_approval", action_code: "reject", allowed: true },
+    ];
+    rows.user_access_assignments = [
+      { user_id: "user-a", organization_id: "org-a", company_id: "company-a", site_id: "site-a" },
+      { user_id: "user-a", organization_id: "org-b", company_id: "company-b", site_id: "site-b" },
+    ];
+    const orgA = await loadActiveAccountContext(admin, user, { organizationId: "org-a" });
+    expect(orgA.permissions).toEqual(expect.arrayContaining([
+      { module_code: "hr_attendance_approval", action_code: "view", allowed: true },
+      { module_code: "hr_attendance_approval", action_code: "approve", allowed: true },
+      { module_code: "hr_attendance_approval", action_code: "reject", allowed: true },
+    ]));
+    const orgB = await loadActiveAccountContext(admin, user, { organizationId: "org-b" });
+    expect(orgB.permissions).not.toEqual(expect.arrayContaining([{ module_code: "hr_attendance_approval", action_code: "view", allowed: true }]));
+    rows.user_roles = [
+      { user_id: "user-a", role_id: "role-a", organization_id: "org-a" },
+      { user_id: "user-a", role_id: "role-b", organization_id: "org-b" },
+      { user_id: "user-a", role_id: "role-owner", organization_id: null },
+    ];
+    rows.roles = [
+      { id: "role-a", role_code: "super_admin", status: "active", organization_id: "org-a" },
+      { id: "role-b", role_code: "super_admin", status: "active", organization_id: "org-b" },
+      { id: "role-owner", role_code: "platform_owner", status: "active", organization_id: null },
+    ];
+    rows.role_permissions = [
+      { role_id: "role-a", organization_id: "org-a", module_code: "companies", action_code: "view", allowed: true },
+      { role_id: "role-b", organization_id: "org-b", module_code: "work_orders", action_code: "edit", allowed: true },
+    ];
+    rows.organization_modules = [
+      { organization_id: "org-a", module_code: "companies", enabled: true },
+      { organization_id: "org-b", module_code: "work_orders", enabled: true },
+    ];
+    rows.user_access_assignments = [
+      { user_id: "user-a", organization_id: "org-a", company_id: "company-a", site_id: "site-a" },
+      { user_id: "user-a", organization_id: "org-b", company_id: "company-b", site_id: "site-b" },
+    ];
+  });
+
+  it("keeps existing access when the optional scoped table is absent", async () => {
+    const absentTableAdmin = {
+      from(table) {
+        const builder = query(table);
+        if (table === "organization_user_permissions") {
+          builder.then = (resolve) => Promise.resolve({ data: null, error: { code: "PGRST205", message: "Could not find the table 'public.organization_user_permissions' in the schema cache" } }).then(resolve);
+        }
+        return builder;
+      },
+    };
+    const context = await loadActiveAccountContext(absentTableAdmin, user, { organizationId: "org-a" });
+    expect(context).not.toHaveProperty("response");
+    expect(context.permissions).toContainEqual({ module_code: "companies", action_code: "view", allowed: true });
+    expect(context.permissions.some((permission) => permission.module_code === "hr_attendance_approval")).toBe(false);
+  });
+
+  it("fails closed for an unrelated schema-cache error", async () => {
+    const brokenAdmin = {
+      from(table) {
+        const builder = query(table);
+        if (table === "organization_user_permissions") {
+          builder.then = (resolve) => Promise.resolve({ data: null, error: { code: "PGRST205", message: "Could not find the table 'public.other_table' in the schema cache" } }).then(resolve);
+        }
+        return builder;
+      },
+    };
+    await expect(loadActiveAccountContext(brokenAdmin, user, { organizationId: "org-a" })).rejects.toMatchObject({ code: "PGRST205" });
   });
 
   it("keeps the global Platform Owner path separate", async () => {
