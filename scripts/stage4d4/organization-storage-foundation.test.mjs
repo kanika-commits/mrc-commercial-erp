@@ -19,7 +19,21 @@ function query(table) {
 }
 const db = {
   from: query,
-  rpc: async (name, args) => { state.rpcCalls.push({ name, args }); return { data: null, error: null }; },
+  rpc: async (name, args) => {
+    state.rpcCalls.push({ name, args });
+    if (name === "save_organization_storage_configuration") {
+      configs.set(args.p_organization_id, {
+        organization_id: args.p_organization_id,
+        provider: args.p_provider,
+        secret_ref: args.p_secret_ref,
+        drive_root_id: args.p_drive_root_id,
+        drive_destination_ids: args.p_drive_destination_ids,
+        verification_status: "pending",
+        verified_at: null,
+      });
+    }
+    return { data: null, error: null };
+  },
 };
 process.env.NEXT_PUBLIC_SUPABASE_URL = "https://synthetic.invalid";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "synthetic-service";
@@ -27,6 +41,12 @@ vi.mock("@supabase/supabase-js", () => ({ createClient: vi.fn(() => db) }));
 vi.mock("@/lib/serverPermissions", () => ({ loadPermissionContext: vi.fn(async () => state.roleCodes.includes("platform_owner")
   ? { user: { id: "owner", email: "owner@example.test" }, roleCodes: state.roleCodes, permissions: [] }
   : { response: new Response(JSON.stringify({ error: "Platform Owner access required." }), { status: 403 }) }) }));
+vi.mock("@/lib/serverPlatform", () => ({
+  platformAdminClient: vi.fn(() => db),
+  requirePlatformOwner: vi.fn(async () => state.roleCodes.includes("platform_owner")
+    ? { user: { id: "owner", email: "owner@example.test" }, roleCodes: state.roleCodes }
+    : { response: new Response(JSON.stringify({ error: "Platform Owner access required." }), { status: 403 }) }),
+}));
 vi.mock("@/lib/auditEvent", () => ({ recordAuditEvent: vi.fn(async () => undefined) }));
 
 function request(url, init = {}) {
@@ -42,7 +62,7 @@ describe("Stage 5 organization-specific Drive foundation", () => {
     const page = fs.readFileSync(new URL("../../app/admin/organization-storage/page.tsx", import.meta.url), "utf8");
     expect(page).toContain("Drive integration is not ready for consent.");
     expect(page).toContain("server-side credential vault");
-    expect(page).toContain("Folder IDs are recorded by the server");
+    expect(page).toContain("Folders are created only after OAuth, root verification, and vault setup succeed.");
     expect(page).toContain("readiness?.integrationAvailable === true");
     expect(page).toContain("!integrationAvailable || busy");
   });
@@ -72,6 +92,21 @@ describe("Stage 5 organization-specific Drive foundation", () => {
     expect(await response.json()).toMatchObject({ organizationId: "org-a", provider: "google_drive", verificationStatus: "pending" });
     expect(state.rpcCalls[0]).toMatchObject({ name: "save_organization_storage_configuration", args: { p_organization_id: "org-a", p_secret_ref: null, p_drive_root_id: null, p_drive_destination_ids: {} } });
     expect(JSON.stringify(state.rpcCalls[0])).not.toContain("raw-secret");
+  });
+
+  it("persists an existing-root mapping, reloads it, and lets invitation validation use the same organization", async () => {
+    const route = await import("../../app/api/admin/organization-storage/route.ts");
+    const invitations = await import("../../app/api/admin/organization-storage/invitations/route.ts");
+    const response = await route.PUT(json("http://admin.test/api/admin/organization-storage", {
+      organization_id: "org-a", provider: "google_drive", existing_root: true,
+      drive_root_id: "shared-root", drive_destination_ids: { work_orders: "wo-files", __existing_root_name: "WO & PO" },
+    }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ organizationId: "org-a", provider: "google_drive", driveRootId: "shared-root", verificationStatus: "pending" });
+    const reload = await route.GET(request("http://admin.test/api/admin/organization-storage?organization_id=org-a"));
+    expect(await reload.json()).toMatchObject({ organizationId: "org-a", provider: "google_drive", driveRootId: "shared-root", driveDestinationIds: { work_orders: "wo-files", __existing_root_name: "WO & PO" } });
+    const invite = await invitations.POST(json("http://admin.test/api/admin/organization-storage/invitations", { organization_id: "org-a", email: "owner@example.test" }, "POST"));
+    expect(invite.status).not.toBe(409);
   });
 
   it("supports explicit SiteQube-managed Drive selection without changing verification state", async () => {

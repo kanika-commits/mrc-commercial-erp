@@ -56,7 +56,16 @@ export async function saveOrganizationStorageConfig(admin: AdminClient, input: {
   if (provider === "supabase_storage" && (input.credentialRef || input.driveRootId || Object.keys(input.driveDestinationIds || {}).length)) throw new Error("Supabase Storage must not receive Drive credentials or folder IDs.");
   const result = await admin.rpc("save_organization_storage_configuration", { p_organization_id: input.organizationId, p_provider: provider, p_drive_root_id: input.driveRootId || null, p_drive_destination_ids: input.driveDestinationIds || {}, p_secret_ref: input.credentialRef || null, p_actor_user_id: input.actorUserId });
   if (result.error) throw result.error;
-  return result.data;
+  const persisted = await loadOrganizationStorageConfig(admin, input.organizationId);
+  if (!persisted || persisted.provider !== provider || persisted.verification_status !== "pending") {
+    throw new Error("The storage configuration was not persisted. Refresh and try again.");
+  }
+  if (provider === "google_drive" && input.existingRoot &&
+      (persisted.drive_root_id !== input.driveRootId ||
+       JSON.stringify(persisted.drive_destination_ids || {}) !== JSON.stringify(input.driveDestinationIds || {}))) {
+    throw new Error("The existing Google Drive root mapping was not persisted. No invitation was sent.");
+  }
+  return persisted;
 }
 
 export async function revokeOrganizationStorageSecret(admin: AdminClient, organizationId: string, actorUserId: string) {

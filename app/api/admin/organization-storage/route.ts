@@ -74,9 +74,9 @@ export async function PUT(request: Request) {
     if (provider === "siteqube_drive" && !driveRootId) return NextResponse.json({ error: "SiteQube-managed Drive configuration requires a root folder." }, { status: 400 });
     if (provider === "siteqube_drive" && !credentialRef) return NextResponse.json({ error: "SiteQube-managed Drive requires a server-side credential_ref." }, { status: 400 });
     if (!["google_drive", "siteqube_drive", "supabase_storage"].includes(provider)) return NextResponse.json({ error: "Unsupported organization storage provider." }, { status: 400 });
-    await saveOrganizationStorageConfig(admin, { organizationId: selected.organization.id, provider, credentialRef, driveRootId, driveDestinationIds: destinations, actorUserId: access.user.id, existingRoot });
+    const persisted = await saveOrganizationStorageConfig(admin, { organizationId: selected.organization.id, provider, credentialRef, driveRootId, driveDestinationIds: destinations, actorUserId: access.user.id, existingRoot });
     await recordAuditEvent(admin, access.user, { organizationId: selected.organization.id, moduleCode: "organization_storage", entityType: "organization_storage_configuration", recordId: selected.organization.id, action: "update", description: "Organization storage configuration changed; verification remains pending." }, request);
-    return NextResponse.json({ organizationId: selected.organization.id, provider, verificationStatus: "pending" });
+    return NextResponse.json({ organizationId: selected.organization.id, provider: persisted.provider, driveRootId: persisted.drive_root_id, driveDestinationIds: persisted.drive_destination_ids || {}, verificationStatus: persisted.verification_status });
   } catch (error: any) { return NextResponse.json({ error: error.message || "Could not save organization storage configuration." }, { status: 500 }); }
 }
 
