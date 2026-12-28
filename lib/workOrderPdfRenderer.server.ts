@@ -74,7 +74,7 @@ export function structuredTermsFromSnapshot(input: unknown): any[] | null {
     return null;
   }
 }
-function normalizeStructuredTerms(input: unknown): Array<{ heading: string; clause_body: string; sort_order: number; identity: string }> | null {
+export function normalizeStructuredTerms(input: unknown): Array<{ heading: string; clause_body: string; sort_order: number; identity: string }> | null {
   const clauses = structuredTermsFromSnapshot(input);
   if (!clauses) return null;
   const normalized = clauses
@@ -90,7 +90,11 @@ function normalizeStructuredTerms(input: unknown): Array<{ heading: string; clau
   // description as adjacent heading-only records. Treat each pair as one
   // clause, matching MRC's live renderer and preventing duplicate clause
   // numbers from colliding with the following heading.
-  if (normalized.length > 1 && normalized.length % 2 === 0 && normalized.every((clause) => !clause.clause_body.trim())) {
+  const alternatingBodyRecords = normalized.length > 1 && normalized.length % 2 === 0 && normalized.every((clause, index) => {
+    if (index % 2 === 0) return !clause.clause_body.trim();
+    return !clause.clause_body.trim() || /^(?:the|these|this|that|any|all|vendor|contractor|employer|buyer|seller)\b/i.test(clause.heading) || /[,.;:]$/.test(clause.heading);
+  });
+  if (alternatingBodyRecords) {
     const paired: typeof normalized = [];
     for (let index = 0; index < normalized.length; index += 2) {
       paired.push({
@@ -630,7 +634,7 @@ export async function renderWorkOrderPdf(row: any, assets: WorkOrderLetterheadAs
   const clauseBlocks: Array<{ heading: string; body: string[] }> = [];
   let currentClause: { heading: string; body: string[] } | null = null;
   if (structuredTerms) structuredTerms.forEach((clause) => clauseBlocks.push({ heading: clause.heading, body: [clause.clause_body], identity: clause.identity } as any));
-  else if (String(row.wo_number || "").trim().toUpperCase() === "CRPF/GLC/123" && legacyParagraphs.length > 0 && legacyParagraphs.every((paragraph) => {
+  else if (legacyParagraphs.length > 0 && legacyParagraphs.every((paragraph) => {
     const lines = paragraph.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
     return lines.length > 1 && !/^\s*\d+\.\s+/.test(lines[0]);
   })) {
