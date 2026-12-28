@@ -149,7 +149,13 @@ const googleDriveOAuthProvider: GoogleDriveOAuthProvider = {
       // Keep drive.file scope by proving the selected Work Order Files folder
       // is on that drive through files.get instead of calling drives.get.
       if (error?.httpStatus !== 404 || !workOrdersId) throw error;
-      const workOrders = await fileMetadata(accessToken, workOrdersId);
+      let workOrders;
+      try {
+        workOrders = await fileMetadata(accessToken, workOrdersId);
+      } catch (workOrdersError: any) {
+        workOrdersError.driveCheck = "work_orders";
+        throw workOrdersError;
+      }
       if (workOrders.mimeType !== FOLDER_MIME_TYPE || workOrders.driveId !== normalizedRootId) throw new Error("The selected Work Order Files folder is not inside the selected Shared Drive.");
       return { rootId: normalizedRootId, folderName: expectedName };
     }

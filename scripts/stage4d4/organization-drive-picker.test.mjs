@@ -57,10 +57,14 @@ describe("Organization Drive Picker validation", () => {
 
 describe("Organization Drive Picker views", () => {
   it("enables Shared Drive selection for the root and keeps Work Order Files as a folder selection", async () => {
-    const source = await (await import("node:fs/promises")).readFile("app/admin/organization-storage/page.tsx", "utf8");
+    const fs = await import("node:fs/promises");
+    const source = await fs.readFile("app/admin/organization-storage/page.tsx", "utf8");
+    const providerSource = await fs.readFile("lib/googleDriveOAuthProvider.ts", "utf8");
     expect(source).toContain("setEnableDrives(true)");
     expect(source).toContain("ViewId.DRIVES");
     expect(source).toContain("ViewId.FOLDERS");
+    expect(providerSource).toContain("supportsAllDrives=true");
+    expect(providerSource).toContain("driveId");
     expect(source).toContain('scope: "https://www.googleapis.com/auth/drive.file"');
   });
 });
