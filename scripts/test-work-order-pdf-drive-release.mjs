@@ -8,11 +8,13 @@ const approved = fs.readFileSync("lib/workOrderApprovedPdf.server.ts", "utf8");
 const renderer = fs.readFileSync("lib/workOrderPdfRenderer.server.ts", "utf8");
 
 assert.match(route, /requireAnyPermission/);
-assert.match(route, /isInOrganizationScope/);
+assert.match(route, /resolveTenantContextForRequest/);
+assert.match(route, /\.eq\("organization_id", tenant\.organizationId\)/);
+assert.match(route, /loadApprovalScope/);
 assert.match(route, /String\(order\.approval_status \|\| ""\)\.toLowerCase\(\) !== "approved"/);
 assert.match(route, /addWorkOrderDraftWatermark/);
 assert.match(route, /renderWorkOrderPdf\(/);
-assert.match(route, /renderApprovedWorkOrderPdfById\(admin, id\)/);
+assert.match(route, /renderApprovedWorkOrderPdfById\(admin, id, tenant\.organizationId\)/);
 assert.doesNotMatch(route, /pilot-reviewed-pdf/);
 assert.match(page, /Official approved PDF/);
 assert.match(page, /Draft\/reviewed PDF/);
