@@ -3,6 +3,7 @@ import { adminClient, applyCompanySiteAccess, applyOrganizationAccess, jsonError
 import { requirePurchaseOrderPermission } from "@/lib/serverPurchaseOrderAccess";
 import { attachCurrentSendBackComments } from "@/lib/procurement/poSendBackPresentation";
 import { trackDisposableProcurementRecord } from "@/lib/disposableProcurementCleanup.server";
+import { isPurchaseOrderRevision, purchaseOrderRevisionIndicator } from "@/lib/procurement/purchaseOrderRevisionStatus";
 
 const MODULE = "procurement_purchase_orders";
 const PO_PURPOSES = new Set(["General Purchase", "Asset Purchase", "Recover from contractor"]);
@@ -69,10 +70,10 @@ export async function GET(request: Request) {
     }
     let purchaseOrders = [...families.values()]
       .map((family) => {
-        const open = family.filter((row) => ["draft", "pending_approval", "sent_back"].includes(row.status)).sort((a, b) => Number(b.revision_no || 0) - Number(a.revision_no || 0))[0];
+        const open = family.filter((row) => isPurchaseOrderRevision(row) && ["draft", "pending_approval", "sent_back"].includes(row.status)).sort((a, b) => Number(b.revision_no || 0) - Number(a.revision_no || 0))[0];
         const effective = family.filter((row) => ["approved", "issued"].includes(row.status) && !row.superseded_by_revision_id).sort((a, b) => Number(b.revision_no || 0) - Number(a.revision_no || 0))[0];
         const selected = open || effective || [...family].sort((a, b) => Number(b.revision_no || 0) - Number(a.revision_no || 0))[0];
-        return selected ? { ...selected, revision_indicator: open ? "Revision in Progress" : effective ? "Current" : "Historical", revision_history: family } : null;
+        return selected ? { ...selected, revision_indicator: purchaseOrderRevisionIndicator(selected, Boolean(open)) || (effective ? "Current" : "Historical"), revision_history: family } : null;
       })
       .filter(Boolean);
     const purchaseOrderIds = purchaseOrders.map((row: any) => row.id).filter(Boolean);
