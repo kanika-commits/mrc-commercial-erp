@@ -26,13 +26,13 @@ describe("existing clone Drive root setup", () => {
 
   it("keeps setup scoped to the supplied organization", async () => {
     const state = { roots: new Map([["root", { name: "SiteQube Clone Test - MRCG" }]]), children: new Map() };
-    await expect(provisionExistingOrganizationDriveTree({ organizationId: "mrc", rootId: "root", rootName: "SiteQube Clone Test - MRCG", accessToken: "access", provider: providerFor(state) })).resolves.toMatchObject({ rootId: "root" });
+    await expect(provisionExistingOrganizationDriveTree({ organizationId: "mrc", rootId: "root", rootName: "SiteQube Clone Test - MRCG", accessToken: "access", destinationIds: { work_orders: "work-orders" }, provider: providerFor(state) })).resolves.toMatchObject({ rootId: "root", destinationIds: { work_orders: "work-orders" } });
   });
 
   it("rejects an inaccessible or incorrectly named folder and a Production root", async () => {
     const state = { roots: new Map([["root", { name: "Other Folder" }], ["conflict", { name: "SiteQube Clone Test - MRCG", organizationId: "other-org" }], ["production", { name: "SiteQube Clone Test - MRCG", environment: "production" }]]), children: new Map() };
     const provider = providerFor(state);
-    await expect(provisionExistingOrganizationDriveTree({ organizationId: "mrc", rootId: "root", rootName: "SiteQube Clone Test - MRCG", accessToken: "access", provider })).rejects.toThrow("Wrong or inaccessible folder");
+    await expect(provisionExistingOrganizationDriveTree({ organizationId: "mrc", rootId: "root", rootName: "SiteQube Clone Test - MRCG", accessToken: "access", destinationIds: { work_orders: "work-orders" }, provider })).rejects.toThrow("Wrong or inaccessible folder");
     await expect(provisionExistingOrganizationDriveTree({ organizationId: "mrc", rootId: "conflict", rootName: "SiteQube Clone Test - MRCG", accessToken: "access", provider })).rejects.toThrow("Wrong or inaccessible folder");
     await expect(provisionExistingOrganizationDriveTree({ organizationId: "mrc", rootId: "production", rootName: "SiteQube Clone Test - MRCG", accessToken: "access", provider })).rejects.toThrow("Wrong or inaccessible folder");
   });
@@ -40,10 +40,9 @@ describe("existing clone Drive root setup", () => {
   it("creates all standard folders once and reuses them idempotently", async () => {
     const state = { roots: new Map([["root", { name: "SiteQube Clone Test - MRCG" }]]), children: new Map() };
     const provider = providerFor(state);
-    const first = await provisionExistingOrganizationDriveTree({ organizationId: "mrc", rootId: "root", rootName: "SiteQube Clone Test - MRCG", accessToken: "access", provider });
-    const second = await provisionExistingOrganizationDriveTree({ organizationId: "mrc", rootId: "root", rootName: "SiteQube Clone Test - MRCG", accessToken: "access", provider });
+    const first = await provisionExistingOrganizationDriveTree({ organizationId: "mrc", rootId: "root", rootName: "SiteQube Clone Test - MRCG", accessToken: "access", destinationIds: { work_orders: "work-orders" }, provider });
+    const second = await provisionExistingOrganizationDriveTree({ organizationId: "mrc", rootId: "root", rootName: "SiteQube Clone Test - MRCG", accessToken: "access", destinationIds: { work_orders: "work-orders" }, provider });
     expect(second).toEqual(first);
-    expect(state.children.get("root")).toHaveLength(5);
-    expect(state.children.get("root").map((item) => item.fileName)).toEqual(["Work Order Files", "RA Bills", "Invoices", "Debit Notes", "Contractor Docs"]);
+    expect(state.children.get("root") || []).toHaveLength(0);
   });
 });

@@ -117,7 +117,7 @@ export async function provisionOrganizationDriveTree(input: { organizationId: st
   return { rootId, destinationIds };
 }
 
-export async function provisionExistingOrganizationDriveTree(input: { organizationId: string; rootId: string; rootName: string; accessToken: string; provider?: ReturnType<typeof getGoogleDriveOAuthProvider> }) {
+export async function provisionExistingOrganizationDriveTree(input: { organizationId: string; rootId: string; rootName: string; accessToken: string; destinationIds: Record<string, string>; provider?: ReturnType<typeof getGoogleDriveOAuthProvider> }) {
   const organizationId = String(input.organizationId || "").trim();
   const rootId = String(input.rootId || "").trim();
   if (!organizationId || !rootId || !input.accessToken?.trim()) throw new Error("Organization, existing Drive root, and Google access token are required.");
@@ -125,9 +125,10 @@ export async function provisionExistingOrganizationDriveTree(input: { organizati
   const root = await provider.verifyExistingOrganizationRoot({ accessToken: input.accessToken, rootId, organizationId, expectedName: input.rootName });
   if (root.rootId !== rootId || root.folderName !== input.rootName) throw new Error("The selected Google Drive root did not match the clone configuration.");
   const destinationIds: Record<string, string> = {};
-  for (const [key, folderName] of Object.entries(EXISTING_ROOT_DRIVE_DESTINATIONS)) {
-    const destinationId = await ensureOrganizationDriveFolder(provider, input.accessToken, organizationId, rootId, folderName, `organization:${key}`);
-    const verified = await provider.verifyOrganizationDestination({ accessToken: input.accessToken, rootId, destinationId, organizationId });
+  for (const [key] of Object.entries({ work_orders: EXISTING_ROOT_DRIVE_DESTINATIONS.work_orders })) {
+    const destinationId = String(input.destinationIds?.[key] || "").trim();
+    if (!destinationId) throw new Error(`An explicit existing folder ID is required for ${key}.`);
+    const verified = await provider.verifyOrganizationDestination({ accessToken: input.accessToken, rootId, destinationId, organizationId, allowUnmanaged: true });
     if (verified.destinationId !== destinationId) throw new Error(`The ${key} Drive destination could not be verified.`);
     destinationIds[key] = destinationId;
   }

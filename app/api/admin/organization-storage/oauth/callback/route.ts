@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { platformAdminClient } from "@/lib/serverPlatform";
 import { assertConfiguredCallback, hashOAuthSessionForHost, hashOAuthValue, readOAuthSessionCookie } from "@/lib/organizationDriveOAuth";
 import { GoogleProviderRequestError, getGoogleDriveOAuthProvider } from "@/lib/googleDriveOAuthProvider";
-import { provisionOrganizationDriveTree } from "@/lib/organizationDrive";
+import { provisionExistingOrganizationDriveTree, provisionOrganizationDriveTree } from "@/lib/organizationDrive";
+import { loadOrganizationStorageConfig } from "@/lib/platformOrganizationStorage";
 import { getServerCredentialVault } from "@/lib/serverCredentialVault";
 import { invitationSessionHash, readInvitationSessionCookie } from "@/lib/organizationDriveInvitation";
 
@@ -125,9 +126,25 @@ export async function GET(request: Request) {
       if (invitation) await recoverInvitation(admin, invitation.id, invitationAttemptHash as string);
       throw error;
     }
+    const pendingConfig = await loadOrganizationStorageConfig(admin, pending.organization_id);
+    const usesExistingRoot = Boolean(
+      pendingConfig?.provider === "google_drive" &&
+      pendingConfig.verification_status === "pending" &&
+      pendingConfig.drive_root_id &&
+      Object.keys(pendingConfig.drive_destination_ids || {}).length > 0,
+    );
     let tree;
     try {
-      tree = await provisionOrganizationDriveTree({ organizationId: pending.organization_id, organizationName: organization.data.name, accessToken: tokens.accessToken, provider });
+      tree = usesExistingRoot
+        ? await provisionExistingOrganizationDriveTree({
+          organizationId: pending.organization_id,
+          rootId: pendingConfig!.drive_root_id!,
+          rootName: String(pendingConfig!.drive_destination_ids?.__existing_root_name || organization.data.name),
+          destinationIds: Object.fromEntries(Object.entries(pendingConfig!.drive_destination_ids || {}).filter(([key]) => key !== "__existing_root_name")),
+          accessToken: tokens.accessToken,
+          provider,
+        })
+        : await provisionOrganizationDriveTree({ organizationId: pending.organization_id, organizationName: organization.data.name, accessToken: tokens.accessToken, provider });
     } catch (error) {
       logProviderFailure(error);
       if (invitation) {

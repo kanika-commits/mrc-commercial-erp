@@ -19,7 +19,7 @@ export type GoogleDriveOAuthProvider = {
   refreshAccessToken(input: { refreshToken: string }): Promise<{ accessToken: string; expiresAt: string | null }>;
   verifyOrganizationRoot(input: { accessToken: string; rootId: string; organizationId: string }): Promise<VerifiedGoogleDriveAccess>;
   verifyExistingOrganizationRoot(input: { accessToken: string; rootId: string; organizationId: string; expectedName: string }): Promise<{ rootId: string; folderName: string }>;
-  verifyOrganizationDestination(input: { accessToken: string; rootId: string; destinationId: string; organizationId: string }): Promise<{ destinationId: string }>;
+  verifyOrganizationDestination(input: { accessToken: string; rootId: string; destinationId: string; organizationId: string; allowUnmanaged?: boolean }): Promise<{ destinationId: string }>;
   verifyOrganizationFolder(input: { accessToken: string; rootId: string; folderId: string; organizationId: string; expectedName: string; expectedKey: string }): Promise<{ folderId: string; folderName: string }>;
   verifyOrganizationFile(input: { accessToken: string; rootId: string; fileId: string; organizationId: string }): Promise<{ fileId: string }>;
   createFolder(input: { accessToken: string; parentFolderId: string; folderName: string; appProperties?: Record<string, string> }): Promise<{ folderId: string; folderName: string }>;
@@ -145,10 +145,10 @@ const googleDriveOAuthProvider: GoogleDriveOAuthProvider = {
     return { rootId: normalizedRootId, folderName: root.name };
   },
 
-  async verifyOrganizationDestination({ accessToken, rootId, destinationId, organizationId }) {
+  async verifyOrganizationDestination({ accessToken, rootId, destinationId, organizationId, allowUnmanaged = false }) {
     const destination = await fileMetadata(accessToken, destinationId);
     const isRoot = destinationId === rootId;
-    if (destination.mimeType !== FOLDER_MIME_TYPE || destination.appProperties?.siteqube_organization_id !== organizationId || (!isRoot && !(await isDescendant(accessToken, rootId, destinationId)))) throw new Error("The Google Drive destination is outside the organization root.");
+    if (destination.mimeType !== FOLDER_MIME_TYPE || (!allowUnmanaged && destination.appProperties?.siteqube_organization_id !== organizationId) || (!isRoot && !(await isDescendant(accessToken, rootId, destinationId)))) throw new Error("The Google Drive destination is outside the organization root.");
     return { destinationId };
   },
 

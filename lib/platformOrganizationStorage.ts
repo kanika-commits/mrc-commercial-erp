@@ -47,10 +47,11 @@ export async function loadOrganizationStorageConfig(admin: AdminClient, organiza
   return result.data as OrganizationStorageConfig;
 }
 
-export async function saveOrganizationStorageConfig(admin: AdminClient, input: { organizationId: string; provider: unknown; driveRootId?: string | null; driveDestinationIds?: Record<string, string>; credentialRef?: string | null; actorUserId: string }) {
+export async function saveOrganizationStorageConfig(admin: AdminClient, input: { organizationId: string; provider: unknown; driveRootId?: string | null; driveDestinationIds?: Record<string, string>; credentialRef?: string | null; actorUserId: string; existingRoot?: boolean }) {
   const provider = assertOrganizationStorageProvider(input.provider);
   if (provider === "siteqube_drive" && !input.driveRootId) throw new Error("SiteQube-managed Drive requires a root folder.");
-  if (provider === "google_drive" && (input.driveRootId || Object.keys(input.driveDestinationIds || {}).length || input.credentialRef)) throw new Error("Google Drive folders and credentials are created server-side after OAuth consent.");
+  if (provider === "google_drive" && !input.existingRoot && (input.driveRootId || Object.keys(input.driveDestinationIds || {}).length || input.credentialRef)) throw new Error("Google Drive folders and credentials are created server-side after OAuth consent.");
+  if (provider === "google_drive" && input.existingRoot && (!input.driveRootId || Object.keys(input.driveDestinationIds || {}).length === 0 || input.credentialRef)) throw new Error("Existing Google Drive setup requires an explicit root and folder mapping, but no credential reference.");
   if (provider === "siteqube_drive" && !input.credentialRef) throw new Error("SiteQube-managed Drive requires a server-side credential reference.");
   if (provider === "supabase_storage" && (input.credentialRef || input.driveRootId || Object.keys(input.driveDestinationIds || {}).length)) throw new Error("Supabase Storage must not receive Drive credentials or folder IDs.");
   const result = await admin.rpc("save_organization_storage_configuration", { p_organization_id: input.organizationId, p_provider: provider, p_drive_root_id: input.driveRootId || null, p_drive_destination_ids: input.driveDestinationIds || {}, p_secret_ref: input.credentialRef || null, p_actor_user_id: input.actorUserId });
