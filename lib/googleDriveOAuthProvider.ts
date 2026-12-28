@@ -92,6 +92,13 @@ async function fileMetadata(accessToken: string, fileId: string) {
   return driveJson(accessToken, `${GOOGLE_DRIVE_API}/files/${id}?fields=id,name,mimeType,parents,trashed,webViewLink,size,appProperties&supportsAllDrives=true`);
 }
 
+async function sharedDriveMetadata(accessToken: string, driveId: string) {
+  const id = encodeURIComponent(driveId.trim());
+  const response = await fetch(`${GOOGLE_DRIVE_API}/drives/${id}?fields=id,name`, { headers: accessHeaders(accessToken) });
+  if (response.status === 404) return null;
+  return readProviderResponse(response, "drive_metadata");
+}
+
 async function isDescendant(accessToken: string, rootId: string, fileId: string) {
   let current = String(fileId || "").trim();
   const root = String(rootId || "").trim();
@@ -140,6 +147,15 @@ const googleDriveOAuthProvider: GoogleDriveOAuthProvider = {
 
   async verifyExistingOrganizationRoot({ accessToken, rootId, organizationId, expectedName }) {
     const normalizedRootId = rootId.trim();
+    // Picker returns a Shared Drive ID for ViewId.DRIVES. A Shared Drive is
+    // not a Drive file, so files.get(sharedDriveId) returns 404 even when the
+    // consenting account can access it. Validate it through drives.get first;
+    // ordinary folder IDs continue through the files.get path below.
+    const sharedDrive = await sharedDriveMetadata(accessToken, normalizedRootId);
+    if (sharedDrive) {
+      if (sharedDrive.id !== normalizedRootId || sharedDrive.name !== expectedName) throw new Error("The selected Shared Drive could not be verified for this clone.");
+      return { rootId: normalizedRootId, folderName: sharedDrive.name };
+    }
     const root = await fileMetadata(accessToken, normalizedRootId);
     if (root.id !== normalizedRootId || root.trashed || root.mimeType !== FOLDER_MIME_TYPE || root.name !== expectedName || (root.appProperties?.siteqube_organization_id && root.appProperties.siteqube_organization_id !== organizationId) || (root.appProperties?.siteqube_environment && root.appProperties.siteqube_environment !== "clone")) throw new Error("The selected Google Drive folder could not be verified for this clone.");
     return { rootId: normalizedRootId, folderName: root.name };
