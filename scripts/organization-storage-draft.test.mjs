@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
+import fs from "node:fs";
 import { shouldHydrateStorageDraft, storageDraftFromConfig } from "../lib/organizationStorageDraft";
 
 describe("Organization Drive draft protection", () => {
+  it("verifies existing-root mappings by fields rather than JSON key order", () => {
+    const source = fs.readFileSync("lib/platformOrganizationStorage.ts", "utf8");
+    expect(source).toContain("sameExistingRootMapping");
+    expect(source).not.toContain("JSON.stringify(persisted.drive_destination_ids || {})");
+    expect(source).toContain("persistedDestinations.work_orders === inputDestinations.work_orders");
+  });
   it("keeps a dirty draft during same-organization background refresh", () => {
     expect(shouldHydrateStorageDraft("org-a", "org-a", true)).toBe(false);
   });

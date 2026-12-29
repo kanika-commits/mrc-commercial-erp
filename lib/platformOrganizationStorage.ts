@@ -24,6 +24,18 @@ export function assertOrganizationStorageProvider(value: unknown): OrganizationS
   if (value !== "google_drive" && value !== "siteqube_drive" && value !== "supabase_storage") throw new Error("A supported organization storage provider is required.");
   return value;
 }
+
+function sameExistingRootMapping(
+  persisted: OrganizationStorageConfig,
+  input: { driveRootId?: string | null; driveDestinationIds?: Record<string, string> },
+) {
+  const persistedDestinations = persisted.drive_destination_ids || {};
+  const inputDestinations = input.driveDestinationIds || {};
+  return persisted.drive_root_id === (input.driveRootId || null)
+    && persistedDestinations.work_orders === inputDestinations.work_orders
+    && persistedDestinations.__existing_root_name === inputDestinations.__existing_root_name
+    && persistedDestinations.__shared_drive_id === inputDestinations.__shared_drive_id;
+}
 export function organizationObjectKey(organizationId: string, entityScope: string, entityId: string, fileName: string) {
   return [organizationId, entityScope, entityId, fileName].map((part) => String(part || "").trim()).join("/");
 }
@@ -61,8 +73,7 @@ export async function saveOrganizationStorageConfig(admin: AdminClient, input: {
     throw new Error("The storage configuration was not persisted. Refresh and try again.");
   }
   if (provider === "google_drive" && input.existingRoot &&
-      (persisted.drive_root_id !== input.driveRootId ||
-       JSON.stringify(persisted.drive_destination_ids || {}) !== JSON.stringify(input.driveDestinationIds || {}))) {
+      !sameExistingRootMapping(persisted, input)) {
     throw new Error("The existing Google Drive root mapping was not persisted. No invitation was sent.");
   }
   return persisted;
