@@ -29,6 +29,10 @@ function wholeRupee(value: unknown) {
   return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
 }
 
+function canCorrectRate(roleCodes: string[]) {
+  return roleCodes.includes("platform_owner");
+}
+
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
     const access = await requireLabourTenantPermission(request, "labour_workers", "change_rate");
@@ -67,6 +71,20 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (!reason || reason.length < 10) return jsonError("Reason must be at least 10 characters.");
     if (baseRate === null) return jsonError("New Daily Rate must be a positive whole rupee amount.");
     if (effectiveTo && effectiveTo < effectiveFrom) return jsonError("Effective to cannot be before effective from.");
+    const { data: currentDeployment, error: currentDeploymentError } = await access.admin
+      .from("labour_deployments")
+      .select("id, effective_from, wage_rate, company_id, site_id")
+      .eq("labour_worker_id", id)
+      .eq("organization_id", worker.organization_id)
+      .eq("status", "active")
+      .is("effective_to", null)
+      .maybeSingle();
+    if (currentDeploymentError) throw currentDeploymentError;
+    const rateCorrection = payload.rate_correction === true;
+    if (rateCorrection && !canCorrectRate(access.auth.roleCodes)) return jsonError("Only the Platform Owner can correct an existing wage rate.", 403);
+    if (currentDeployment && effectiveFrom <= currentDeployment.effective_from && !rateCorrection) {
+      return jsonError(`Effective from date must be after the current deployment start date (${currentDeployment.effective_from}).`);
+    }
     const tradeCheck = await validateTrade(access, worker.organization_id, payload.trade_id || worker.labour_trade_id);
     if ("error" in tradeCheck) return jsonError(tradeCheck.error || "Selected labour category is not available.", 403);
     const workOrderCheck = await validateWorkOrder(access, worker.organization_id, worker.current_company_id, worker.current_site_id, payload.work_order_id || worker.current_work_order_id);
@@ -80,8 +98,41 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       .neq("status", "cancelled");
     if (existingError) throw existingError;
     const currentRate = (existing || []).find((rate: any) => rate.effective_from <= effectiveFrom && (!rate.effective_to || rate.effective_to >= effectiveFrom));
-    if (currentRate && Number(currentRate.base_rate) === baseRate) {
+    if (!rateCorrection && currentRate && Number(currentRate.base_rate) === baseRate) {
       return jsonError("New Daily Rate must differ from the currently effective rate.");
+    }
+    if (rateCorrection) {
+      if (!currentDeployment || effectiveFrom !== currentDeployment.effective_from) return jsonError("Rate correction must use the current deployment start date.");
+      const [{ count: attendanceCount, error: attendanceError }, { count: wageLineCount, error: wageLineError }] = await Promise.all([
+        access.admin.from("labour_attendance").select("id", { count: "exact", head: true }).eq("deployment_id", currentDeployment.id),
+        access.admin.from("labour_wage_lines").select("id", { count: "exact", head: true }).eq("labour_worker_id", id).eq("deployment_id", currentDeployment.id),
+      ]);
+      if (attendanceError) throw attendanceError;
+      if (wageLineError) throw wageLineError;
+      if ((attendanceCount || 0) > 0 || (wageLineCount || 0) > 0) return jsonError("This wage rate is referenced by attendance or payroll history and cannot be corrected.", 409);
+      if (!currentRate) {
+        if (currentDeployment.wage_rate === null || currentDeployment.wage_rate === undefined) return jsonError("No existing wage rate is available to correct.");
+        if (Number(currentDeployment.wage_rate) === baseRate) return jsonError("New Daily Rate must differ from the currently effective rate.");
+        const { data: correctedDeployment, error: deploymentCorrectionError } = await access.admin.from("labour_deployments")
+          .update({ wage_rate: baseRate, updated_at: new Date().toISOString(), ...actorFields(access.auth, "updated") })
+          .eq("id", currentDeployment.id)
+          .eq("organization_id", worker.organization_id)
+          .select("id")
+          .single();
+        if (deploymentCorrectionError) throw deploymentCorrectionError;
+        await audit(access, request, { moduleCode: "labour_deployments", action: "update", entityType: "labour_deployment", recordId: correctedDeployment.id, parentEntityType: "labour_worker", parentRecordId: id, organizationId: worker.organization_id, companyId: currentDeployment.company_id, siteId: currentDeployment.site_id, description: "Corrected legacy deployment wage rate before attendance/payroll history existed.", oldValues: { wage_rate: currentDeployment.wage_rate, reason }, newValues: { wage_rate: baseRate, reason } } as any);
+        return NextResponse.json({ deployment_id: correctedDeployment.id, corrected: true, legacy_rate: true });
+      }
+      if (currentRate.effective_from !== effectiveFrom) return jsonError("The existing effective-dated wage rate does not match the deployment start date.");
+      const { data: corrected, error: correctionError } = await access.admin.from("labour_wage_rates")
+        .update({ base_rate: baseRate, reason, ...actorFields(access.auth, "updated"), updated_at: new Date().toISOString() })
+        .eq("id", currentRate.id)
+        .eq("organization_id", worker.organization_id)
+        .select("id")
+        .single();
+      if (correctionError) throw correctionError;
+      await audit(access, request, { moduleCode: "labour_wage_rates", action: "update", entityType: "labour_wage_rate", recordId: corrected.id, parentEntityType: "labour_worker", parentRecordId: id, organizationId: worker.organization_id, companyId: worker.current_company_id, siteId: worker.current_site_id, description: "Corrected labour wage rate before attendance/payroll history existed.", oldValues: { base_rate: currentRate.base_rate, reason }, newValues: { base_rate: baseRate, reason } } as any);
+      return NextResponse.json({ wage_rate_id: corrected.id, corrected: true });
     }
     const closePreviousRate = currentRate && currentRate.effective_from < effectiveFrom && !currentRate.effective_to ? currentRate : null;
     if ((existing || []).some((rate: any) => rate.id !== closePreviousRate?.id && overlapsDateRange(effectiveFrom, effectiveTo, rate.effective_from, rate.effective_to))) {

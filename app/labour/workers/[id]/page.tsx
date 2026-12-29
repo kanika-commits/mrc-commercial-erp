@@ -33,6 +33,7 @@ const emptyRateForm = {
   reason: "",
 };
 
+
 function formatDateTime(value: string | null | undefined) {
   if (!value) return "-";
   return new Intl.DateTimeFormat("en-IN", {
@@ -298,7 +299,11 @@ export default function LabourWorkerDetailPage() {
     const response = await fetch(`/api/labour/workers/${params.id}/deployments`, {
       method: "POST",
       headers: { "content-type": "application/json", Authorization: `Bearer ${await token()}` },
-      body: JSON.stringify({ ...deploymentForm, ...(rateChange ? { rate_change: rateChange } : {}) }),
+      body: JSON.stringify({
+        ...deploymentForm,
+        ...(rateChange ? { rate_change: rateChange } : {}),
+        ...(currentDeployment && deploymentForm.effective_from === currentDeployment.effective_from ? { correction_mode: true } : {}),
+      }),
     });
     const payload = await parsePayload(response);
     if (!response.ok) return setDeploymentError(payload.error || "Failed to save deployment.");
@@ -312,12 +317,16 @@ export default function LabourWorkerDetailPage() {
     if (worker.status === "inactive" && activationSource === "registration") router.push("/labour/workers/new");
   }
 
-  async function saveRateChange() {
+  async function saveRateChange(form = rateForm, rateCorrection = false) {
     setDeploymentError("");
     setSuccess("");
-    if (!rateForm.effective_from) return setDeploymentError("Effective From is required.");
-    if (!/^\d+$/.test(rateForm.base_rate) || Number(rateForm.base_rate) <= 0) return setDeploymentError("New Daily Rate must be a positive whole rupee amount.");
-    const reason = rateForm.reason.trim();
+    if (!canChangeRate) return setDeploymentError("You do not have permission to change the wage rate.");
+    if (!form.effective_from) return setDeploymentError("Effective From is required.");
+    if (currentDeployment && form.effective_from <= currentDeployment.effective_from && !rateCorrection) {
+      return setDeploymentError(`Effective From must be after the current deployment start date (${formatDate(currentDeployment.effective_from)}). Use Correct Deployment Date for an authorized historical correction.`);
+    }
+    if (!/^\d+$/.test(form.base_rate) || Number(form.base_rate) <= 0) return setDeploymentError("New Daily Rate must be a positive whole rupee amount.");
+    const reason = form.reason.trim();
     if (!reason) return setDeploymentError("Reason is required.");
     if (reason.length < 10) return setDeploymentError("Reason must be at least 10 characters.");
     const response = await fetch(`/api/labour/workers/${params.id}/wage-rates`, {
@@ -325,12 +334,13 @@ export default function LabourWorkerDetailPage() {
       headers: { "content-type": "application/json", Authorization: `Bearer ${await token()}` },
       body: JSON.stringify({
         wage_type: "daily",
-        base_rate: rateForm.base_rate,
-        effective_from: rateForm.effective_from,
+        base_rate: form.base_rate,
+        effective_from: form.effective_from,
         reason,
         deployment_id: currentDeployment?.id || null,
         trade_id: currentDeployment?.labour_trade_id || worker.labour_trade_id || null,
         work_order_id: currentDeployment?.work_order_id || worker.current_work_order_id || null,
+        ...(rateCorrection ? { rate_correction: true } : {}),
       }),
     });
     const payload = await parsePayload(response);
@@ -353,6 +363,11 @@ export default function LabourWorkerDetailPage() {
     ].some(([next, current]) => String(next || "") !== String(current || ""));
     const currentRate = Number(currentDeployment?.wage_rate ?? currentDeployment?.daily_rate ?? 0);
     const nextRate = Number(deploymentForm.wage_rate || 0);
+    const rateChanged = deploymentForm.wage_rate !== "" && nextRate !== currentRate;
+    const sameEffectiveDate = Boolean(currentDeployment && deploymentForm.effective_from === currentDeployment.effective_from);
+    const isPlatformOwner = access?.roleCodes.includes("platform_owner") === true;
+    if (rateChanged && !canChangeRate) return setDeploymentError("You do not have permission to change the wage rate.");
+    if (rateChanged && sameEffectiveDate && !isPlatformOwner) return setDeploymentError("Only the Platform Owner can correct an existing wage rate.");
     if (worker.status === "inactive" && !canReactivate) {
       return setDeploymentError("Labour Manage permission is required to reactivate an inactive labourer.");
     }
@@ -365,17 +380,14 @@ export default function LabourWorkerDetailPage() {
     }
     if (worker.status === "inactive" || !currentDeployment) return saveDeployment();
     if (assignmentChanged && nextRate !== currentRate) {
-      if (deploymentForm.commercial_model !== "daily_wage") return setDeploymentError("Combined assignment and rate changes require a Daily Wage deployment.");
-      if (!/^[0-9]+$/.test(deploymentForm.wage_rate) || nextRate <= 0) return setDeploymentError("New Daily Rate must be a positive whole rupee amount.");
-      const reason = deploymentForm.deployment_reason.trim();
-      if (reason.length < 10) return setDeploymentError("Enter a rate and transfer reason of at least 10 characters.");
-      return saveDeployment({ base_rate: deploymentForm.wage_rate, effective_from: deploymentForm.effective_from, reason });
+      return setDeploymentError("Save the assignment correction first, then change the wage rate through the separate rate workflow.");
     }
     if (assignmentChanged) return saveDeployment();
     if (nextRate !== currentRate) {
       if (deploymentForm.commercial_model !== "daily_wage") return setDeploymentError("Rate changes are supported only for Daily Wage deployments.");
-      setRateForm({ base_rate: String(deploymentForm.wage_rate || ""), effective_from: deploymentForm.effective_from, reason: deploymentForm.deployment_reason });
-      return saveRateChange();
+      const nextRateForm = { base_rate: String(deploymentForm.wage_rate || ""), effective_from: deploymentForm.effective_from, reason: deploymentForm.deployment_reason };
+      setRateForm(nextRateForm);
+      return saveRateChange(nextRateForm, Boolean(isPlatformOwner && sameEffectiveDate));
     }
     return setDeploymentError("No supported Manage Work change was selected.");
   }
