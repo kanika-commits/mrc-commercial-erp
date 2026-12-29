@@ -49,6 +49,18 @@ describe("concrete Google Drive provider", () => {
     expect(calls.every((url) => url.includes("access_token") === false)).toBe(true);
   });
 
+  it("accepts a Shared Drive root ID and keeps Work Order Files on that Drive", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const value = String(url);
+      if (value.includes("/files/0A-shared-root?")) return jsonResponse({ id: "0A-shared-root", name: "WO & PO", driveId: "0A-shared-root", mimeType: "application/vnd.google-apps.drive", parents: [] });
+      if (value.includes("/files/wo-files?")) return jsonResponse({ id: "wo-files", name: "Work Order Files", driveId: "0A-shared-root", mimeType: "application/vnd.google-apps.folder", parents: ["0A-shared-root"] });
+      return jsonResponse({ error: "not found" }, 404);
+    }));
+    const provider = (await import("../../lib/googleDriveOAuthProvider.ts")).getGoogleDriveOAuthProvider();
+    await expect(provider.verifyExistingOrganizationRoot({ accessToken: "access-synthetic", rootId: "0A-shared-root", organizationId: "org-a", expectedName: "WO & PO" })).resolves.toMatchObject({ rootId: "0A-shared-root", folderName: "WO & PO" });
+    await expect(provider.verifyOrganizationDestination({ accessToken: "access-synthetic", rootId: "0A-shared-root", destinationId: "wo-files", organizationId: "org-a", allowUnmanaged: true })).resolves.toEqual({ destinationId: "wo-files" });
+  });
+
   it("uses authenticated Drive APIs for folder, upload, list, download, delete, and revoke", async () => {
     const requests = [];
     vi.stubGlobal("fetch", vi.fn(async (url, init = {}) => {

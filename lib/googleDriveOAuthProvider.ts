@@ -112,6 +112,10 @@ async function isDescendant(accessToken: string, rootId: string, fileId: string)
     const metadata = await fileMetadata(accessToken, current);
     if (metadata.trashed || metadata.id !== current) return false;
     if (current === root) return true;
+    // A Shared Drive's top-level root is represented by the Drive ID rather
+    // than a normal folder parent. A folder returned with that driveId is
+    // therefore inside the selected Shared Drive root.
+    if (metadata.driveId === root && root === String(metadata.driveId || "").trim()) return true;
     const parent = Array.isArray(metadata.parents) ? metadata.parents[0] : null;
     if (!parent || parent === current) return false;
     current = parent;
@@ -157,7 +161,9 @@ const googleDriveOAuthProvider: GoogleDriveOAuthProvider = {
     // consenting account can access it. Validate it through drives.get first;
     // ordinary folder IDs continue through the files.get path below.
     const root = await fileMetadata(accessToken, normalizedRootId);
-    if (root.id !== normalizedRootId || root.trashed || root.mimeType !== FOLDER_MIME_TYPE || root.name !== expectedName || (root.appProperties?.siteqube_organization_id && root.appProperties.siteqube_organization_id !== organizationId) || (root.appProperties?.siteqube_environment && root.appProperties.siteqube_environment !== "clone")) throw new Error("The selected Google Drive folder could not be verified for this clone.");
+    const isSharedDriveRoot = root.id === normalizedRootId && root.driveId === normalizedRootId && root.name === expectedName;
+    const isOrdinaryFolderRoot = root.id === normalizedRootId && root.mimeType === FOLDER_MIME_TYPE;
+    if ((!isSharedDriveRoot && !isOrdinaryFolderRoot) || root.trashed || root.name !== expectedName || (root.appProperties?.siteqube_organization_id && root.appProperties.siteqube_organization_id !== organizationId) || (root.appProperties?.siteqube_environment && root.appProperties.siteqube_environment !== "clone")) throw new Error("The selected Google Drive root could not be verified for this organization.");
     if (expectedDriveId && root.driveId !== expectedDriveId) throw new Error("The selected root folder is not inside the selected Shared Drive.");
     return { rootId: normalizedRootId, folderName: root.name };
   },
@@ -165,7 +171,8 @@ const googleDriveOAuthProvider: GoogleDriveOAuthProvider = {
   async verifyOrganizationDestination({ accessToken, rootId, destinationId, organizationId, allowUnmanaged = false }) {
     const destination = await fileMetadata(accessToken, destinationId);
     const isRoot = destinationId === rootId;
-    if (destination.mimeType !== FOLDER_MIME_TYPE || (!allowUnmanaged && destination.appProperties?.siteqube_organization_id !== organizationId) || (!isRoot && !(await isDescendant(accessToken, rootId, destinationId)))) throw new Error("The Google Drive destination is outside the organization root.");
+    const sharedDriveRoot = destination.driveId === rootId;
+    if (destination.mimeType !== FOLDER_MIME_TYPE || (!allowUnmanaged && destination.appProperties?.siteqube_organization_id !== organizationId) || (!isRoot && !sharedDriveRoot && !(await isDescendant(accessToken, rootId, destinationId)))) throw new Error("The Google Drive destination is outside the organization root.");
     return { destinationId };
   },
 
