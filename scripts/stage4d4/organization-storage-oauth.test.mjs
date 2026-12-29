@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
 
 const state = { owner: true, csrf: true, invitation: null, providerError: null, driveError: null, vaultError: null, rpc: [], updates: [], pending: { organization_id: "org-a", oauth_actor_user_id: "owner", provider: "google_drive", drive_root_id: null, verification_status: "pending" } };
 const tables = {
@@ -37,6 +38,13 @@ beforeEach(() => {
 });
 
 describe("Stage 5 Drive OAuth security boundary", () => {
+  it("routes custom Drive validation errors through the sanitized logger", () => {
+    const source = fs.readFileSync("app/api/admin/organization-storage/oauth/callback/route.ts", "utf8");
+    expect(source).toContain("|| providerError?.driveValidation");
+    expect(source).toContain('stage: providerError.stage || "drive_validation"');
+    expect(source).toContain("driveValidation: providerError.driveValidation || null");
+    expect(source).not.toContain("console.error(\"[organization-drive-oauth] provider failure\", { accessToken");
+  });
   it("binds start to the selected organization and initiating host", async () => {
     const route = await import("../../app/api/admin/organization-storage/oauth/start/route.ts");
     const response = await route.POST(await startRequest());
