@@ -144,11 +144,13 @@ export default function OrganizationStoragePage() {
         ? new window.google.picker.DocsView(window.google.picker.ViewId.FOLDERS)
           .setIncludeFolders(true)
           .setSelectFolderEnabled(true)
+          .setEnableDrives(true)
         : new window.google.picker.DocsView(window.google.picker.ViewId.FOLDERS)
           .setIncludeFolders(true)
           .setSelectFolderEnabled(true)
-          .setMimeTypes("application/vnd.google-apps.folder");
-      const picker = new window.google.picker.PickerBuilder().setDeveloperKey(apiKey).setAppId(projectNumber).setOAuthToken(token).setOrigin(window.location.protocol + "//" + window.location.host).setEnableDrives(true).enableFeature(window.google.picker.Feature.SUPPORT_DRIVES).addView(folderView).setCallback(async (data: any) => {
+          .setMimeTypes("application/vnd.google-apps.folder")
+          .setParent(rootId);
+      const picker = new window.google.picker.PickerBuilder().setDeveloperKey(apiKey).setAppId(projectNumber).setOAuthToken(token).setOrigin(window.location.protocol + "//" + window.location.host).enableFeature(window.google.picker.Feature.SUPPORT_DRIVES).addView(folderView).setCallback(async (data: any) => {
         if (data.action === window.google.picker.Action.CANCEL) { setPickerBusy(false); return; }
         if (data.action !== window.google.picker.Action.PICKED || !data.docs?.[0]) return;
         const picked = data.docs[0];

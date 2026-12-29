@@ -60,8 +60,9 @@ describe("Organization Drive Picker views", () => {
     const fs = await import("node:fs/promises");
     const source = await fs.readFile("app/admin/organization-storage/page.tsx", "utf8");
     const providerSource = await fs.readFile("lib/googleDriveOAuthProvider.ts", "utf8");
-    expect(source).toContain("setEnableDrives(true)");
-    expect(source).toContain("ViewId.DRIVES");
+    expect(source).toContain(".setEnableDrives(true)");
+    expect(source).not.toContain("PickerBuilder().setDeveloperKey(apiKey).setAppId(projectNumber).setOAuthToken(token).setOrigin(window.location.protocol + \"//\" + window.location.host).setEnableDrives(true)");
+    expect(source).toContain(".setParent(rootId)");
     expect(source).toContain("ViewId.FOLDERS");
     expect(providerSource).toContain("supportsAllDrives=true");
     expect(providerSource).toContain("driveId");
