@@ -61,7 +61,7 @@ export default function OrganizationStoragePage() {
     const code = searchParams.get("drive_error");
     if (!code) return;
     const messages: Record<string, string> = {
-      metadata_root: "Google could not access the selected Shared Drive root. With drive.file access, select the root through Google Picker or grant the consenting account access to it, then retry.",
+      metadata_root: "Google could not access the selected Shared Drive root. Confirm the consenting account can access the root and retry Google consent.",
       metadata_work_orders: "Google could not access the Work Order Files folder. Select that exact folder through Google Picker or grant the consenting account access to it, then retry.",
       provider_error: "Google Drive metadata verification failed. Confirm the selected folders are accessible to the consenting account and retry.",
     };
@@ -136,7 +136,7 @@ export default function OrganizationStoragePage() {
       });
       await new Promise<void>((resolve, reject) => window.gapi.load("picker", { callback: resolve, onerror: () => reject(new Error("Google Picker could not be loaded.")) }));
       const token = await new Promise<string>((resolve, reject) => {
-        const tokenClient = window.google?.accounts?.oauth2?.initTokenClient({ client_id: clientId, scope: "https://www.googleapis.com/auth/drive.file", callback: (response: any) => response?.access_token ? resolve(response.access_token) : reject(new Error("Google did not return a Picker access token.")) });
+        const tokenClient = window.google?.accounts?.oauth2?.initTokenClient({ client_id: clientId, scope: "https://www.googleapis.com/auth/drive", callback: (response: any) => response?.access_token ? resolve(response.access_token) : reject(new Error("Google did not return a Picker access token.")) });
         if (!tokenClient) return reject(new Error("Google Identity Services is not available."));
         tokenClient.requestAccessToken({ prompt: "consent" });
       });

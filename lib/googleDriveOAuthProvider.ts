@@ -1,4 +1,4 @@
-export const GOOGLE_DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+export const GOOGLE_DRIVE_SCOPE = "https://www.googleapis.com/auth/drive";
 export const GOOGLE_IDENTITY_SCOPES = "openid email";
 export const GOOGLE_OAUTH_SCOPES = `${GOOGLE_IDENTITY_SCOPES} ${GOOGLE_DRIVE_SCOPE}`;
 const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";

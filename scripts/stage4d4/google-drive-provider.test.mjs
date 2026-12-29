@@ -19,7 +19,7 @@ describe("concrete Google Drive provider", () => {
         : { access_token: "refreshed-synthetic", expires_in: 1800 });
     }));
     const providerModule = await import("../../lib/googleDriveOAuthProvider.ts");
-    expect(providerModule.GOOGLE_DRIVE_SCOPE).toBe("https://www.googleapis.com/auth/drive.file");
+    expect(providerModule.GOOGLE_DRIVE_SCOPE).toBe("https://www.googleapis.com/auth/drive");
     const provider = providerModule.getGoogleDriveOAuthProvider();
     const exchanged = await provider.exchangeAuthorizationCode({ code: "code-synthetic", redirectUri: "http://localhost/callback" });
     const refreshed = await provider.refreshAccessToken({ refreshToken: exchanged.refreshToken });

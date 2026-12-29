@@ -66,6 +66,6 @@ describe("Organization Drive Picker views", () => {
     expect(source).toContain("ViewId.FOLDERS");
     expect(providerSource).toContain("supportsAllDrives=true");
     expect(providerSource).toContain("driveId");
-    expect(source).toContain('scope: "https://www.googleapis.com/auth/drive.file"');
+    expect(source).toContain('scope: "https://www.googleapis.com/auth/drive"');
   });
 });
