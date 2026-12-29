@@ -167,6 +167,14 @@ const googleDriveOAuthProvider: GoogleDriveOAuthProvider = {
     // consenting account can access it. Validate it through drives.get first;
     // ordinary folder IDs continue through the files.get path below.
     const root = await fileMetadata(accessToken, normalizedRootId);
+    const isSharedDriveRootIdentity = root.id === normalizedRootId && root.driveId === normalizedRootId;
+    if (isSharedDriveRootIdentity) {
+      const drive = await sharedDriveMetadata(accessToken, normalizedRootId);
+      if (!drive) throw validationFailure("The selected Shared Drive could not be verified for this organization.", "shared_drive_not_accessible", { id: root.id || null, driveId: root.driveId || null, name: root.name || null, mimeType: root.mimeType || null, expectedName, trashed: Boolean(root.trashed) });
+      if (drive.name !== expectedName) throw validationFailure("The selected Shared Drive name does not match the configured root.", "root_name_mismatch", { id: root.id || null, driveId: root.driveId || null, fileName: root.name || null, sharedDriveName: drive.name || null, expectedName, mimeType: root.mimeType || null, parents: Array.isArray(root.parents) ? root.parents : [], trashed: Boolean(root.trashed) });
+      if (root.trashed) throw validationFailure("The selected Shared Drive root is trashed.", "root_trashed", { id: root.id || null, driveId: root.driveId || null, sharedDriveName: drive.name || null });
+      return { rootId: normalizedRootId, folderName: expectedName, driveId: normalizedRootId };
+    }
     const isSharedDriveRoot = root.id === normalizedRootId && Boolean(root.driveId) && root.name === expectedName && root.mimeType !== FOLDER_MIME_TYPE;
     const isOrdinaryFolderRoot = root.id === normalizedRootId && root.mimeType === FOLDER_MIME_TYPE;
     if (!isSharedDriveRoot && !isOrdinaryFolderRoot) throw validationFailure("The selected Google Drive root could not be verified for this organization.", "root_type_or_identity", { id: root.id || null, name: root.name || null, mimeType: root.mimeType || null, driveId: root.driveId || null, parents: Array.isArray(root.parents) ? root.parents : [], trashed: Boolean(root.trashed) });

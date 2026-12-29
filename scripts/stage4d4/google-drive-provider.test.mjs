@@ -52,7 +52,8 @@ describe("concrete Google Drive provider", () => {
   it("accepts a Shared Drive root ID and keeps Work Order Files on that Drive", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url) => {
       const value = String(url);
-      if (value.includes("/files/0A-shared-root?")) return jsonResponse({ id: "0A-shared-root", name: "WO & PO", driveId: "drive-wo-po", mimeType: "application/vnd.google-apps.drive", parents: [] });
+      if (value.includes("/files/0A-shared-root?")) return jsonResponse({ id: "0A-shared-root", name: "Drive", driveId: "0A-shared-root", mimeType: "application/vnd.google-apps.folder", parents: [] });
+      if (value.includes("/drives/0A-shared-root?")) return jsonResponse({ id: "0A-shared-root", name: "WO & PO" });
       if (value.includes("/files/wo-files?")) return jsonResponse({ id: "wo-files", name: "Work Order Files", driveId: "drive-wo-po", mimeType: "application/vnd.google-apps.folder", parents: ["0A-shared-root"] });
       return jsonResponse({ error: "not found" }, 404);
     }));
