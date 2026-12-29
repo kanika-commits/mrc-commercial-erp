@@ -26,6 +26,7 @@ export default function UserAccessPage() {
   const searchParams = useSearchParams();
   const userId = params.id as string;
   const connectionsSectionRef = useRef<HTMLElement | null>(null);
+  const loadSequenceRef = useRef(0);
 
   const [profile, setProfile] = useState<any>(null);
   const [roles, setRoles] = useState<any[]>([]);
@@ -43,6 +44,7 @@ export default function UserAccessPage() {
   const [selectedOrganizationIds, setSelectedOrganizationIds] = useState<string[]>([]);
   const [selectedCompanyIds, setSelectedCompanyIds] = useState<string[]>([]);
   const [selectedSiteIds, setSelectedSiteIds] = useState<string[]>([]);
+  const [permissionOrganizationId, setPermissionOrganizationId] = useState("");
   const [targetIsPlatformOwner, setTargetIsPlatformOwner] = useState(false);
 
   const [permissionMap, setPermissionMap] = useState<Record<string, boolean>>({});
@@ -106,7 +108,8 @@ export default function UserAccessPage() {
     return `${moduleCode}.${actionCode}`;
   }
 
-  async function loadData() {
+  async function loadData(permissionOrganizationOverride?: string) {
+    const sequence = ++loadSequenceRef.current;
     try {
       setLoading(true);
       setMessage("");
@@ -133,6 +136,7 @@ export default function UserAccessPage() {
       if (!result.profile) {
         throw new Error("User profile was not found.");
       }
+      if (sequence !== loadSequenceRef.current) return;
 
       const allRoles = result.roles || [];
       const platformOwnerRole = allRoles.find(
@@ -142,7 +146,8 @@ export default function UserAccessPage() {
       const platformOwnerRoleId = platformOwnerRole?.id;
       const hasPlatformOwnerRole =
         Boolean(platformOwnerRoleId) && roleIds.includes(platformOwnerRoleId);
-      const userPermissionData = result.userPermissions || [];
+      const selectedPermissionOrganizationId = permissionOrganizationOverride || permissionOrganizationId || (result.targetOrganizationIds || [])[0] || "";
+      const userPermissionData = (result.organizationUserPermissions || []).filter((item: any) => item.organization_id === selectedPermissionOrganizationId);
 
       setPermissionsSaved(userPermissionData.length > 0);
 
@@ -175,6 +180,7 @@ export default function UserAccessPage() {
       setSelectedOrganizationIds(
         Array.from(new Set((result.targetOrganizationIds || result.accessRows || []).map((x: any) => typeof x === "string" ? x : x.organization_id).filter(Boolean)))
       );
+      setPermissionOrganizationId(selectedPermissionOrganizationId);
 
       setSelectedCompanyIds(
         Array.from(new Set((result.accessRows || []).map((x: any) => x.company_id).filter(Boolean)))
@@ -468,6 +474,10 @@ export default function UserAccessPage() {
         setMessage("Select at least one organization.");
         return;
       }
+      if (selectedOrganizationIds.length !== 1 || permissionOrganizationId !== selectedOrganizationIds[0]) {
+        setMessage("Select exactly one organization before editing direct permissions.");
+        return;
+      }
 
       const permissionRows: any[] = [];
 
@@ -509,7 +519,8 @@ export default function UserAccessPage() {
           site_ids: selectedSiteIds,
           visible_module_codes: visibleModuleCodesForSave(),
           visible_permission_keys: visiblePermissionKeysForSave(),
-          user_permissions: permissionRows,
+          selected_organization_id: permissionOrganizationId,
+          organization_user_permissions: permissionRows,
         }),
       });
 
@@ -1041,6 +1052,14 @@ export default function UserAccessPage() {
         <p className="mb-4 text-xs text-slate-500">
           Permission source: grey disabled checks are inherited from a role; normal checks are direct user permissions.
         </p>
+        <label className="mb-4 block max-w-md text-sm font-medium text-slate-700">
+          Organization for direct permissions
+          <select value={permissionOrganizationId} onChange={(event) => { const value = event.target.value; setPermissionOrganizationId(value); void loadData(value); }} className="mt-1 w-full rounded border px-3 py-2">
+            <option value="">Select one organization</option>
+            {organizations.map((organization) => <option key={organization.id} value={organization.id}>{organization.name} - {organization.code}</option>)}
+          </select>
+          <span className="mt-1 block text-xs font-normal text-slate-500">Direct grants are saved only for this organization. Role permissions remain inherited.</span>
+        </label>
 
         <div className="space-y-8 overflow-x-auto">
           {Object.entries(groupedModules).map(([groupName, items]) => {

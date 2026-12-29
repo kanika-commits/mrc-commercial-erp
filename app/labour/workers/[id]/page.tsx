@@ -122,7 +122,10 @@ export default function LabourWorkerDetailPage() {
   const canChangeDeployment = global || can(permissions, "labour_workers", "change_deployment");
   const canChangeRate = global || can(permissions, "labour_workers", "change_rate");
   const canDeploy = canChangeDeployment || canChangeRate;
-  const canReactivate = global && canChangeDeployment;
+  // Reactivation is a Labour deployment operation.  Platform Owners still
+  // receive `canChangeDeployment` through global access, while scoped users
+  // must hold the explicit permission resolved for the selected tenant.
+  const canReactivate = canChangeDeployment;
   const canUpload = global || can(permissions, "labour_workers", "upload");
   const canDeleteDocs = global || can(permissions, "labour_documents", "delete");
   const canDelete = global || can(permissions, "labour_workers", "delete");
@@ -351,7 +354,7 @@ export default function LabourWorkerDetailPage() {
     const currentRate = Number(currentDeployment?.wage_rate ?? currentDeployment?.daily_rate ?? 0);
     const nextRate = Number(deploymentForm.wage_rate || 0);
     if (worker.status === "inactive" && !canReactivate) {
-      return setDeploymentError("Only Platform Owner can reactivate an inactive labourer.");
+      return setDeploymentError("Labour Manage permission is required to reactivate an inactive labourer.");
     }
     if (worker.status === "inactive" && !window.confirm("This worker is inactive. Continue to create a new assignment and a reactivation history entry? Previous history will be preserved.")) {
       return;

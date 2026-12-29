@@ -34,4 +34,7 @@ assert.match(historicalClose, /labour_worker_id = p_worker_id/);
 assert.match(historicalClose, /organization_id = p_organization_id/);
 assert.match(forwardMigration, /d\.organization_id = p_organization_id/);
 assert.match(detailPage, /change_deployment/);
+assert.match(detailPage, /const canReactivate = canChangeDeployment;/);
+assert.doesNotMatch(detailPage, /const canReactivate = global && canChangeDeployment/);
+assert.match(detailPage, /Labour Manage permission is required to reactivate/);
 console.log("Labour reactivation rules: PASS");

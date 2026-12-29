@@ -40,6 +40,12 @@ function parseVisiblePermissionKeys(value: unknown): string[] {
   );
 }
 
+function isMissingScopedPermissionTable(error: any) {
+  const text = String(error?.message || error?.details || error?.hint || "").toLowerCase();
+  return (error?.code === "42P01" || error?.code === "PGRST205") && text.includes("organization_user_permissions");
+}
+
+
 async function deleteScopedUserPermissions(
   supabase: ReturnType<typeof adminClient>,
   userId: string,
@@ -385,6 +391,13 @@ export async function GET(
       ...(accessRows.data || []).map((row: any) => row.organization_id),
       ...(targetMembershipRows.data || []).map((row: any) => row.organization_id),
     ].filter(Boolean)));
+    const scopedPermissionResult = targetOrganizationIds.length
+      ? await supabase.from("organization_user_permissions")
+        .select("organization_id, module_code, action_code, allowed")
+        .eq("user_id", id)
+        .in("organization_id", targetOrganizationIds)
+      : { data: [], error: null };
+    if (scopedPermissionResult.error && !isMissingScopedPermissionTable(scopedPermissionResult.error)) throw scopedPermissionResult.error;
     const [linkedEmployee, employeeOptions] = await Promise.all([
       loadLinkedEmployeeForUser(supabase, id, actorOrganizationIds, targetOrganizationIds),
       loadEmployeeLinkOptions(supabase, actorOrganizationIds, id, targetOrganizationIds),
@@ -415,6 +428,7 @@ export async function GET(
       accessRows: accessRows.data || [],
       targetOrganizationIds,
       userPermissions: userPermissions.data || [],
+      organizationUserPermissions: scopedPermissionResult.data || [],
       rolePermissions: (rolePermissions.data || []).filter((row: any) => visibleRoleIdSet.has(row.role_id)),
       linkedEmployee,
       employeeOptions,
@@ -471,6 +485,7 @@ export async function PUT(
       company_ids,
       site_ids,
       user_permissions,
+      organization_user_permissions,
       visible_module_codes,
       visible_permission_keys,
       linked_employee_id,
@@ -873,7 +888,7 @@ export async function PUT(
     );
 
     const exactRun = await loadActiveDisposablePermissionRun(supabase, id, organization_ids || []);
-    if (exactRun) {
+    if (Object.prototype.hasOwnProperty.call(body, "user_permissions") && exactRun) {
       // Disposable users are append/idempotent here: preserve every existing
       // role and access assignment, including the tracked site assignment.
       const [existingRoles, existingAccess] = await Promise.all([
@@ -896,7 +911,7 @@ export async function PUT(
         if (inserted.error) throw inserted.error;
         await recordDisposableUserRecords(supabase, { runId: exactRun.run_id, organizationId: exactRun.organization_id, authUserId: id, records: (inserted.data || []).map((row: any) => ({ resourceType: "access_assignment", rowId: row.id, createdByRun: true, existedBefore: false })) });
       }
-    } else {
+    } else if (Object.prototype.hasOwnProperty.call(body, "user_permissions")) {
       let deleteRolesQuery = supabase.from("user_roles").delete().eq("user_id", id);
       if (actorOrganizationIds !== null) {
         if (actorOrganizationIds.length === 0) return NextResponse.json({ error: "No authenticated organization scope." }, { status: 403 });
@@ -932,6 +947,31 @@ export async function PUT(
         permissionsSaved = permissionRows.length;
       }
     }
+
+    if (Object.prototype.hasOwnProperty.call(body, "organization_user_permissions")) {
+      const selectedOrganizationId = String(selected_organization_id || "").trim();
+      if (!selectedOrganizationId || !Array.isArray(organization_user_permissions)) {
+        return NextResponse.json({ error: "Select exactly one organization before editing direct permissions." }, { status: 400 });
+      }
+      if (!(organization_ids || []).map(String).includes(selectedOrganizationId)) {
+        return NextResponse.json({ error: "Direct permissions must belong to the selected organization." }, { status: 400 });
+      }
+      const scopedRows = uniqueRows<any>(organization_user_permissions.map((row: any) => ({
+        organization_id: selectedOrganizationId,
+        user_id: id,
+        module_code: String(row.module_code || "").trim(),
+        action_code: String(row.action_code || "").trim(),
+        allowed: row.allowed === true,
+      })).filter((row: any) => row.module_code && row.action_code), (row: any) => `${row.module_code}.${row.action_code}`);
+      const { error: deleteError } = await supabase.from("organization_user_permissions").delete().eq("user_id", id).eq("organization_id", selectedOrganizationId);
+      if (deleteError) throw deleteError;
+      if (scopedRows.length) {
+        const { error: insertError } = await supabase.from("organization_user_permissions").insert(scopedRows);
+        if (insertError) throw insertError;
+        permissionsSaved += scopedRows.length;
+      }
+    }
+
 
     let linkResult: any = null;
     if (hasLinkUpdate) {
