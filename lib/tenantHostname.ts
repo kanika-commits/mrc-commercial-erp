@@ -81,15 +81,15 @@ export function trustedRequestHost(request: Request) {
   const previewTenantHost = process.env.SITEQUBE_PREVIEW_TENANT_HOSTNAME
     ? normalizeTrustedHost(process.env.SITEQUBE_PREVIEW_TENANT_HOSTNAME)
     : null;
-  const previewBranch = process.env.SITEQUBE_PREVIEW_BRANCH || "codex/siteqube-verified-release";
+  const previewBranch = String(process.env.SITEQUBE_PREVIEW_BRANCH || "").trim();
   const vercelHosts = [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL]
     .filter(Boolean)
     .map((host) => normalizeTrustedHost(host));
   const isVercelPreviewHost = requestHost.endsWith(".vercel.app") && requestHost.includes("-");
   if (
     process.env.VERCEL_ENV === "preview" &&
+    Boolean(previewBranch) &&
     previewTenantHost &&
-    process.env.VERCEL_GIT_COMMIT_REF === previewBranch &&
     (vercelHosts.includes(requestHost) || isVercelPreviewHost)
   ) {
     return previewTenantHost;
