@@ -91,6 +91,9 @@ export type HrLabourCleanupSnapshot = {
 
 function fail(message: string): never { throw new Error(`Disposable HR/Labour cleanup refused: ${message}`); }
 function enabled() { return process.env[HR_LABOUR_DISPOSABLE_FLAG] === "true"; }
+function isUnavailableMarkerSchemaError(error: any) {
+  return ["42703", "PGRST204"].includes(String(error?.code || ""));
+}
 function safeName(value: string) { return /^[a-z_][a-z0-9_]*$/.test(value); }
 function exactOrgPrefix(key: string, organizationId: string, bucket?: string) {
   if (key.startsWith(`${organizationId}/`)) return true;
@@ -172,6 +175,9 @@ export async function recordHrLabourStorageObject(admin: any, row: HrLabourStora
 
 export async function trackHrLabourStorageObjectIfActive(admin: any, organizationId: string, bucket: string, key: string) {
   const marker = await admin.from("organizations").select("is_disposable_test,disposable_test_run_id,disposable_test_status").eq("id", organizationId).maybeSingle();
+  // Legacy MRC schemas may not have optional disposable-run marker columns.
+  // Tracking is post-write bookkeeping; ordinary uploads must remain usable.
+  if (marker.error && isUnavailableMarkerSchemaError(marker.error)) return;
   if (marker.error) throw marker.error;
   if (!marker.data?.is_disposable_test || marker.data.disposable_test_status !== "active" || !marker.data.disposable_test_run_id) return;
   await recordHrLabourStorageObject(admin, { bucket, key, organizationId, runId: marker.data.disposable_test_run_id });
