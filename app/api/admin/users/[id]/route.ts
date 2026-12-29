@@ -321,7 +321,7 @@ export async function GET(
 
     const rolesQuery = supabase
       .from("roles")
-      .select("id, role_name, role_code, status")
+      .select("id, role_name, role_code, status, organization_id")
       .eq("status", "active")
       .order("role_name");
 
@@ -372,6 +372,12 @@ export async function GET(
         .eq("user_id", id),
     ]);
 
+    if (userRoles.error && userRoles.error.code === "42703") {
+      const legacyUserRoles = await supabase.from("user_roles").select("role_id").eq("user_id", id);
+      (userRoles as any).data = (legacyUserRoles.data || []).map((row: any) => ({ ...row, organization_id: null }));
+      (userRoles as any).error = legacyUserRoles.error;
+    }
+
     for (const result of [
       profile,
       roles,
@@ -404,7 +410,7 @@ export async function GET(
     ]);
 
     const visibleRoleIds = (roles.data || []).map((role: any) => role.id).filter(Boolean);
-    const rolePermissions =
+    let rolePermissions =
       visibleRoleIds.length > 0
         ? await supabase
             .from("role_permissions")
@@ -412,6 +418,14 @@ export async function GET(
             .in("role_id", visibleRoleIds)
         : { data: [], error: null };
 
+    if (rolePermissions.error?.code === "42703") {
+      rolePermissions = visibleRoleIds.length > 0
+        ? await supabase
+            .from("role_permissions")
+            .select("role_id, module_code, action_code, allowed")
+            .in("role_id", visibleRoleIds)
+        : { data: [], error: null } as any;
+    }
     if (rolePermissions.error) throw rolePermissions.error;
 
     const visibleRoles = (roles.data || []).filter((role: any) => role.role_code !== "platform_owner");
