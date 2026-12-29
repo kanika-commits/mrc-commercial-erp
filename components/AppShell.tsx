@@ -12,6 +12,7 @@ import {
   Home,
   LifeBuoy,
   Menu,
+  MessageCircle,
   Package,
   PanelLeftClose,
   PanelLeftOpen,
@@ -29,7 +30,7 @@ import {
   NotificationCountsProvider,
   type NotificationCounts,
 } from "@/components/NotificationCountsContext";
-import { can, hasEnabledModule, hasGlobalAccess, isActiveGlobalPlatformOwner, isPlatformOwnerControlPlaneModule } from "@/lib/accessControl";
+import { can, canExplicitChat, hasEnabledModule, hasGlobalAccess, isPlatformOwnerControlPlaneModule } from "@/lib/accessControl";
 import { CUSTOMER_HR_NAVIGATION, PLATFORM_OWNER_DESTINATIONS } from "@/lib/navigationRegistry";
 import { recordClientAuditEvent } from "@/lib/clientAudit";
 import { chatClientEnabled } from "@/lib/chatAvailability";
@@ -50,7 +51,6 @@ import {
 import { supabase } from "@/lib/supabase";
 import { defaultTenantBranding, resolveTenantBranding, type TenantBranding } from "@/lib/tenantBranding";
 import { TenantBrandingContext, type TenantBrandingStatus } from "@/components/TenantBrandingContext";
-import FloatingChatLauncher from "@/components/chat/FloatingChatLauncher";
 
 type SidebarLeaf = {
   type: "leaf";
@@ -124,7 +124,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [branding, setBranding] = useState<TenantBranding>(defaultTenantBranding);
   const [brandingStatus, setBrandingStatus] = useState<TenantBrandingStatus>("loading");
   const notificationsStartedRef = useRef(false);
-  const notificationRequestRef = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -195,7 +194,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const canViewModule = useCallback(
     (moduleCode: string) =>
       moduleCode === "chat"
-        ? chatClientEnabled() && isActiveGlobalPlatformOwner(access)
+        ? chatClientEnabled() && canExplicitChat(permissions, "view")
         : globalAccess || (
         (moduleCode === "settings_password" || hasEnabledModule(access, moduleCode)) &&
         (moduleCode === "settings_password" || (controlPlaneAccess && isPlatformOwnerControlPlaneModule(moduleCode)) || can(permissions, moduleCode, "view"))
@@ -224,7 +223,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const navActionLeaf = useCallback(
     (label: string, moduleCode: string, actionCode: string, href: string): SidebarLeaf | null => {
       if (moduleCode === "chat") {
-        if (!chatClientEnabled() || !isActiveGlobalPlatformOwner(access)) return null;
+        if (!chatClientEnabled() || !canExplicitChat(permissions, actionCode)) return null;
       } else {
         if (!globalAccess && moduleCode !== "settings_password" && !hasEnabledModule(access, moduleCode)) return null;
         if (!globalAccess && moduleCode !== "settings_password" && !can(permissions, moduleCode, actionCode)) return null;
@@ -402,6 +401,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       globalAccess || canViewModule("dashboard")
         ? { id: "dashboard", label: "Dashboard", href: dashboardHref, icon: Home }
         : null,
+      canViewModule("chat") ? { id: "chat", label: "Chat", href: "/chat", icon: MessageCircle } : null,
       ...mainModuleGroups,
     ]);
 
@@ -576,8 +576,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   const loadNotificationCounts = useCallback(async () => {
-    if (notificationRequestRef.current) return notificationRequestRef.current;
-    const request = (async () => {
     try {
       setNotificationCountsLoading(true);
       const {
@@ -618,13 +616,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     } finally {
       setNotificationCountsLoading(false);
     }
-    })();
-    notificationRequestRef.current = request;
-    try {
-      await request;
-    } finally {
-      notificationRequestRef.current = null;
-    }
   }, []);
 
 
@@ -635,7 +626,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     }, 0);
     const interval = window.setInterval(() => {
       loadNotificationCounts();
-    }, 60000);
+    }, 5000);
 
     return () => {
       window.clearTimeout(timer);
@@ -911,7 +902,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
         <div className="min-w-0">{children}</div>
       </main>
-      {canViewModule("chat") && <FloatingChatLauncher />}
     </div>
     </NotificationCountsProvider>
     </TenantBrandingContext.Provider>

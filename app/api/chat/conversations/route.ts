@@ -13,30 +13,15 @@ export async function GET(request: Request) {
     if (!ids.length) return NextResponse.json({ conversations: [] });
     const { data: conversations, error } = await admin.from("chat_conversations").select("id,title,is_group,created_by,created_at,updated_at").eq("organization_id", organizationId).in("id", ids).order("updated_at", { ascending: false });
     if (error) throw error;
-    const conversationIds = (conversations || []).map((conversation: { id: string }) => conversation.id);
-    const [{ data: participantRows, error: participantError }, { data: messageRows, error: messageError }] = await Promise.all([
-      admin.from("chat_participants").select("conversation_id,user_id").eq("organization_id", organizationId).in("conversation_id", conversationIds),
-      admin.from("chat_messages").select("conversation_id,sender_user_id,body,created_at").eq("organization_id", organizationId).in("conversation_id", conversationIds).order("created_at", { ascending: false }),
-    ]);
-    if (participantError) throw participantError;
-    if (messageError) throw messageError;
-    const participantIds = [...new Set((participantRows || []).map((row: { user_id: string }) => row.user_id))];
-    const { data: profiles, error: profileError } = participantIds.length ? await admin.from("profiles").select("id,email,full_name").eq("status", "active").in("id", participantIds) : { data: [], error: null };
-    if (profileError) throw profileError;
-    const names = new Map((profiles || []).map((profile: { id: string; email: string | null; full_name: string | null }) => [profile.id, profile.full_name || profile.email || "Member"]));
-    const lastRead = new Map((memberships || []).map((row: { conversation_id: string; last_read_at: string | null }) => [row.conversation_id, row.last_read_at]));
-    const latest = new Map<string, { body: string; created_at: string }>();
-    const unread = new Map<string, number>();
-    for (const message of messageRows || []) {
-      if (!latest.has(message.conversation_id)) latest.set(message.conversation_id, { body: message.body, created_at: message.created_at });
-      const readAt = lastRead.get(message.conversation_id);
-      if (message.sender_user_id !== userId && (!readAt || message.created_at > readAt)) unread.set(message.conversation_id, (unread.get(message.conversation_id) || 0) + 1);
-    }
-    return NextResponse.json({ conversations: (conversations || []).map((conversation: { id: string }) => {
-      const rows = (participantRows || []).filter((row: { conversation_id: string }) => row.conversation_id === conversation.id);
-      const last = latest.get(conversation.id);
-      return { ...conversation, participants: rows.map((row: { user_id: string }) => names.get(row.user_id) || "Member"), participant_ids: rows.map((row: { user_id: string }) => row.user_id), unread_count: unread.get(conversation.id) || 0, last_message: last?.body || null, last_message_at: last?.created_at || null };
-    }) });
+    const unread = await Promise.all((conversations || []).map(async (conversation: { id: string }) => {
+      const lastRead = memberships?.find((row: { conversation_id: string }) => row.conversation_id === conversation.id)?.last_read_at;
+      let query = admin.from("chat_messages").select("id", { count: "exact", head: true }).eq("organization_id", organizationId).eq("conversation_id", conversation.id).neq("sender_user_id", userId);
+      if (lastRead) query = query.gt("created_at", lastRead);
+      const result = await query;
+      if (result.error) throw result.error;
+      return [conversation.id, result.count || 0] as const;
+    }));
+    return NextResponse.json({ conversations: (conversations || []).map((conversation: { id: string }) => ({ ...conversation, unread_count: new Map(unread).get(conversation.id) || 0 })) });
   } catch (error) {
     console.error("[chat] list conversations failed", error);
     return NextResponse.json({ error: "Unable to load conversations." }, { status: 500 });

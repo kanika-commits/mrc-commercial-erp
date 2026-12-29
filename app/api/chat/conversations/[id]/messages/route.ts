@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
-import { chatContext } from "@/lib/chat.server";
+import { activeOrgMember, chatContext } from "@/lib/chat.server";
 
 async function conversationMember(request: Request, id: string, action: "view" | "send") {
   const access = await chatContext(request, action);
   if ("response" in access) return access;
   const { context, organizationId, admin } = access;
+  if (!(await activeOrgMember(admin, organizationId, context.user.id))) return { response: NextResponse.json({ error: "Active organization membership required." }, { status: 403 }) } as const;
   const { data, error } = await admin.from("chat_participants").select("conversation_id").eq("conversation_id", id).eq("organization_id", organizationId).eq("user_id", context.user.id).maybeSingle();
   if (error) throw error;
   if (!data) return { response: NextResponse.json({ error: "Conversation not found." }, { status: 404 }) } as const;

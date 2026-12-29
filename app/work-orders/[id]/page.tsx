@@ -187,17 +187,12 @@ const [debitNotes, setDebitNotes] = useState<any[]>([]);
   const [showReactivateModal, setShowReactivateModal] = useState(false);
   const [reactivationReason, setReactivationReason] = useState("");
   const [reactivating, setReactivating] = useState(false);
-  const accessUserId = access?.user?.id || null;
-  const accessOrganizationId = access?.tenantContext?.organizationId || null;
 
   useEffect(() => {
     if (!accessLoading && access) {
       loadWorkOrder();
     }
-  // Do not reload the record merely because AuthGuard replaced its access
-  // snapshot during a background revalidation. Reload only when the identity,
-  // selected tenant, or record actually changes.
-  }, [accessLoading, accessOrganizationId, accessUserId, workOrderId]);
+  }, [access, accessLoading, workOrderId]);
 
   async function loadWorkOrder() {
     try {

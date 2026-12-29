@@ -84,12 +84,12 @@ function normalizedTermsSnapshot(value: unknown): string {
   if (typeof parsed === "string") {
     try { parsed = JSON.parse(parsed); } catch { return parsed.replace(/\s+/g, " ").trim(); }
   }
-  const sections = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.sections) ? parsed.sections : Array.isArray(parsed?.clauses) ? parsed.clauses : Array.isArray(parsed?.standard_terms_clauses) ? parsed.standard_terms_clauses : Array.isArray(parsed?.terms) ? parsed.terms : null;
+  const sections = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.sections) ? parsed.sections : null;
   if (!sections) return String(value).replace(/\s+/g, " ").trim();
   return [...sections]
     .filter((section: any) => section?.status !== "inactive")
     .sort((a: any, b: any) => Number(a?.sort_order || 0) - Number(b?.sort_order || 0))
-    .map((section: any) => `${String(section?.heading ?? section?.title ?? section?.name ?? section?.clause_heading ?? "").trim()}\n${String(section?.clause_body ?? section?.body_text ?? section?.bodyText ?? section?.body?.text ?? section?.body?.content ?? section?.body ?? section?.text ?? section?.content ?? section?.description ?? section?.terms ?? "").trim()}`.replace(/\bWork Order\b/gi, "Purchase Order").replace(/\bWO\b/g, "PO").replace(/\s+/g, " ").trim())
+    .map((section: any) => `${String(section?.heading || "").trim()}\n${String(section?.clause_body || "").trim()}`.replace(/\bWork Order\b/gi, "Purchase Order").replace(/\bWO\b/g, "PO").replace(/\s+/g, " ").trim())
     .join(" ");
 }
 
@@ -101,14 +101,14 @@ export function readSavedTermsClauses(value: unknown): WorkOrderSavedTerm[] {
   if (typeof parsed === "string") {
     try { parsed = JSON.parse(parsed); } catch { return [{ heading: "", clause_body: parsed }]; }
   }
-  const sections = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.sections) ? parsed.sections : Array.isArray(parsed?.clauses) ? parsed.clauses : Array.isArray(parsed?.standard_terms_clauses) ? parsed.standard_terms_clauses : Array.isArray(parsed?.terms) ? parsed.terms : null;
+  const sections = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.sections) ? parsed.sections : null;
   if (!sections) return [{ heading: "", clause_body: String(value) }];
   const clauses = [...sections]
     .filter((section: any) => section?.status !== "inactive")
     .sort((a: any, b: any) => Number(a?.sort_order || 0) - Number(b?.sort_order || 0))
     .map((section: any) => ({
-      heading: String(section?.heading ?? section?.title ?? section?.name ?? section?.clause_heading ?? "Saved Terms & Conditions").trim(),
-      clause_body: String(section?.clause_body ?? section?.body_text ?? section?.bodyText ?? section?.body?.text ?? section?.body?.content ?? section?.body ?? section?.text ?? section?.content ?? section?.description ?? section?.terms ?? "").trim(),
+      heading: String(section?.heading || "Saved Terms & Conditions").trim(),
+      clause_body: String(section?.clause_body || "").trim(),
     }))
     .filter((section) => section.heading || section.clause_body);
   const metadata = /^saved terms(?: &| and) conditions$/i;
