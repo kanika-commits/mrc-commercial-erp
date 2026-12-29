@@ -55,6 +55,7 @@ export default function UserAccessPage() {
   const [savingName, setSavingName] = useState(false);
   const [savingEmployeeLink, setSavingEmployeeLink] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [notFound, setNotFound] = useState(false);
   const [permissionsSaved, setPermissionsSaved] = useState(false);
   const [editFullName, setEditFullName] = useState("");
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -130,12 +131,15 @@ export default function UserAccessPage() {
       const result = await response.json();
 
       if (!response.ok) {
+        setNotFound(response.status === 404);
         throw new Error(result.error || "Failed to load user access.");
       }
 
       if (!result.profile) {
         throw new Error("User profile was not found.");
       }
+
+      setNotFound(false);
       if (sequence !== loadSequenceRef.current) return;
 
       const allRoles = result.roles || [];
@@ -722,10 +726,18 @@ export default function UserAccessPage() {
 
   if (loading) return <p className="text-gray-500">Loading user access...</p>;
 
+  if (notFound) {
+    return (
+      <div className="rounded-lg border bg-red-50 p-4 text-red-700">
+        User not found.
+      </div>
+    );
+  }
+
   if (!profile) {
     return (
       <div className="rounded-lg border bg-red-50 p-4 text-red-700">
-        {message || "User not found."}
+        {message || "Failed to load user access."}
       </div>
     );
   }
