@@ -152,10 +152,21 @@ async function imageAsset(name: string, file: string, cropHeight?: number) {
 }
 
 async function storageImageAsset(name: string, sourceBuffer: Buffer, cropHeight?: number) {
-  const metadata = imageDimensions(sourceBuffer);
-  const scaledHeight = Math.floor(metadata.height * PAGE_W / Math.max(1, metadata.width));
+  const detectedFormat = detectedImageFormat(sourceBuffer);
+  if (detectedFormat === "jpeg" || detectedFormat === "png") {
+    const metadata = imageDimensions(sourceBuffer);
+    const scaledHeight = Math.floor(metadata.height * PAGE_W / Math.max(1, metadata.width));
+    const safeCropHeight = cropHeight ? Math.min(cropHeight, Math.max(1, scaledHeight)) : undefined;
+    return { name, data: sourceBuffer, width: PAGE_W, height: safeCropHeight || scaledHeight, format: detectedFormat } satisfies ImageAsset;
+  }
+  // Legacy storage rows may have an image MIME type that does not match the
+  // actual bytes. Normalize those bytes before the renderer chooses an embedder.
+  const sharp = await loadSharp();
+  const normalized = await sharp(sourceBuffer).png().toBuffer();
+  const metadata = await sharp(normalized).metadata();
+  const scaledHeight = Math.floor((metadata.height || PAGE_H) * PAGE_W / Math.max(1, metadata.width || PAGE_W));
   const safeCropHeight = cropHeight ? Math.min(cropHeight, Math.max(1, scaledHeight)) : undefined;
-  return { name, data: sourceBuffer, width: PAGE_W, height: safeCropHeight || scaledHeight, format: "png" } satisfies ImageAsset;
+  return { name, data: normalized, width: PAGE_W, height: safeCropHeight || scaledHeight, format: "png" } satisfies ImageAsset;
 }
 
 async function employeeSignatureImageAsset(admin: any, approverUserId: string | null | undefined, purchaseOrderId: string, organizationId: string, signatureProfileId?: string | null) {

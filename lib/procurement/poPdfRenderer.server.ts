@@ -117,6 +117,10 @@ function date(value: unknown) { const parts = String(value || "").slice(0, 10).s
 
 function esc(value: unknown) { return String(value ?? "").replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)"); }
 
+// pdf-lib's built-in Helvetica uses WinAnsi. Normalize common Unicode unit
+// symbols before measuring or drawing so one legacy item cannot abort the PDF.
+function pdfSafeText(value: unknown) { return String(value ?? "").replace(/μ/g, "micro").replace(/µ/g, "micro"); }
+
 function formatCreatorName(value: unknown) { return String(value ?? "").trim().toLocaleLowerCase().replace(/(^|[\s'-])([a-z])/g, (_, prefix, letter) => `${prefix}${letter.toLocaleUpperCase()}`); }
 
 export function cleanDisplay(value: unknown) { const result = String(value ?? "").trim(); return result || null; }
@@ -300,7 +304,7 @@ export async function makePdf(row: any, creator: any, approver: any, resolved: {
   const bodyBottomY = letterhead.footer ? Math.max(footerRenderedHeight + FOOTER_SAFETY_GAP, pageNumberTopY + PAGE_NUMBER_BODY_GAP) : 72;
   const metricsPdf = await PDFDocument.create();
   const termsFont = await metricsPdf.embedFont("Helvetica");
-  const termsTextWidth = (value: string, size: number) => termsFont.widthOfTextAtSize(value, size);
+  const termsTextWidth = (value: string, size: number) => termsFont.widthOfTextAtSize(pdfSafeText(value), size);
   const pages: PdfPage[] = [];
   let page: PdfPage;
   let y = TOP;
@@ -320,9 +324,9 @@ export async function makePdf(row: any, creator: any, approver: any, resolved: {
       if (mergedStart === undefined || index < mergedStart || index === mergedStart) tableLine(cursor, bottom, cursor, top);
     }
   };
-  const draw = (value: unknown, x: number, yy: number, size = 9, bold = false, strike = false) => { const rendered = String(value ?? ""); page.ops.push(`BT /${bold ? "F2" : "F1"} ${size} Tf ${x} ${yy} Td (${esc(rendered)}) Tj ET`); if (strike && rendered) { const width = textWidth(rendered, size); page.ops.push(`q 0 0 0 RG 0.7 w ${x} ${yy + size * 0.35} m ${x + width} ${yy + size * 0.35} l S Q`); } };
+  const draw = (value: unknown, x: number, yy: number, size = 9, bold = false, strike = false) => { const rendered = pdfSafeText(value); page.ops.push(`BT /${bold ? "F2" : "F1"} ${size} Tf ${x} ${yy} Td (${esc(rendered)}) Tj ET`); if (strike && rendered) { const width = textWidth(rendered, size); page.ops.push(`q 0 0 0 RG 0.7 w ${x} ${yy + size * 0.35} m ${x + width} ${yy + size * 0.35} l S Q`); } };
   const drawRedline = (value: unknown, x: number, yy: number, size = 9, strike = false, bold = false) => {
-    const rendered = String(value ?? "");
+    const rendered = pdfSafeText(value);
     page.ops.push(`q ${REDLINE.r} ${REDLINE.g} ${REDLINE.b} rg BT /${bold ? "F2" : "F1"} ${size} Tf ${x} ${yy} Td (${esc(rendered)}) Tj ET Q`);
     if (strike && rendered) { const width = textWidth(rendered, size); page.ops.push(`q ${REDLINE.r} ${REDLINE.g} ${REDLINE.b} RG 0.7 w ${x} ${yy + size * 0.35} m ${x + width} ${yy + size * 0.35} l S Q`); }
   };
@@ -460,14 +464,22 @@ export async function makePdf(row: any, creator: any, approver: any, resolved: {
       tableLine(LEFT, top - height, LEFT, top, true);
       tableLine(tableRight, top - height, tableRight, top, true);
     };
-    const render = (cells: Array<string | Array<{ value: string; red?: boolean; strike?: boolean; size?: number }>>, bold = false, summary = false) => {
-      const lines = cells.map((cell, i) => {
+    const render = (cells: Array<string | Array<{ value: string; red?: boolean; strike?: boolean; size?: number }>>, bold = false, summary = false, lineOffset = 0, lineLimit?: number) => {
+      const fullLines = cells.map((cell, i) => {
         const maxWidth = Math.max(8, widths[i] - CELL_PAD_X * 2);
         const wrapCell = (value: string) => !row.work_order_render && i === 2 ? wrapMakeToPointWidth(value, maxWidth, 7, termsTextWidth) : wrapToPointWidth(value, maxWidth, 7, termsTextWidth).map((wrapped) => ({ value: wrapped, size: 7 }));
         if (typeof cell === "string") return wrapCell(cell).map((wrapped) => ({ value: wrapped.value, red: false, strike: false, size: wrapped.size }));
         return cell.flatMap((run) => wrapCell(run.value).map((wrapped) => ({ value: wrapped.value, red: run.red, strike: run.strike, size: wrapped.size })));
       });
+      const lines = fullLines.map((items) => items.slice(lineOffset, lineLimit === undefined ? undefined : lineOffset + lineLimit));
       const h = summary ? Math.max(17, Math.max(...lines.map((items) => items.length)) * 9 + ITEM_PAD_TOP + ITEM_PAD_BOTTOM) : Math.max(...lines.map((items) => items.length)) * 9 + ITEM_PAD_TOP + ITEM_PAD_BOTTOM;
+      const fullLineCount = Math.max(...fullLines.map((items) => items.length));
+      const availableLines = Math.floor(Math.max(0, y - bodyBottomY - ITEM_PAD_TOP - ITEM_PAD_BOTTOM) / 9);
+      if (!bold && !summary && lineOffset === 0 && lineLimit === undefined && fullLineCount > availableLines && availableLines > 0) {
+        render(cells, false, false, 0, availableLines);
+        render(cells, false, false, availableLines);
+        return;
+      }
       if (y - h < bodyBottomY) { newPage(); line(LEFT, y, RIGHT, y); if (!summary) render(headers, true); }
       if (bold && !summary) tableFill(LEFT, y - h, tableRight - LEFT, h);
       for (let i = 0; i < cells.length; i += 1) {
@@ -653,8 +665,12 @@ export async function makePdf(row: any, creator: any, approver: any, resolved: {
   const keyBefore = revisionKeyTermMap(keyTermsDiff.before);
   const keyAfter = revisionKeyTermMap(keyTermsDiff.after);
   const keyTermDiffs = revisionRenderModel?.keyTerms || diffCollection(Array.isArray(keyTermsDiff.before.key_terms) ? keyTermsDiff.before.key_terms : [], Array.isArray(keyTermsDiff.after.key_terms) ? keyTermsDiff.after.key_terms : [], (term: any) => String(term.id ?? term.key ?? term.code ?? term.description ?? term.label ?? ""));
+  const keepSectionStartTogether = (minimumHeight = 120) => {
+    if (y - minimumHeight < bodyBottomY) newPage();
+  };
   if (row.work_order_render) {
     const renderWorkOrderTerms = (title: string, values: string[]) => {
+      keepSectionStartTogether();
       heading(title, 22);
       const rows = values.length ? values.map((value, index) => [String(index + 1), value]) : [["—", "No items added."]];
       table(["S.No.", title.slice(0, -1)], rows, [38, 493], 9);
@@ -662,6 +678,7 @@ export async function makePdf(row: any, creator: any, approver: any, resolved: {
     renderWorkOrderTerms("INCLUSIONS", Array.isArray(row.work_order_inclusions) ? row.work_order_inclusions : []);
     renderWorkOrderTerms("EXCLUSIONS", Array.isArray(row.work_order_exclusions) ? row.work_order_exclusions : []);
   } else {
+    keepSectionStartTogether();
     heading("KEY TERMS", 22);
   const keyRows: TableCell[][] = keyTerms.length ? keyTerms.map((term: any, index: number) => {
     const key = String(term.id ?? term.key ?? term.code ?? term.description ?? term.label ?? "");
