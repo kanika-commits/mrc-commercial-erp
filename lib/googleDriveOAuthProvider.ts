@@ -14,7 +14,7 @@ export type VerifiedGoogleDriveAccess = {
 };
 
 export type GoogleDriveOAuthProvider = {
-  exchangeAuthorizationCode(input: { code: string; redirectUri: string }): Promise<{ accessToken: string; refreshToken: string; expiresAt: string | null }>;
+  exchangeAuthorizationCode(input: { code: string; redirectUri: string }): Promise<{ accessToken: string; refreshToken: string; expiresAt: string | null; grantedScope?: string }>;
   getAuthorizedIdentity(input: { accessToken: string }): Promise<{ email: string; emailVerified: boolean }>;
   refreshAccessToken(input: { refreshToken: string }): Promise<{ accessToken: string; expiresAt: string | null }>;
   verifyOrganizationRoot(input: { accessToken: string; rootId: string; organizationId: string }): Promise<VerifiedGoogleDriveAccess>;
@@ -89,7 +89,12 @@ async function driveJson(accessToken: string, input: RequestInfo | URL, init: Re
 
 async function fileMetadata(accessToken: string, fileId: string) {
   const id = encodeURIComponent(fileId.trim());
-  return driveJson(accessToken, `${GOOGLE_DRIVE_API}/files/${id}?fields=id,name,mimeType,parents,driveId,trashed,webViewLink,size,appProperties&supportsAllDrives=true`);
+  try {
+    return await driveJson(accessToken, `${GOOGLE_DRIVE_API}/files/${id}?fields=id,name,mimeType,parents,driveId,trashed,webViewLink,size,appProperties&supportsAllDrives=true`);
+  } catch (error: any) {
+    if (error?.name === "GoogleProviderRequestError") error.driveResourceId = fileId.trim();
+    throw error;
+  }
 }
 
 async function sharedDriveMetadata(accessToken: string, driveId: string) {
@@ -123,7 +128,7 @@ const googleDriveOAuthProvider: GoogleDriveOAuthProvider = {
     if (!code.trim() || !redirectUri.trim()) throw new Error("Google authorization code and redirect URI are required.");
     const body = await tokenRequest({ code, redirect_uri: redirectUri, grant_type: "authorization_code" });
     if (typeof body?.access_token !== "string" || typeof body?.refresh_token !== "string") throw new Error("Google did not return a refreshable credential.");
-    return { accessToken: body.access_token, refreshToken: body.refresh_token, expiresAt: expiresAtFromSeconds(body.expires_in) };
+    return { accessToken: body.access_token, refreshToken: body.refresh_token, expiresAt: expiresAtFromSeconds(body.expires_in), grantedScope: typeof body.scope === "string" ? body.scope : "" };
   },
 
   async getAuthorizedIdentity({ accessToken }) {

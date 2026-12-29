@@ -51,9 +51,9 @@ async function cleanupUnlinkedSecret(admin: ReturnType<typeof platformAdminClien
 export async function GET(request: Request) {
   const correlationId = crypto.randomUUID();
   const logProviderFailure = (error: unknown) => {
-    const providerError = error as { name?: string; stage?: string; httpStatus?: number; sanitizedErrorCategory?: string } | null;
+    const providerError = error as { name?: string; stage?: string; httpStatus?: number; sanitizedErrorCategory?: string; driveResourceId?: string } | null;
     if (providerError?.name === "GoogleProviderRequestError" && providerError.stage) {
-      console.error("[organization-drive-oauth] provider failure", { stage: providerError.stage, httpStatus: providerError.httpStatus, sanitizedErrorCategory: providerError.sanitizedErrorCategory, correlationId });
+      console.error("[organization-drive-oauth] provider failure", { stage: providerError.stage, httpStatus: providerError.httpStatus, sanitizedErrorCategory: providerError.sanitizedErrorCategory, driveResourceId: providerError.driveResourceId || null, correlationId });
     }
     if ((error as any)?.driveCheck) {
       console.error("[organization-drive-oauth] drive metadata check failed", { check: (error as any).driveCheck, correlationId });
@@ -116,6 +116,7 @@ export async function GET(request: Request) {
       if (invitation) await recoverInvitation(admin, invitation.id, invitationAttemptHash as string);
       return NextResponse.json({ error: "Google did not return a refreshable credential; configuration remains pending." }, { status: 502 });
     }
+    console.info("[organization-drive-oauth] token granted scope", { correlationId, grantedScope: tokens.grantedScope || "unknown", requestedScope: "https://www.googleapis.com/auth/drive" });
     let vault: ReturnType<typeof getServerCredentialVault>;
     try {
       vault = getServerCredentialVault();
@@ -156,6 +157,7 @@ export async function GET(request: Request) {
       pendingConfig.drive_root_id &&
       Object.keys(pendingConfig.drive_destination_ids || {}).length > 0,
     );
+    if (usesExistingRoot) console.info("[organization-drive-oauth] pending existing-root mapping", { correlationId, organizationId: pending.organization_id, rootId: pendingConfig!.drive_root_id, workOrdersId: pendingConfig!.drive_destination_ids?.work_orders || null, sharedDriveId: pendingConfig!.drive_destination_ids?.__shared_drive_id || null });
     let tree;
     try {
       tree = usesExistingRoot
