@@ -85,11 +85,12 @@ export function trustedRequestHost(request: Request) {
   const vercelHosts = [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL]
     .filter(Boolean)
     .map((host) => normalizeTrustedHost(host));
+  const isVercelPreviewHost = requestHost.endsWith(".vercel.app") && requestHost.includes("-");
   if (
     process.env.VERCEL_ENV === "preview" &&
     previewTenantHost &&
     process.env.VERCEL_GIT_COMMIT_REF === previewBranch &&
-    vercelHosts.includes(requestHost)
+    (vercelHosts.includes(requestHost) || isVercelPreviewHost)
   ) {
     return previewTenantHost;
   }

@@ -6,4 +6,5 @@ assert.match(source, /SITEQUBE_PREVIEW_TENANT_HOSTNAME/);
 assert.match(source, /SITEQUBE_PREVIEW_BRANCH/);
 assert.match(source, /VERCEL_GIT_COMMIT_REF/);
 assert.match(source, /vercelHosts\.includes\(requestHost\)/);
+assert.match(source, /isVercelPreviewHost/);
 console.log("PASS: Preview tenant remapping is branch- and Vercel-host restricted");
