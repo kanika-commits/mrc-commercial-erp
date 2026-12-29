@@ -161,7 +161,7 @@ const googleDriveOAuthProvider: GoogleDriveOAuthProvider = {
     // consenting account can access it. Validate it through drives.get first;
     // ordinary folder IDs continue through the files.get path below.
     const root = await fileMetadata(accessToken, normalizedRootId);
-    const isSharedDriveRoot = root.id === normalizedRootId && root.driveId === normalizedRootId && root.name === expectedName;
+    const isSharedDriveRoot = root.id === normalizedRootId && Boolean(root.driveId) && root.name === expectedName && root.mimeType !== FOLDER_MIME_TYPE;
     const isOrdinaryFolderRoot = root.id === normalizedRootId && root.mimeType === FOLDER_MIME_TYPE;
     if ((!isSharedDriveRoot && !isOrdinaryFolderRoot) || root.trashed || root.name !== expectedName || (root.appProperties?.siteqube_organization_id && root.appProperties.siteqube_organization_id !== organizationId) || (root.appProperties?.siteqube_environment && root.appProperties.siteqube_environment !== "clone")) throw new Error("The selected Google Drive root could not be verified for this organization.");
     if (expectedDriveId && root.driveId !== expectedDriveId) throw new Error("The selected root folder is not inside the selected Shared Drive.");
@@ -171,7 +171,8 @@ const googleDriveOAuthProvider: GoogleDriveOAuthProvider = {
   async verifyOrganizationDestination({ accessToken, rootId, destinationId, organizationId, allowUnmanaged = false }) {
     const destination = await fileMetadata(accessToken, destinationId);
     const isRoot = destinationId === rootId;
-    const sharedDriveRoot = destination.driveId === rootId;
+    const rootMetadata = isRoot ? destination : await fileMetadata(accessToken, rootId);
+    const sharedDriveRoot = rootMetadata.mimeType !== FOLDER_MIME_TYPE && Boolean(rootMetadata.driveId) && destination.driveId === rootMetadata.driveId;
     if (destination.mimeType !== FOLDER_MIME_TYPE || (!allowUnmanaged && destination.appProperties?.siteqube_organization_id !== organizationId) || (!isRoot && !sharedDriveRoot && !(await isDescendant(accessToken, rootId, destinationId)))) throw new Error("The Google Drive destination is outside the organization root.");
     return { destinationId };
   },
