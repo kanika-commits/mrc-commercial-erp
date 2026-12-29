@@ -18,7 +18,7 @@ export type GoogleDriveOAuthProvider = {
   getAuthorizedIdentity(input: { accessToken: string }): Promise<{ email: string; emailVerified: boolean }>;
   refreshAccessToken(input: { refreshToken: string }): Promise<{ accessToken: string; expiresAt: string | null }>;
   verifyOrganizationRoot(input: { accessToken: string; rootId: string; organizationId: string }): Promise<VerifiedGoogleDriveAccess>;
-  verifyExistingOrganizationRoot(input: { accessToken: string; rootId: string; organizationId: string; expectedName: string; workOrdersId?: string }): Promise<{ rootId: string; folderName: string }>;
+  verifyExistingOrganizationRoot(input: { accessToken: string; rootId: string; organizationId: string; expectedName: string; expectedDriveId?: string }): Promise<{ rootId: string; folderName: string }>;
   verifyOrganizationDestination(input: { accessToken: string; rootId: string; destinationId: string; organizationId: string; allowUnmanaged?: boolean }): Promise<{ destinationId: string }>;
   verifyOrganizationFolder(input: { accessToken: string; rootId: string; folderId: string; organizationId: string; expectedName: string; expectedKey: string }): Promise<{ folderId: string; folderName: string }>;
   verifyOrganizationFile(input: { accessToken: string; rootId: string; fileId: string; organizationId: string }): Promise<{ fileId: string }>;
@@ -92,6 +92,13 @@ async function fileMetadata(accessToken: string, fileId: string) {
   return driveJson(accessToken, `${GOOGLE_DRIVE_API}/files/${id}?fields=id,name,mimeType,parents,driveId,trashed,webViewLink,size,appProperties&supportsAllDrives=true`);
 }
 
+async function sharedDriveMetadata(accessToken: string, driveId: string) {
+  const id = encodeURIComponent(driveId.trim());
+  const response = await fetch(`${GOOGLE_DRIVE_API}/drives/${id}?fields=id,name` , { headers: accessHeaders(accessToken) });
+  if (response.status === 404) return null;
+  return readProviderResponse(response, "drive_metadata");
+}
+
 async function isDescendant(accessToken: string, rootId: string, fileId: string) {
   let current = String(fileId || "").trim();
   const root = String(rootId || "").trim();
@@ -138,33 +145,22 @@ const googleDriveOAuthProvider: GoogleDriveOAuthProvider = {
     return { rootId, destinationIds: {} };
   },
 
-  async verifyExistingOrganizationRoot({ accessToken, rootId, organizationId, expectedName, workOrdersId }) {
+  async verifyExistingOrganizationRoot({ accessToken, rootId, organizationId, expectedName, expectedDriveId }) {
     const normalizedRootId = rootId.trim();
-    try {
-      const root = await fileMetadata(accessToken, normalizedRootId);
-      if (root.id !== normalizedRootId || root.trashed || root.mimeType !== FOLDER_MIME_TYPE || root.name !== expectedName || (root.appProperties?.siteqube_organization_id && root.appProperties.siteqube_organization_id !== organizationId) || (root.appProperties?.siteqube_environment && root.appProperties.siteqube_environment !== "clone")) throw new Error("The selected Google Drive folder could not be verified for this clone.");
-      return { rootId: normalizedRootId, folderName: root.name };
-    } catch (error: any) {
-      // A Picker Shared Drive selection returns a drive ID, not a file ID.
-      // Keep drive.file scope by proving the selected Work Order Files folder
-      // is on that drive through files.get instead of calling drives.get.
-      if (error?.httpStatus !== 404 || !workOrdersId) throw error;
-      let workOrders;
-      try {
-        workOrders = await fileMetadata(accessToken, workOrdersId);
-      } catch (workOrdersError: any) {
-        workOrdersError.driveCheck = "work_orders";
-        throw workOrdersError;
-      }
-      if (workOrders.mimeType !== FOLDER_MIME_TYPE || workOrders.driveId !== normalizedRootId) throw new Error("The selected Work Order Files folder is not inside the selected Shared Drive.");
-      return { rootId: normalizedRootId, folderName: expectedName };
-    }
+    // Picker returns the Shared Drive ID for ViewId.DRIVES. A Shared Drive is
+    // not a Drive file, so files.get(sharedDriveId) returns 404 even when the
+    // consenting account can access it. Validate it through drives.get first;
+    // ordinary folder IDs continue through the files.get path below.
+    const root = await fileMetadata(accessToken, normalizedRootId);
+    if (root.id !== normalizedRootId || root.trashed || root.mimeType !== FOLDER_MIME_TYPE || root.name !== expectedName || (root.appProperties?.siteqube_organization_id && root.appProperties.siteqube_organization_id !== organizationId) || (root.appProperties?.siteqube_environment && root.appProperties.siteqube_environment !== "clone")) throw new Error("The selected Google Drive folder could not be verified for this clone.");
+    if (expectedDriveId && root.driveId !== expectedDriveId) throw new Error("The selected root folder is not inside the selected Shared Drive.");
+    return { rootId: normalizedRootId, folderName: root.name };
   },
 
   async verifyOrganizationDestination({ accessToken, rootId, destinationId, organizationId, allowUnmanaged = false }) {
     const destination = await fileMetadata(accessToken, destinationId);
     const isRoot = destinationId === rootId;
-    if (destination.mimeType !== FOLDER_MIME_TYPE || (!allowUnmanaged && destination.appProperties?.siteqube_organization_id !== organizationId) || (!isRoot && destination.driveId && destination.driveId !== rootId) || (!isRoot && !(await isDescendant(accessToken, rootId, destinationId)))) throw new Error("The Google Drive destination is outside the organization root.");
+    if (destination.mimeType !== FOLDER_MIME_TYPE || (!allowUnmanaged && destination.appProperties?.siteqube_organization_id !== organizationId) || (!isRoot && !(await isDescendant(accessToken, rootId, destinationId)))) throw new Error("The Google Drive destination is outside the organization root.");
     return { destinationId };
   },
 

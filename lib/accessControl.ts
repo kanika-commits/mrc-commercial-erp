@@ -103,6 +103,9 @@ export function can(
 export function canExplicitChat(permissions: UserPermission[], actionCode: string) {
   return permissions.some((permission) => permission.allowed === true && permission.module_code === "chat" && (permission.action_code === actionCode || permission.action_code === "admin"));
 }
+export function isActiveGlobalPlatformOwner(access: CurrentUserAccess | null | undefined) {
+  return access?.canAccessControlPlane === true && access.roleCodes.includes("platform_owner");
+}
 export function isSuperUser(access: CurrentUserAccess) {
   return hasGlobalAccess(access);
 }

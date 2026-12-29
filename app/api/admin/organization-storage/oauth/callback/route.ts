@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { platformAdminClient } from "@/lib/serverPlatform";
 import { assertConfiguredCallback, hashOAuthSessionForHost, hashOAuthValue, readOAuthSessionCookie } from "@/lib/organizationDriveOAuth";
-import { GoogleProviderRequestError, getGoogleDriveOAuthProvider } from "@/lib/googleDriveOAuthProvider";
+import { getGoogleDriveOAuthProvider } from "@/lib/googleDriveOAuthProvider";
 import { provisionExistingOrganizationDriveTree, provisionOrganizationDriveTree } from "@/lib/organizationDrive";
 import { loadOrganizationStorageConfig } from "@/lib/platformOrganizationStorage";
 import { getServerCredentialVault } from "@/lib/serverCredentialVault";
@@ -51,12 +51,16 @@ async function cleanupUnlinkedSecret(admin: ReturnType<typeof platformAdminClien
 export async function GET(request: Request) {
   const correlationId = crypto.randomUUID();
   const logProviderFailure = (error: unknown) => {
-    if (error instanceof GoogleProviderRequestError) {
-      console.error("[organization-drive-oauth] provider failure", { stage: error.stage, httpStatus: error.httpStatus, sanitizedErrorCategory: error.sanitizedErrorCategory, correlationId });
+    const providerError = error as { name?: string; stage?: string; httpStatus?: number; sanitizedErrorCategory?: string } | null;
+    if (providerError?.name === "GoogleProviderRequestError" && providerError.stage) {
+      console.error("[organization-drive-oauth] provider failure", { stage: providerError.stage, httpStatus: providerError.httpStatus, sanitizedErrorCategory: providerError.sanitizedErrorCategory, correlationId });
+    }
+    if ((error as any)?.driveCheck) {
+      console.error("[organization-drive-oauth] drive metadata check failed", { check: (error as any).driveCheck, correlationId });
     }
   };
   const logCredentialFailure = (error: unknown) => {
-    const credentialError = error as { name?: string; stage?: string; sqlState?: string | null; httpStatus?: number | null; sanitizedErrorCategory?: string } | null;
+    const credentialError = error as { name?: string; stage?: string; sqlState?: string | null; httpStatus?: number | null; sanitizedErrorCategory?: string; correlationId?: string } | null;
     if (credentialError?.name === "CredentialStoreError") {
       console.error("[organization-drive-oauth] credential failure", {
         stage: credentialError.stage || "credential_store",
@@ -190,6 +194,13 @@ export async function GET(request: Request) {
   } catch (error: any) {
     logProviderFailure(error);
     logCredentialFailure(error);
+    const check = String(error?.driveCheck || "").trim();
+    if (check || (error as any)?.name === "GoogleProviderRequestError") {
+      const target = new URL("/admin/organization-storage", request.url);
+      target.searchParams.set("drive_error", check ? `metadata_${check}` : "provider_error");
+      target.searchParams.set("correlation", correlationId);
+      return NextResponse.redirect(target, 303);
+    }
     return NextResponse.json({ error: error.message || "Google Drive authorization could not be completed; configuration remains pending." }, { status: 503 });
   }
 }

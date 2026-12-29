@@ -32,6 +32,7 @@ export default function OrganizationStoragePage() {
   const [existingRoot, setExistingRoot] = useState(false);
   const [rootId, setRootId] = useState("");
   const [rootName, setRootName] = useState("");
+  const [sharedDriveId, setSharedDriveId] = useState("");
   const [existingDestinations, setExistingDestinations] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -90,6 +91,7 @@ export default function OrganizationStoragePage() {
     setMode(nextDraft.mode);
     setRootId(nextDraft.rootId);
     setRootName(nextDraft.rootName);
+    setSharedDriveId(nextDraft.sharedDriveId || "");
     setExistingDestinations(nextDraft.workOrdersParentId ? { work_orders: nextDraft.workOrdersParentId } : {});
     setExistingRoot(nextDraft.existingRoot);
   }, [selected]);
@@ -109,7 +111,7 @@ export default function OrganizationStoragePage() {
   async function save() {
     setBusy(true); setMessage("");
     try {
-      await apiFetch("/api/admin/organization-storage", { method: "PUT", body: JSON.stringify({ organization_id: organizationId, provider: mode, existing_root: mode === "google_drive" && existingRoot, drive_root_id: existingRoot ? rootId : undefined, drive_destination_ids: existingRoot ? { work_orders: existingDestinations.work_orders, __existing_root_name: rootName } : undefined }) });
+      await apiFetch("/api/admin/organization-storage", { method: "PUT", body: JSON.stringify({ organization_id: organizationId, provider: mode, existing_root: mode === "google_drive" && existingRoot, drive_root_id: existingRoot ? rootId : undefined, drive_destination_ids: existingRoot ? { work_orders: existingDestinations.work_orders, __existing_root_name: rootName, __shared_drive_id: sharedDriveId } : undefined }) });
       draftDirty.current = false;
       setMessage("Saved as pending. Provider verification is still required before any Drive route can use it."); await load();
     } catch (error: any) { setMessage(error.message); } finally { setBusy(false); }
@@ -139,7 +141,7 @@ export default function OrganizationStoragePage() {
         tokenClient.requestAccessToken({ prompt: "consent" });
       });
       const folderView = kind === "root"
-        ? new window.google.picker.DocsView(window.google.picker.ViewId.DRIVES)
+        ? new window.google.picker.DocsView(window.google.picker.ViewId.FOLDERS)
           .setIncludeFolders(true)
           .setSelectFolderEnabled(true)
         : new window.google.picker.DocsView(window.google.picker.ViewId.FOLDERS)
@@ -150,10 +152,10 @@ export default function OrganizationStoragePage() {
         if (data.action === window.google.picker.Action.CANCEL) { setPickerBusy(false); return; }
         if (data.action !== window.google.picker.Action.PICKED || !data.docs?.[0]) return;
         const picked = data.docs[0];
-        if (kind === "root") { markDraft(() => { setExistingRoot(true); setMode("google_drive"); setRootId(picked.id); setRootName(picked.name); }); setMessage("Shared Drive root selected. Select Work Order Files next, then save pending configuration."); }
+        if (kind === "root") { markDraft(() => { setExistingRoot(true); setMode("google_drive"); setRootId(picked.id); setRootName(picked.name); setSharedDriveId(picked.driveId || ""); }); setMessage("Shared Drive folder selected. Select Work Order Files next, then save pending configuration."); }
         else if (!rootId || !rootName) throw new Error("Select the Shared Drive root before selecting Work Order Files.");
         else {
-          const result = await apiFetch("/api/admin/organization-storage/picker/validate", { method: "POST", body: JSON.stringify({ organization_id: organizationId, access_token: token, root_id: rootId, root_name: rootName, work_orders_id: picked.id }) });
+          const result = await apiFetch("/api/admin/organization-storage/picker/validate", { method: "POST", body: JSON.stringify({ organization_id: organizationId, access_token: token, root_id: rootId, root_name: rootName, shared_drive_id: sharedDriveId, work_orders_id: picked.id }) });
           markDraft(() => setExistingDestinations({ work_orders: result.workOrdersId })); setMessage("Work Order Files selection verified for this organization. Save pending configuration to persist it.");
         }
         setPickerBusy(false);

@@ -122,13 +122,25 @@ export async function provisionExistingOrganizationDriveTree(input: { organizati
   const rootId = String(input.rootId || "").trim();
   if (!organizationId || !rootId || !input.accessToken?.trim()) throw new Error("Organization, existing Drive root, and Google access token are required.");
   const provider = input.provider || getGoogleDriveOAuthProvider();
-  const root = await provider.verifyExistingOrganizationRoot({ accessToken: input.accessToken, rootId, organizationId, expectedName: input.rootName, workOrdersId: input.destinationIds?.work_orders });
+  let root;
+  try {
+    root = await provider.verifyExistingOrganizationRoot({ accessToken: input.accessToken, rootId, organizationId, expectedName: input.rootName, expectedDriveId: input.destinationIds?.__shared_drive_id });
+  } catch (error: any) {
+    error.driveCheck = "root";
+    throw error;
+  }
   if (root.rootId !== rootId || root.folderName !== input.rootName) throw new Error("The selected Google Drive root did not match the clone configuration.");
   const destinationIds: Record<string, string> = {};
   for (const [key] of Object.entries({ work_orders: EXISTING_ROOT_DRIVE_DESTINATIONS.work_orders })) {
     const destinationId = String(input.destinationIds?.[key] || "").trim();
     if (!destinationId) throw new Error(`An explicit existing folder ID is required for ${key}.`);
-    const verified = await provider.verifyOrganizationDestination({ accessToken: input.accessToken, rootId, destinationId, organizationId, allowUnmanaged: true });
+    let verified;
+    try {
+      verified = await provider.verifyOrganizationDestination({ accessToken: input.accessToken, rootId, destinationId, organizationId, allowUnmanaged: true });
+    } catch (error: any) {
+      error.driveCheck = key;
+      throw error;
+    }
     if (verified.destinationId !== destinationId) throw new Error(`The ${key} Drive destination could not be verified.`);
     destinationIds[key] = destinationId;
   }

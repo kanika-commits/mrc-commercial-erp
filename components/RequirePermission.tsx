@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useAccessContext } from "@/components/AccessContext";
-import { can, canExplicitChat, hasEnabledModule, hasGlobalAccess, isPlatformOwnerControlPlaneModule } from "@/lib/accessControl";
+import { can, hasEnabledModule, hasGlobalAccess, isActiveGlobalPlatformOwner, isPlatformOwnerControlPlaneModule } from "@/lib/accessControl";
 import { chatClientEnabled } from "@/lib/chatAvailability";
 
 export default function RequirePermission({
@@ -24,7 +24,7 @@ export default function RequirePermission({
     access?.roleCodes?.includes("platform_owner") === true &&
     isPlatformOwnerControlPlaneModule(moduleCode);
   const allowed = moduleCode === "chat"
-    ? chatClientEnabled() && canExplicitChat(permissions, actionCode)
+    ? chatClientEnabled() && isActiveGlobalPlatformOwner(access)
     : (globalAccess && isPlatformOwnerControlPlaneModule(moduleCode)) ||
     platformOwnerControlPlaneAccess ||
     (hasEnabledModule(access, moduleCode) && can(permissions, moduleCode, actionCode));

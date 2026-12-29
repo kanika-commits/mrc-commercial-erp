@@ -6,7 +6,7 @@ import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import AppShell from "@/components/AppShell";
 import { AccessProvider } from "@/components/AccessContext";
-import { can, canExplicitChat, hasEnabledModule, hasGlobalAccess, type CurrentUserAccess } from "@/lib/accessControl";
+import { can, hasEnabledModule, hasGlobalAccess, isActiveGlobalPlatformOwner, type CurrentUserAccess } from "@/lib/accessControl";
 import { ACCOUNT_INACTIVE_CODE, INACTIVE_ACCOUNT_MESSAGE } from "@/lib/accountStatus";
 import { clearSessionActivityId, heartbeatSessionActivity, startSessionActivity } from "@/lib/sessionActivityClient";
 import { chatClientEnabled } from "@/lib/chatAvailability";
@@ -63,14 +63,14 @@ function hasAnyPermission(
 
 function canViewModule(access: CurrentUserAccess, moduleCode: string) {
   return moduleCode === "chat"
-    ? chatClientEnabled() && canExplicitChat(access.permissions, "view")
+    ? chatClientEnabled() && isActiveGlobalPlatformOwner(access)
     : (hasGlobalAccess(access) && access.tenantContext?.scope !== "organization") ||
       (hasEnabledModule(access, moduleCode) && can(access.permissions, moduleCode, "view"));
 }
 
 function canUseModule(access: CurrentUserAccess, moduleCode: string, actionCode: string) {
   return moduleCode === "chat"
-    ? chatClientEnabled() && canExplicitChat(access.permissions, actionCode)
+    ? chatClientEnabled() && isActiveGlobalPlatformOwner(access)
     : (hasGlobalAccess(access) && access.tenantContext?.scope !== "organization") ||
       (hasEnabledModule(access, moduleCode) && can(access.permissions, moduleCode, actionCode));
 }
@@ -374,6 +374,7 @@ export default function AuthGuard({
   const moduleNavigationRef = useRef<ModuleNavigation>(EMPTY_NAVIGATION);
   const accessRefreshRef = useRef<Promise<void> | null>(null);
   const accessLoadedAtRef = useRef(0);
+  const backgroundAccessRefreshRef = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
     userRef.current = user;
@@ -388,13 +389,14 @@ export default function AuthGuard({
     setError(null);
   }, []);
 
-  const loadAccessAndNavigation = useCallback(async (accessToken?: string) => {
+  const loadAccessAndNavigation = useCallback(async (accessToken?: string, options?: { background?: boolean }) => {
+    const background = options?.background === true;
     if (accessRefreshRef.current) return accessRefreshRef.current;
     const refresh = (async () => {
     const startedAt = Date.now();
     if (process.env.NODE_ENV === "development") console.debug("[dev-auth] bootstrap:start", { hasSuppliedToken: Boolean(accessToken) });
-    setAccessLoading(true);
-    setError(null);
+    if (!background) setAccessLoading(true);
+    if (!background) setError(null);
 
     try {
       let token = accessToken;
@@ -441,7 +443,7 @@ export default function AuthGuard({
       setUser(bootstrap.user || nextAccess.user || null);
     } catch (loadError: any) {
       if (process.env.NODE_ENV === "development") console.warn("[dev-auth] bootstrap:failure", { ms: Date.now() - startedAt, message: loadError?.message || "unknown" });
-      setError(loadError.message || "Failed to load user access.");
+      if (!background) setError(loadError.message || "Failed to load user access.");
       // Keep the last authorized snapshot during a transient refresh failure;
       // clear it only when there was no usable snapshot to begin with.
       if (!accessRef.current) {
@@ -449,7 +451,7 @@ export default function AuthGuard({
         setModuleNavigation(EMPTY_NAVIGATION);
       }
     } finally {
-      setAccessLoading(false);
+      if (!background) setAccessLoading(false);
       accessLoadedAtRef.current = Date.now();
       if (process.env.NODE_ENV === "development") console.debug("[dev-auth] bootstrap:finished", { ms: Date.now() - startedAt });
     }
@@ -512,9 +514,14 @@ export default function AuthGuard({
       const { data: { session } } = await getSessionWithTimeout();
       if (!session?.user) return;
       try {
-        await loadAccessAndNavigation(session.access_token);
+        if (backgroundAccessRefreshRef.current) return;
+        const refresh = loadAccessAndNavigation(session.access_token, { background: true });
+        backgroundAccessRefreshRef.current = refresh;
+        await refresh;
       } catch {
         // The existing authorized snapshot remains visible; the next focus can retry.
+      } finally {
+        backgroundAccessRefreshRef.current = null;
       }
     };
 
