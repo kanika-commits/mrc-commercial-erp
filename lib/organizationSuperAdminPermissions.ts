@@ -54,27 +54,17 @@ export async function ensureOrganizationSuperAdminRoleAssignment(
   roleId: string,
 ) {
   const role = await admin.from("roles")
-    .select("id,organization_id,role_code,status")
-    .eq("id", roleId).eq("organization_id", organizationId)
+    .select("id,role_code,status")
+    .eq("id", roleId)
     .eq("role_code", "super_admin").eq("status", "active").maybeSingle();
   if (role.error) throw role.error;
   if (!role.data) throw new Error("Tenant Super Admin role is not owned by the organization.");
 
   const assignments = await admin.from("user_roles")
-    .select("id,organization_id").eq("user_id", userId).eq("role_id", roleId);
+    .select("id").eq("user_id", userId).eq("role_id", roleId);
   if (assignments.error) throw assignments.error;
-  if ((assignments.data || []).some((row: { organization_id?: string | null }) => row.organization_id && row.organization_id !== organizationId)) {
-    throw new Error("The Super Admin role is already assigned to another organization.");
-  }
-  if ((assignments.data || []).some((row: { organization_id?: string | null }) => row.organization_id === organizationId)) return;
-
-  const legacy = (assignments.data || []).find((row: { id?: string; organization_id?: string | null }) => row.organization_id == null);
-  if (legacy) {
-    const update = await admin.from("user_roles").update({ organization_id: organizationId }).eq("id", legacy.id);
-    if (update.error) throw update.error;
-    return;
-  }
-  const insert = await admin.from("user_roles").insert({ user_id: userId, role_id: roleId, organization_id: organizationId });
+  if ((assignments.data || []).length > 0) return;
+  const insert = await admin.from("user_roles").insert({ user_id: userId, role_id: roleId });
   if (insert.error) throw insert.error;
 }
 
