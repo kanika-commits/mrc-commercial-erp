@@ -51,9 +51,9 @@ async function cleanupUnlinkedSecret(admin: ReturnType<typeof platformAdminClien
 export async function GET(request: Request) {
   const correlationId = crypto.randomUUID();
   const logProviderFailure = (error: unknown) => {
-    const providerError = error as { name?: string; stage?: string; httpStatus?: number; sanitizedErrorCategory?: string; driveResourceId?: string } | null;
+    const providerError = error as { name?: string; stage?: string; httpStatus?: number; sanitizedErrorCategory?: string; driveResourceId?: string; driveValidation?: unknown } | null;
     if (providerError?.name === "GoogleProviderRequestError" && providerError.stage) {
-      console.error("[organization-drive-oauth] provider failure", { stage: providerError.stage, httpStatus: providerError.httpStatus, sanitizedErrorCategory: providerError.sanitizedErrorCategory, driveResourceId: providerError.driveResourceId || null, correlationId });
+      console.error("[organization-drive-oauth] provider failure", { stage: providerError.stage, httpStatus: providerError.httpStatus, sanitizedErrorCategory: providerError.sanitizedErrorCategory, driveResourceId: providerError.driveResourceId || null, driveValidation: providerError.driveValidation || null, correlationId });
     }
     if ((error as any)?.driveCheck) {
       console.error("[organization-drive-oauth] drive metadata check failed", { check: (error as any).driveCheck, correlationId });

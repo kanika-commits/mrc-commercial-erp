@@ -18,8 +18,8 @@ export type GoogleDriveOAuthProvider = {
   getAuthorizedIdentity(input: { accessToken: string }): Promise<{ email: string; emailVerified: boolean }>;
   refreshAccessToken(input: { refreshToken: string }): Promise<{ accessToken: string; expiresAt: string | null }>;
   verifyOrganizationRoot(input: { accessToken: string; rootId: string; organizationId: string }): Promise<VerifiedGoogleDriveAccess>;
-  verifyExistingOrganizationRoot(input: { accessToken: string; rootId: string; organizationId: string; expectedName: string; expectedDriveId?: string }): Promise<{ rootId: string; folderName: string }>;
-  verifyOrganizationDestination(input: { accessToken: string; rootId: string; destinationId: string; organizationId: string; allowUnmanaged?: boolean }): Promise<{ destinationId: string }>;
+  verifyExistingOrganizationRoot(input: { accessToken: string; rootId: string; organizationId: string; expectedName: string; expectedDriveId?: string }): Promise<{ rootId: string; folderName: string; driveId?: string }>;
+  verifyOrganizationDestination(input: { accessToken: string; rootId: string; destinationId: string; organizationId: string; allowUnmanaged?: boolean; rootDriveId?: string }): Promise<{ destinationId: string }>;
   verifyOrganizationFolder(input: { accessToken: string; rootId: string; folderId: string; organizationId: string; expectedName: string; expectedKey: string }): Promise<{ folderId: string; folderName: string }>;
   verifyOrganizationFile(input: { accessToken: string; rootId: string; fileId: string; organizationId: string }): Promise<{ fileId: string }>;
   createFolder(input: { accessToken: string; parentFolderId: string; folderName: string; appProperties?: Record<string, string> }): Promise<{ folderId: string; folderName: string }>;
@@ -97,6 +97,12 @@ async function fileMetadata(accessToken: string, fileId: string) {
   }
 }
 
+function validationFailure(message: string, predicate: string, actual: Record<string, unknown>) {
+  const error: any = new Error(message);
+  error.driveValidation = { predicate, actual };
+  return error;
+}
+
 async function sharedDriveMetadata(accessToken: string, driveId: string) {
   const id = encodeURIComponent(driveId.trim());
   const response = await fetch(`${GOOGLE_DRIVE_API}/drives/${id}?fields=id,name` , { headers: accessHeaders(accessToken) });
@@ -163,17 +169,24 @@ const googleDriveOAuthProvider: GoogleDriveOAuthProvider = {
     const root = await fileMetadata(accessToken, normalizedRootId);
     const isSharedDriveRoot = root.id === normalizedRootId && Boolean(root.driveId) && root.name === expectedName && root.mimeType !== FOLDER_MIME_TYPE;
     const isOrdinaryFolderRoot = root.id === normalizedRootId && root.mimeType === FOLDER_MIME_TYPE;
-    if ((!isSharedDriveRoot && !isOrdinaryFolderRoot) || root.trashed || root.name !== expectedName || (root.appProperties?.siteqube_organization_id && root.appProperties.siteqube_organization_id !== organizationId) || (root.appProperties?.siteqube_environment && root.appProperties.siteqube_environment !== "clone")) throw new Error("The selected Google Drive root could not be verified for this organization.");
-    if (expectedDriveId && root.driveId !== expectedDriveId) throw new Error("The selected root folder is not inside the selected Shared Drive.");
-    return { rootId: normalizedRootId, folderName: root.name };
+    if (!isSharedDriveRoot && !isOrdinaryFolderRoot) throw validationFailure("The selected Google Drive root could not be verified for this organization.", "root_type_or_identity", { id: root.id || null, name: root.name || null, mimeType: root.mimeType || null, driveId: root.driveId || null, parents: Array.isArray(root.parents) ? root.parents : [], trashed: Boolean(root.trashed) });
+    if (root.trashed) throw validationFailure("The selected Google Drive root could not be verified for this organization.", "root_trashed", { id: root.id || null, name: root.name || null, mimeType: root.mimeType || null, driveId: root.driveId || null, parents: Array.isArray(root.parents) ? root.parents : [], trashed: true });
+    if (root.name !== expectedName) throw validationFailure("The selected Google Drive root could not be verified for this organization.", "root_name_mismatch", { id: root.id || null, name: root.name || null, expectedName, mimeType: root.mimeType || null, driveId: root.driveId || null, parents: Array.isArray(root.parents) ? root.parents : [], trashed: Boolean(root.trashed) });
+    if (root.appProperties?.siteqube_organization_id && root.appProperties.siteqube_organization_id !== organizationId) throw validationFailure("The selected Google Drive root belongs to another organization.", "root_organization_mismatch", { id: root.id || null, driveId: root.driveId || null, organizationId: root.appProperties.siteqube_organization_id });
+    if (expectedDriveId && root.driveId !== expectedDriveId) throw validationFailure("The selected root folder is not inside the selected Shared Drive.", "root_drive_mismatch", { id: root.id || null, driveId: root.driveId || null, expectedDriveId });
+    return { rootId: normalizedRootId, folderName: root.name, driveId: root.driveId || undefined };
   },
 
-  async verifyOrganizationDestination({ accessToken, rootId, destinationId, organizationId, allowUnmanaged = false }) {
+  async verifyOrganizationDestination({ accessToken, rootId, destinationId, organizationId, allowUnmanaged = false, rootDriveId }) {
     const destination = await fileMetadata(accessToken, destinationId);
     const isRoot = destinationId === rootId;
     const rootMetadata = isRoot ? destination : await fileMetadata(accessToken, rootId);
-    const sharedDriveRoot = rootMetadata.mimeType !== FOLDER_MIME_TYPE && Boolean(rootMetadata.driveId) && destination.driveId === rootMetadata.driveId;
-    if (destination.mimeType !== FOLDER_MIME_TYPE || (!allowUnmanaged && destination.appProperties?.siteqube_organization_id !== organizationId) || (!isRoot && !sharedDriveRoot && !(await isDescendant(accessToken, rootId, destinationId)))) throw new Error("The Google Drive destination is outside the organization root.");
+    const selectedDriveId = rootDriveId || (rootMetadata.mimeType !== FOLDER_MIME_TYPE ? rootMetadata.driveId : undefined);
+    const sharedDriveRoot = Boolean(selectedDriveId) && destination.driveId === selectedDriveId;
+    const underRoot = isRoot || sharedDriveRoot || (await isDescendant(accessToken, rootId, destinationId));
+    if (destination.mimeType !== FOLDER_MIME_TYPE) throw validationFailure("The Google Drive destination is outside the organization root.", "destination_not_folder", { id: destination.id || null, name: destination.name || null, mimeType: destination.mimeType || null, driveId: destination.driveId || null, parents: Array.isArray(destination.parents) ? destination.parents : [], trashed: Boolean(destination.trashed) });
+    if (!allowUnmanaged && destination.appProperties?.siteqube_organization_id !== organizationId) throw validationFailure("The Google Drive destination belongs to another organization.", "destination_organization_mismatch", { id: destination.id || null, driveId: destination.driveId || null, organizationId: destination.appProperties?.siteqube_organization_id || null });
+    if (!underRoot) throw validationFailure("The Google Drive destination is outside the organization root.", "destination_not_under_root", { id: destination.id || null, driveId: destination.driveId || null, rootId, rootDriveId: selectedDriveId || null, parents: Array.isArray(destination.parents) ? destination.parents : [] });
     return { destinationId };
   },
 

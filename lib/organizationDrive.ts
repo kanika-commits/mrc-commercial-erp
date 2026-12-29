@@ -136,7 +136,7 @@ export async function provisionExistingOrganizationDriveTree(input: { organizati
     if (!destinationId) throw new Error(`An explicit existing folder ID is required for ${key}.`);
     let verified;
     try {
-      verified = await provider.verifyOrganizationDestination({ accessToken: input.accessToken, rootId, destinationId, organizationId, allowUnmanaged: true });
+      verified = await provider.verifyOrganizationDestination({ accessToken: input.accessToken, rootId, destinationId, organizationId, allowUnmanaged: true, rootDriveId: root.driveId });
     } catch (error: any) {
       error.driveCheck = key;
       throw error;
@@ -144,5 +144,6 @@ export async function provisionExistingOrganizationDriveTree(input: { organizati
     if (verified.destinationId !== destinationId) throw new Error(`The ${key} Drive destination could not be verified.`);
     destinationIds[key] = destinationId;
   }
+  if (root.driveId) destinationIds.__shared_drive_id = root.driveId;
   return { rootId, destinationIds };
 }
