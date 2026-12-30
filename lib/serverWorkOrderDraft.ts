@@ -30,7 +30,7 @@ export async function loadAuthorizedWorkOrderDraft(request: Request, id: string)
   // assignment, but only after the draft's own company and site are proven to
   // be active and inside the trusted tenant. This never grants cross-tenant access.
   const tenantPlatformOwner = tenant.scope === "organization" && tenant.isPlatformOwner === true && auth.roleCodes.includes("platform_owner");
-  if (!company || !site || company.status !== "active" || site.status !== "active" || company.organization_id !== tenant.organizationId || site.organization_id !== tenant.organizationId || (site.company_id && site.company_id !== company.id)) {
+  if (!company || !site || company.status !== "active" || site.status !== "active" || company.organization_id !== tenant.organizationId || site.organization_id !== tenant.organizationId) {
     return { response: NextResponse.json({ error: "Work Order draft is outside the active tenant company/site scope." }, { status: 403 }) } as const;
   }
   if (data.approval_status === "sent_back" && data.created_by && data.created_by !== auth.user.id) return { response: NextResponse.json({ error: "Only the Work Order creator can edit a sent-back Work Order." }, { status: 403 }) } as const;

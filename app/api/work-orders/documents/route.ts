@@ -111,14 +111,15 @@ export async function GET(request: Request) {
         if (!storageMode) throw new Error("Work Order storage configuration could not be resolved.");
         if (storageMode.mode === "configured") assertOrganizationDocumentScope(document.organization_id, document.organization_id, storageMode.config.organization_id);
         if (isGoogleDriveUrl(document.file_url)) {
-          if (storageMode.mode === "configured") {
-            await verifyWorkOrderDriveDocument(
-              document.organization_id,
-              document.file_url,
-              document.file_path,
-            );
-            throw new Error("Configured Supabase Storage Work Orders cannot use a Drive document.");
-          }
+          // Existing MRC records may still point to Google Drive after the
+          // organization has moved new uploads to Supabase Storage. Verify the
+          // legacy file against the configured tenant root, then expose only
+          // that verified Drive URL. New uploads continue to use Supabase.
+          await verifyWorkOrderDriveDocument(
+            document.organization_id,
+            document.file_url,
+            document.file_path,
+          );
           return {
             ...document,
             signed_url: document.file_url,

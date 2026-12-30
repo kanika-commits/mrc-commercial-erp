@@ -2,6 +2,10 @@ import { buildDisposableProcurementCleanupPlan, isPreservedGApprovedCreditRecord
 
 export const DISPOSABLE_PROCUREMENT_TEST_FLAG = "SITEQUBE_DISPOSABLE_TESTS_ENABLED";
 
+function isUnavailableMarkerSchemaError(error: any) {
+  return ["42703", "PGRST204"].includes(String(error?.code || ""));
+}
+
 const DIRECT_ORGANIZATION_TABLES = new Set([
   "procurement_uoms", "procurement_item_types", "procurement_item_groups", "procurement_items",
   "procurement_site_item_approved_makes", "procurement_company_letterheads", "procurement_address_contacts", "purchase_requisitions", "purchase_requisition_items",
@@ -282,6 +286,9 @@ export async function startDisposableProcurementTest(admin: any, organizationId:
 /** Called by server-side Procurement storage writers after a successful upload. */
 export async function trackDisposableProcurementStorageObject(admin: any, organizationId: string, bucket: string, key: string) {
   const marker = await admin.from("organizations").select("is_disposable_test,disposable_test_run_id,disposable_test_status").eq("id", organizationId).maybeSingle();
+  // Legacy Production schemas may not have optional disposable-run marker
+  // columns. Tracking is post-upload bookkeeping and must not block uploads.
+  if (marker.error && isUnavailableMarkerSchemaError(marker.error)) return;
   if (marker.error) throw marker.error;
   if (!marker.data?.is_disposable_test || marker.data.disposable_test_status !== "active" || !marker.data.disposable_test_run_id) return;
   const result = await admin.from("disposable_procurement_test_storage_objects").insert({ organization_id: organizationId, run_id: marker.data.disposable_test_run_id, bucket_id: bucket, object_key: key });
@@ -295,6 +302,9 @@ export async function trackDisposableProcurementRecord(admin: any, organizationI
   // not require its marker columns or tables when the feature is disabled.
   if (!featureEnabled()) return;
   const marker = await admin.from("organizations").select("is_disposable_test,disposable_test_run_id,disposable_test_status").eq("id", organizationId).maybeSingle();
+  // Disposable tracking is optional test infrastructure; ordinary writes must
+  // remain usable against an older organization schema.
+  if (marker.error && isUnavailableMarkerSchemaError(marker.error)) return;
   if (marker.error) throw marker.error;
   const runId = marker.data?.disposable_test_run_id;
   if (!marker.data?.is_disposable_test || marker.data.disposable_test_status !== "active" || !runId) return;

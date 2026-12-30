@@ -132,9 +132,10 @@ export default function NewWorkOrderPage() {
       setLookups(draftLookupRef.current ? mergeWorkOrderDraftLookupOptions(nextLookups, draftLookupRef.current) : nextLookups);
       return () => { cancelled = true; };
     }
-    // Keep the selectors usable while the authorized option payload hydrates;
-    // empty required selects still prevent submission until options arrive.
-    setLookupLoading(false);
+    // Keep the form in its loading state until the authorized option payload
+    // has arrived. This prevents empty selectors and transient red errors from
+    // flashing before the request has completed.
+    setLookupLoading(true);
     const request = cached
       ? Promise.resolve(cached)
       : (lookupRequestRef.current || (lookupRequestRef.current = requestWithTimeout("/api/work-orders/create-lookups", "Work Order lookup loading")));
@@ -207,7 +208,8 @@ export default function NewWorkOrderPage() {
     }
   }, [draftId, draftLoading, lookupLoading, draftError, lookupError, form.terms_template_id, form.standard_terms_snapshot, form.company_id, lookups.terms_templates]);
 
-  const blockingError = draftError || draftSelectionError || lookupError;
+  const loadingAuthorizedData = draftLoading || lookupLoading;
+  const blockingError = loadingAuthorizedData ? "" : draftError || draftSelectionError || lookupError;
   const topError = blockingError || (messageKind !== "other" ? message : "");
   useEffect(() => {
     if (!topError) return;

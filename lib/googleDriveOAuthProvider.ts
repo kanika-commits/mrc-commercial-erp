@@ -208,7 +208,11 @@ const googleDriveOAuthProvider: GoogleDriveOAuthProvider = {
 
   async verifyOrganizationFile({ accessToken, rootId, fileId, organizationId }) {
     const file = await fileMetadata(accessToken, fileId);
-    if (file.appProperties?.siteqube_organization_id !== organizationId || !(await isDescendant(accessToken, rootId, fileId))) throw new Error("The Google Drive file is outside the organization root.");
+    // Legacy MRC files may predate SiteQube appProperties. The verified root
+    // ancestry remains the tenant boundary for those stored mappings. An
+    // explicit conflicting marker still fails closed.
+    if (file.appProperties?.siteqube_organization_id && file.appProperties.siteqube_organization_id !== organizationId) throw new Error("The Google Drive file belongs to another organization.");
+    if (!(await isDescendant(accessToken, rootId, fileId))) throw new Error("The Google Drive file is outside the organization root.");
     return { fileId };
   },
 

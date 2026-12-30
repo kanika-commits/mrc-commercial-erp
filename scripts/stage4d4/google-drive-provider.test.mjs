@@ -45,7 +45,7 @@ describe("concrete Google Drive provider", () => {
     const provider = (await import("../../lib/googleDriveOAuthProvider.ts")).getGoogleDriveOAuthProvider();
     await expect(provider.verifyOrganizationRoot({ accessToken: "access-synthetic", rootId: "root-a", organizationId: "org-a" })).resolves.toMatchObject({ rootId: "root-a" });
     await expect(provider.verifyOrganizationDestination({ accessToken: "access-synthetic", rootId: "root-a", destinationId: "folder-a", organizationId: "org-a" })).resolves.toEqual({ destinationId: "folder-a" });
-    await expect(provider.verifyOrganizationDestination({ accessToken: "access-synthetic", rootId: "root-a", destinationId: "folder-b", organizationId: "org-a" })).rejects.toThrow(/outside/i);
+    await expect(provider.verifyOrganizationDestination({ accessToken: "access-synthetic", rootId: "root-a", destinationId: "folder-b", organizationId: "org-a" })).rejects.toThrow("The Google Drive destination belongs to another organization.");
     expect(calls.every((url) => url.includes("access_token") === false)).toBe(true);
   });
 
@@ -60,6 +60,29 @@ describe("concrete Google Drive provider", () => {
     const provider = (await import("../../lib/googleDriveOAuthProvider.ts")).getGoogleDriveOAuthProvider();
     await expect(provider.verifyExistingOrganizationRoot({ accessToken: "access-synthetic", rootId: "0A-shared-root", organizationId: "org-a", expectedName: "WO & PO" })).resolves.toMatchObject({ rootId: "0A-shared-root", folderName: "WO & PO" });
     await expect(provider.verifyOrganizationDestination({ accessToken: "access-synthetic", rootId: "0A-shared-root", destinationId: "wo-files", organizationId: "org-a", allowUnmanaged: true })).resolves.toEqual({ destinationId: "wo-files" });
+  });
+
+  it("accepts a legacy MRC file under the verified root without appProperties", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const value = String(url);
+      if (value.includes("/files/legacy-file?")) return jsonResponse({ id: "legacy-file", name: "CRPF-GLC-120.pdf", mimeType: "application/pdf", parents: ["wo-files"] });
+      if (value.includes("/files/wo-files?")) return jsonResponse({ id: "wo-files", name: "Work Order Files", mimeType: "application/vnd.google-apps.folder", parents: ["root-a"], driveId: "shared-a" });
+      if (value.includes("/files/root-a?")) return jsonResponse({ id: "root-a", name: "MRC", mimeType: "application/vnd.google-apps.folder", parents: [] });
+      return jsonResponse({ error: "not found" }, 404);
+    }));
+    const provider = (await import("../../lib/googleDriveOAuthProvider.ts")).getGoogleDriveOAuthProvider();
+    await expect(provider.verifyOrganizationFile({ accessToken: "access-synthetic", rootId: "root-a", fileId: "legacy-file", organizationId: "org-mrc" })).resolves.toEqual({ fileId: "legacy-file" });
+  });
+
+  it("rejects a legacy file whose parent chain is outside the verified root", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const value = String(url);
+      if (value.includes("/files/legacy-file?")) return jsonResponse({ id: "legacy-file", name: "foreign.pdf", mimeType: "application/pdf", parents: ["foreign-root"] });
+      if (value.includes("/files/foreign-root?")) return jsonResponse({ id: "foreign-root", name: "Foreign", mimeType: "application/vnd.google-apps.folder", parents: [] });
+      return jsonResponse({ error: "not found" }, 404);
+    }));
+    const provider = (await import("../../lib/googleDriveOAuthProvider.ts")).getGoogleDriveOAuthProvider();
+    await expect(provider.verifyOrganizationFile({ accessToken: "access-synthetic", rootId: "root-a", fileId: "legacy-file", organizationId: "org-mrc" })).rejects.toThrow("outside the organization root");
   });
 
   it("uses authenticated Drive APIs for folder, upload, list, download, delete, and revoke", async () => {

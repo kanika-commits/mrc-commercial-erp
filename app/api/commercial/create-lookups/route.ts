@@ -302,15 +302,20 @@ export async function GET(request: Request) {
 
     const workOrderIds = workOrders.map((workOrder) => workOrder.id).filter(Boolean);
 
-    const { data: invoices, error: invoicesError } = workOrderIds.length
-      ? await admin
-          .from("invoices")
-          .select("id, invoice_number, work_order_id, vendor_id, invoice_amount, itc_status")
-          .in("work_order_id", workOrderIds)
-          .order("invoice_number")
-      : { data: [], error: null };
-
-    if (invoicesError) throw invoicesError;
+    const invoiceChunks = Array.from({ length: Math.ceil(workOrderIds.length / 100) }, (_, index) =>
+      workOrderIds.slice(index * 100, (index + 1) * 100),
+    );
+    const invoiceResults = await Promise.all(invoiceChunks.map((ids) =>
+      admin
+        .from("invoices")
+        .select("id, invoice_number, work_order_id, vendor_id, invoice_amount, itc_status")
+        .in("work_order_id", ids)
+        .order("invoice_number"),
+    ));
+    const invoiceError = invoiceResults.find((result) => result.error)?.error;
+    if (invoiceError) throw invoiceError;
+    const invoices = invoiceResults.flatMap((result) => result.data || [])
+      .sort((left, right) => String(left.invoice_number || "").localeCompare(String(right.invoice_number || "")));
 
     const invoiceVendorIds = Array.from(
       new Set((invoices || []).map((invoice) => invoice.vendor_id).filter(Boolean)),
@@ -339,7 +344,7 @@ export async function GET(request: Request) {
       companies,
       sites,
       work_orders: workOrders,
-      invoices: invoices || [],
+      invoices,
       vendors: invoiceVendors || [],
       purchase_order_vendors: purchaseOrderVendors || [],
     });

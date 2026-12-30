@@ -4,8 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, FileText, Upload } from "lucide-react";
-import { supabase } from "@/lib/supabase";
 import AlertMessage from "@/components/AlertMessage";
+import { apiFetch } from "@/components/hr/hrClient";
 
 function money(value: any) {
   return `₹ ${Number(value || 0).toLocaleString("en-IN")}`;
@@ -47,31 +47,9 @@ export default function NewRABillPage() {
     loadInitialData();
   }, []);
 
-  async function fetchWithToken(url: string) {
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-
-    if (!session?.access_token) {
-      throw new Error("Please sign in again to load form data.");
-    }
-
-    return fetch(url, {
-      headers: {
-        Authorization: `Bearer ${session.access_token}`,
-      },
-    });
-  }
-
   async function loadInitialData() {
     try {
-      const response = await fetchWithToken("/api/commercial/create-lookups");
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(result.error || "Failed to load form data.");
-      }
-
+      const result = await apiFetch("/api/commercial/create-lookups");
       setSites(result.sites || []);
       setWorkOrders(result.work_orders || []);
     } catch (error: any) {
@@ -122,48 +100,21 @@ export default function NewRABillPage() {
     const wo = workOrders.find((item) => item.id === workOrderId);
     setSelectedWO(wo || null);
 
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-
-    if (!session?.access_token) {
-      setMessage("Please log in again before creating an RA Bill.");
-      return;
-    }
-
-    const vendorResponse = await fetch(
+    const vendorResult = await apiFetch(
       `/api/ra-bills/work-order-vendor?work_order_id=${encodeURIComponent(
         workOrderId
       )}`,
-      {
-        headers: {
-          Authorization: `Bearer ${session.access_token}`,
-        },
-      }
     );
-
-    const vendorResult = await vendorResponse.json();
-
-    if (!vendorResponse.ok) {
-      setMessage(vendorResult.error || "No vendor is linked to this Work Order.");
-      return;
-    }
 
     setLinkedVendorId(vendorResult.vendor_id || "");
     setLinkedVendorName(vendorResult.vendor_name || "-");
     setLinkedVendorRole(vendorResult.vendor_role || "-");
 
-    const historyResponse = await fetchWithToken(
+    const historyResult = await apiFetch(
       `/api/commercial/create-lookups?resource=ra_history&work_order_id=${encodeURIComponent(
         workOrderId
       )}`
     );
-    const historyResult = await historyResponse.json();
-
-    if (!historyResponse.ok) {
-      setMessage(historyResult.error || "Failed to load previous RA Bills.");
-      return;
-    }
 
     const previousBills: any[] = historyResult.ra_bills || [];
     const approvedBills = previousBills.filter(
@@ -297,14 +248,6 @@ export default function NewRABillPage() {
     try {
       setSaving(true);
 
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      if (!session?.access_token) {
-        throw new Error("Please log in again before creating an RA Bill.");
-      }
-
       const payload = new FormData();
       payload.append("work_order_id", form.work_order_id);
       payload.append("vendor_id", linkedVendorId);
@@ -321,26 +264,10 @@ export default function NewRABillPage() {
       payload.append("remarks", form.remarks.trim());
       files.forEach((file) => payload.append("attachments", file));
 
-      const response = await fetch("/api/ra-bills", {
+      const result = await apiFetch("/api/ra-bills", {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${session.access_token}`,
-        },
         body: payload,
       });
-
-      const contentType = response.headers.get("content-type") || "";
-      const result = contentType.includes("application/json")
-        ? await response.json().catch(() => ({}))
-        : { error: await response.text() };
-
-      if (!response.ok) {
-        const rawMessage = String(result.error || "").trim();
-        const message = response.status === 413 || /request entity too large|payload too large/i.test(rawMessage)
-          ? "RA Bill attachment is too large to upload."
-          : rawMessage || "Failed to create RA Bill.";
-        throw new Error(message);
-      }
 
       router.push(`/ra-bills/${result.id}`);
     } catch (err: any) {
