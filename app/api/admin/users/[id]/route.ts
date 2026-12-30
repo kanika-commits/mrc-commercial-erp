@@ -315,12 +315,9 @@ export async function GET(
 
     const rolesQuery = supabase
       .from("roles")
-      .select("id, organization_id, role_name, role_code, status")
+      .select("id, role_name, role_code, status")
       .eq("status", "active")
       .order("role_name");
-    const scopedRolesQuery = actorOrganizationIds
-      ? rolesQuery.in("organization_id", actorOrganizationIds)
-      : rolesQuery;
 
     const [
       profile,
@@ -339,7 +336,7 @@ export async function GET(
         .select("*")
         .eq("id", id)
         .maybeSingle(),
-      scopedRolesQuery,
+      rolesQuery,
       actorOrganizationIds
         ? organizationsQuery.in("id", actorOrganizationIds)
         : organizationsQuery,
@@ -369,6 +366,12 @@ export async function GET(
         .eq("user_id", id),
     ]);
 
+    if (userRoles.error && userRoles.error.code === "42703") {
+      const legacyUserRoles = await supabase.from("user_roles").select("role_id").eq("user_id", id);
+      (userRoles as any).data = (legacyUserRoles.data || []).map((row: any) => ({ ...row, organization_id: null }));
+      (userRoles as any).error = legacyUserRoles.error;
+    }
+
     for (const result of [
       profile,
       roles,
@@ -394,7 +397,7 @@ export async function GET(
     ]);
 
     const visibleRoleIds = (roles.data || []).map((role: any) => role.id).filter(Boolean);
-    const rolePermissions =
+    let rolePermissions =
       visibleRoleIds.length > 0
         ? await supabase
             .from("role_permissions")
@@ -402,11 +405,18 @@ export async function GET(
             .in("role_id", visibleRoleIds)
         : { data: [], error: null };
 
+    if (rolePermissions.error?.code === "42703") {
+      rolePermissions = visibleRoleIds.length > 0
+        ? await supabase
+            .from("role_permissions")
+            .select("role_id, module_code, action_code, allowed")
+            .in("role_id", visibleRoleIds)
+        : { data: [], error: null } as any;
+    }
+
     if (rolePermissions.error) throw rolePermissions.error;
 
-    const visibleRoles = (roles.data || []).filter((role: any) =>
-      role.role_code !== "platform_owner" && role.organization_id !== null
-    );
+    const visibleRoles = (roles.data || []).filter((role: any) => role.role_code !== "platform_owner");
     const visibleRoleIdSet = new Set(visibleRoles.map((role: any) => role.id));
 
     return NextResponse.json({
@@ -537,18 +547,27 @@ export async function PUT(
     }
 
     let roleOrganizationById = new Map<string, string | null>();
+    let legacyUserRoleSchema = false;
 
     if (hasAccessUpdate) {
-      const { data: existingUserRoles, error: existingUserRolesError } = await supabase
+      let { data: existingUserRoles, error: existingUserRolesError } = await supabase
         .from("user_roles")
         .select("role_id, organization_id")
         .eq("user_id", id);
 
       if (existingUserRolesError) {
         if (existingUserRolesError.code === "42703") {
-          return NextResponse.json({ error: "Organization-scoped role administration is not initialized." }, { status: 503 });
+          const legacyUserRoles = await supabase
+            .from("user_roles")
+            .select("role_id")
+            .eq("user_id", id);
+          if (legacyUserRoles.error) throw legacyUserRoles.error;
+          existingUserRoles = (legacyUserRoles.data || []).map((row: any) => ({ ...row, organization_id: null }));
+          existingUserRolesError = null;
+          legacyUserRoleSchema = true;
+        } else {
+          throw existingUserRolesError;
         }
-        throw existingUserRolesError;
       }
 
       const currentRoleIds = (existingUserRoles || [])
@@ -559,7 +578,7 @@ export async function PUT(
         new Set([...currentRoleIds, ...submittedRoleIds])
       );
 
-      const { data: roleRowsForValidation, error: roleValidationError } =
+      let { data: roleRowsForValidation, error: roleValidationError } =
         roleIdsToCheck.length > 0
           ? await supabase
               .from("roles")
@@ -569,16 +588,32 @@ export async function PUT(
 
       if (roleValidationError) {
         if (roleValidationError.code === "42703") {
-          return NextResponse.json({ error: "Organization-scoped role administration is not initialized." }, { status: 503 });
+          const legacyRoles = roleIdsToCheck.length > 0
+            ? await supabase
+                .from("roles")
+                .select("id, role_code")
+                .in("id", roleIdsToCheck)
+            : { data: [], error: null };
+          if (legacyRoles.error) throw legacyRoles.error;
+          roleRowsForValidation = (legacyRoles.data || []).map((role: any) => ({
+            ...role,
+            organization_id: null,
+          }));
+          roleValidationError = null;
+        } else {
+          throw roleValidationError;
         }
-        throw roleValidationError;
       }
 
       roleOrganizationById = new Map(
         (roleRowsForValidation || []).map((role: any) => [role.id, role.organization_id || null]),
       );
-      if ((roleRowsForValidation || []).some((role: any) =>
-        role.role_code === "platform_owner" || !role.organization_id || !(organization_ids || []).includes(role.organization_id)
+      const legacyRoleSchema = (roleRowsForValidation || []).every((role: any) => !role.organization_id);
+      if ((roleRowsForValidation || []).some((role: any) => role.role_code === "platform_owner")) {
+        return NextResponse.json({ error: "Platform Owner is a system identity and cannot be assigned through user management." }, { status: 403 });
+      }
+      if (!legacyRoleSchema && (roleRowsForValidation || []).some((role: any) =>
+        !role.organization_id || !(organization_ids || []).includes(role.organization_id)
       )) {
         return NextResponse.json({ error: "Only organization-owned roles may be assigned within the selected organization(s)." }, { status: 403 });
       }
@@ -808,6 +843,9 @@ export async function PUT(
       })),
       (row) => `${row.user_id}.${row.role_id}`
     );
+    const roleInsertRows = legacyUserRoleSchema
+      ? roleRows.map(({ user_id, role_id }) => ({ user_id, role_id }))
+      : roleRows;
 
     const accessRows = uniqueRows<AccessRow>(
       [
@@ -882,14 +920,16 @@ export async function PUT(
       // Disposable users are append/idempotent here: preserve every existing
       // role and access assignment, including the tracked site assignment.
       const [existingRoles, existingAccess] = await Promise.all([
-        supabase.from("user_roles").select("id, role_id, organization_id").eq("user_id", id).eq("organization_id", exactRun.organization_id),
+        legacyUserRoleSchema
+          ? supabase.from("user_roles").select("id, role_id").eq("user_id", id)
+          : supabase.from("user_roles").select("id, role_id, organization_id").eq("user_id", id).eq("organization_id", exactRun.organization_id),
         supabase.from("user_access_assignments").select("id, company_id, site_id, organization_id").eq("user_id", id).eq("organization_id", exactRun.organization_id),
       ]);
       if (existingRoles.error) throw existingRoles.error;
       if (existingAccess.error) throw existingAccess.error;
-      const roleKeys = new Set((existingRoles.data || []).map((row: any) => `${row.role_id}.${row.organization_id}`));
+      const roleKeys = new Set((existingRoles.data || []).map((row: any) => legacyUserRoleSchema ? String(row.role_id) : `${row.role_id}.${row.organization_id}`));
       const accessKeys = new Set((existingAccess.data || []).map((row: any) => `${row.company_id || ""}.${row.site_id || ""}.${row.organization_id}`));
-      const missingRoles = roleRows.filter((row: any) => !roleKeys.has(`${row.role_id}.${row.organization_id}`));
+      const missingRoles = (legacyUserRoleSchema ? roleInsertRows : roleRows).filter((row: any) => legacyUserRoleSchema ? !roleKeys.has(String(row.role_id)) : !roleKeys.has(`${row.role_id}.${row.organization_id}`));
       const missingAccess = accessRows.filter((row: any) => !accessKeys.has(`${row.company_id || ""}.${row.site_id || ""}.${row.organization_id}`));
       if (missingRoles.length) {
         const inserted = await supabase.from("user_roles").insert(missingRoles).select("id");
@@ -903,7 +943,7 @@ export async function PUT(
       }
     } else {
       let deleteRolesQuery = supabase.from("user_roles").delete().eq("user_id", id);
-      if (actorOrganizationIds !== null) {
+      if (!legacyUserRoleSchema && actorOrganizationIds !== null) {
         if (actorOrganizationIds.length === 0) return NextResponse.json({ error: "No authenticated organization scope." }, { status: 403 });
         deleteRolesQuery = deleteRolesQuery.in("organization_id", actorOrganizationIds);
       }
@@ -912,7 +952,7 @@ export async function PUT(
         if (deleteRolesError.code === "42703") return NextResponse.json({ error: "Organization-scoped role administration is not initialized." }, { status: 503 });
         throw deleteRolesError;
       }
-      const { error: insertRolesError } = await supabase.from("user_roles").insert(roleRows);
+      const { error: insertRolesError } = await supabase.from("user_roles").insert(roleInsertRows);
       if (insertRolesError) throw insertRolesError;
       const accessOrganizations = Array.from(new Set(organization_ids || []));
       const deleteAccessQuery = supabase.from("user_access_assignments").delete().eq("user_id", id);
