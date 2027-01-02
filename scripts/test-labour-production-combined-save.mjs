@@ -7,6 +7,7 @@ assert.match(page, /assignmentChanged && nextRate !== currentRate/);
 assert.match(page, /return saveDeployment\(combinedRate\)/);
 assert.match(page, /rate_change: rateChange/);
 assert.match(route, /hasLabourPermission\(access, "labour_workers", "change_rate"\)/);
+assert.match(fs.readFileSync("app/api/labour/_shared.ts", "utf8"), /module_code === "\*" && permission\.action_code === "\*"/);
 assert.match(route, /rpc\("manage_labour_work_atomic"/);
 assert.match(route, /p_assignment: insertPayload/);
 assert.match(route, /p_rate_change:/);

@@ -37,8 +37,8 @@ export function hasLabourPermission(access: Pick<LabourAccess, "auth">, moduleCo
   if (access.auth.roleCodes.includes("super_admin")) return true;
   return (access.auth.permissions || []).some((permission: any) =>
     permission.allowed === true &&
-    permission.module_code === moduleCode &&
-    permission.action_code === actionCode,
+    ((permission.module_code === "*" && permission.action_code === "*") ||
+      (permission.module_code === moduleCode && permission.action_code === actionCode)),
   );
 }
 
