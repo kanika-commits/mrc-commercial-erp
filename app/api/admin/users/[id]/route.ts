@@ -321,7 +321,7 @@ export async function GET(
 
     const rolesQuery = supabase
       .from("roles")
-      .select("id, role_name, role_code, status, organization_id")
+      .select("id, role_name, role_code, status")
       .eq("status", "active")
       .order("role_name");
 
@@ -587,7 +587,7 @@ export async function PUT(
         roleIdsToCheck.length > 0
           ? await supabase
               .from("roles")
-              .select("id, organization_id, role_code")
+              .select("id, role_code")
               .in("id", roleIdsToCheck)
           : { data: [], error: null };
 
@@ -598,18 +598,11 @@ export async function PUT(
         throw roleValidationError;
       }
 
-      roleOrganizationById = new Map(
-        (roleRowsForValidation || []).map((role: any) => [role.id, role.organization_id || null]),
-      );
-      if ((roleRowsForValidation || []).some((role: any) =>
-        role.role_code === "platform_owner" || !role.organization_id || !(organization_ids || []).includes(role.organization_id)
-      )) {
-        return NextResponse.json({ error: "Only organization-owned roles may be assigned within the selected organization(s)." }, { status: 403 });
-      }
-      if (actorOrganizationIds !== null && (roleRowsForValidation || []).some((role: any) =>
-        role.organization_id && !actorOrganizationIds.includes(role.organization_id)
-      )) {
-        return NextResponse.json({ error: "You cannot assign a role owned by another organization." }, { status: 403 });
+      // Roles are shared in the deployed schema. Organization scope is carried
+      // by user_roles and user_access_assignments, not by roles.organization_id.
+      roleOrganizationById = new Map((roleRowsForValidation || []).map((role: any) => [role.id, null]));
+      if ((roleRowsForValidation || []).some((role: any) => role.role_code === "platform_owner")) {
+        return NextResponse.json({ error: "Platform Owner roles cannot be assigned from User Access." }, { status: 403 });
       }
 
       const platformOwnerRoleIds = new Set(

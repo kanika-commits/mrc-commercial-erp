@@ -151,14 +151,7 @@ export async function loadActiveAccountContext(
     return inactiveAccountResponse();
   }
 
-  let rolesResult = organizationId
-    ? await admin.from("roles").select("id, role_code, status, organization_id").in("id", roleIds)
-    : await admin.from("roles").select("id, role_code, status").in("id", roleIds);
-
-  if (organizationId && organizationRoleSchemaUnavailable(rolesResult.error)) {
-    legacyRoleSchema = true;
-    rolesResult = await admin.from("roles").select("id, role_code, status").in("id", roleIds);
-  }
+  const rolesResult = await admin.from("roles").select("id, role_code, status").in("id", roleIds);
   if (rolesResult.error) throw rolesResult.error;
 
   const roles = rolesResult.data || [];
