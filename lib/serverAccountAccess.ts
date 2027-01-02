@@ -155,6 +155,9 @@ export async function loadActiveAccountContext(
   if (rolesResult.error) throw rolesResult.error;
 
   const roles = rolesResult.data || [];
+  // MRC's deployed schema uses shared roles. Organization ownership and scope
+  // come from user_roles.organization_id and user_access_assignments instead.
+  legacyRoleSchema = true;
 
   const roleAssignmentRows = new Map<string, Array<{ organization_id?: string | null }>>();
   for (const row of roleRows) {

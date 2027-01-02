@@ -9,5 +9,6 @@ assert.match(route, /user_access_assignments/);
 assert.match(route, /user_roles"\)\.insert/);
 assert.match(access, /from\("roles"\)\.select\("id, role_code, status"\)/);
 assert.doesNotMatch(access, /\.from\("roles"\)\.select\("id, role_code, status, organization_id"\)/);
+assert.match(access, /legacyRoleSchema = true/);
 assert.match(route, /You cannot assign a role owned by another organization\.|organization_ids/);
 console.log("User Access shared-role schema and scoped assignment rules: PASS");
