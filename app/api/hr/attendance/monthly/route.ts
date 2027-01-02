@@ -43,7 +43,11 @@ export async function GET(request: Request) {
       });
       return { employees, attendanceRows, period, dayLocks: dayLocks.data || [], policy };
     }));
-    const employees = companyResults.flatMap((item) => item.employees);
+    const employees = Array.from(new Map(
+      companyResults
+        .flatMap((item) => item.employees)
+        .map((employee: any) => [employee.id, employee]),
+    ).values());
     const attendanceRows = companyResults.flatMap((item) => item.attendanceRows);
     const employeeById = new Map(employees.map((employee: any) => [employee.id, employee]));
     const missingEmployeeIds = Array.from(new Set(attendanceRows.map((row: any) => row.employee_id).filter((id: any) => id && !employeeById.has(id))));
@@ -67,7 +71,14 @@ export async function GET(request: Request) {
     const dayLocks = companyResults.flatMap((item) => item.dayLocks);
     const period = periods[0] || null;
     const policy = companyResults.find((item) => item.policy)?.policy || null;
-    const attendanceMap = new Map(attendanceRows.map((row: any) => [attendanceRowKey(row.employee_id, normalizeIsoDate(row.attendance_date) || row.attendance_date), row]));
+    const attendanceMap = new Map<string, any>();
+    for (const row of attendanceRows) {
+      const key = attendanceRowKey(row.employee_id, normalizeIsoDate(row.attendance_date) || row.attendance_date);
+      const existing = attendanceMap.get(key);
+      if (!existing || [row.updated_at, row.created_at, row.id].filter(Boolean).join("|") > [existing.updated_at, existing.created_at, existing.id].filter(Boolean).join("|")) {
+        attendanceMap.set(key, row);
+      }
+    }
     const rows = employees.map((employee: any) => {
       const dayStatuses = monthDates.map((date) => attendanceMap.get(attendanceRowKey(employee.id, date))?.status || null);
       const employeeSummary = ATTENDANCE_STATUSES.reduce((acc: any, status) => {
