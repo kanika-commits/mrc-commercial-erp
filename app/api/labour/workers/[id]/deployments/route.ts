@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   audit,
+  hasLabourPermission,
   jsonError,
   loadScopedWorker,
   loadLabourTransferAttendanceBlocker,
@@ -291,6 +292,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     };
 
     const rateChange = payload.rate_change && typeof payload.rate_change === "object" ? payload.rate_change : null;
+    if (rateChange && !hasLabourPermission(access, "labour_workers", "change_rate")) {
+      return jsonError("Labour deployment and rate changes require both Change Deployment and Change Rate permission.", 403);
+    }
     const rateBase = rateChange ? Number(rateChange.base_rate) : null;
     const rateEffectiveFrom = rateChange ? text(rateChange.effective_from) : null;
     const rateReason = rateChange ? text(rateChange.reason) : null;
@@ -325,13 +329,26 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       // already-active worker. Reactivation uses the same argument as well.
       ...(isReactivation || rateChange ? { p_labour_trade_id: insertPayload.labour_trade_id } : {}),
     };
-    const combinedRpcArgs = {
-      ...rpcArgs,
-      p_rate_base: rateChange ? (rateBase as number) : null,
-      p_rate_effective_from: rateEffectiveFrom,
-      p_rate_reason: rateReason,
-    };
-    const { data, error } = await access.admin.rpc(rateChange ? "save_labour_manage_work_atomic" : rpcName, rateChange ? combinedRpcArgs : rpcArgs);
+    const { data, error } = rateChange
+      ? await access.admin.rpc("manage_labour_work_atomic", {
+        p_worker_id: id,
+        p_organization_id: worker.organization_id,
+        p_assignment: insertPayload,
+        p_rate_change: {
+          base_rate: rateBase,
+          effective_from: rateEffectiveFrom,
+          effective_to: null,
+          wage_type: "daily",
+          reason: rateReason,
+          deployment_id: null,
+          trade_id: insertPayload.labour_trade_id,
+          work_order_id: insertPayload.work_order_id,
+        },
+        p_actor_id: access.auth.user.id,
+        p_actor_name: access.auth.user.user_metadata?.full_name || access.auth.user.user_metadata?.name || access.auth.user.email || "Unknown User",
+        p_actor_email: access.auth.user.email || null,
+      })
+      : await access.admin.rpc(rpcName, rpcArgs);
     if (error) throw error;
     const deploymentId = Array.isArray(data) ? data[0] : data;
 

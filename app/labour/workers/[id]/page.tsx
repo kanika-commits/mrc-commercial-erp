@@ -380,7 +380,9 @@ export default function LabourWorkerDetailPage() {
     }
     if (worker.status === "inactive" || !currentDeployment) return saveDeployment();
     if (assignmentChanged && nextRate !== currentRate) {
-      return setDeploymentError("Save the assignment correction first, then change the wage rate through the separate rate workflow.");
+      if (deploymentForm.commercial_model !== "daily_wage") return setDeploymentError("Rate changes are supported only for Daily Wage deployments.");
+      const combinedRate = { base_rate: String(deploymentForm.wage_rate), effective_from: deploymentForm.effective_from, reason: deploymentForm.deployment_reason };
+      return saveDeployment(combinedRate);
     }
     if (assignmentChanged) return saveDeployment();
     if (nextRate !== currentRate) {
