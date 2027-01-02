@@ -310,6 +310,7 @@ export async function GET(request: Request) {
         lookupOnly ? undefined : { count: "exact" }
       )
       .neq("status", "deleted")
+      .order("status", { ascending: true, nullsFirst: false })
       .order("employee_name", { ascending: true });
 
     const scopedQuery = applyOrganizationScope(query, organizationScope);
