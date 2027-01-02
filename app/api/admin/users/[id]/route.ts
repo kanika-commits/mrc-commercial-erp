@@ -561,6 +561,7 @@ export async function PUT(
     }
 
     let roleOrganizationById = new Map<string, string | null>();
+    let legacyUserRoles = false;
 
     if (hasAccessUpdate) {
       const { data: existingUserRoles, error: existingUserRolesError } = await supabase
@@ -570,9 +571,13 @@ export async function PUT(
 
       if (existingUserRolesError) {
         if (existingUserRolesError.code === "42703") {
-          return NextResponse.json({ error: "Organization-scoped role administration is not initialized." }, { status: 503 });
+          const legacy = await supabase.from("user_roles").select("role_id").eq("user_id", id);
+          if (legacy.error) throw legacy.error;
+          legacyUserRoles = true;
+          (existingUserRoles as any).data = (legacy.data || []).map((row: any) => ({ ...row, organization_id: null }));
+        } else {
+          throw existingUserRolesError;
         }
-        throw existingUserRolesError;
       }
 
       const currentRoleIds = (existingUserRoles || [])
@@ -600,7 +605,7 @@ export async function PUT(
 
       // Roles are shared in the deployed schema. Organization scope is carried
       // by user_roles and user_access_assignments, not by roles.organization_id.
-      roleOrganizationById = new Map((roleRowsForValidation || []).map((role: any) => [role.id, null]));
+      roleOrganizationById = new Map((roleRowsForValidation || []).map((role: any) => [role.id, legacyUserRoles ? null : null]));
       if ((roleRowsForValidation || []).some((role: any) => role.role_code === "platform_owner")) {
         return NextResponse.json({ error: "Platform Owner roles cannot be assigned from User Access." }, { status: 403 });
       }
@@ -818,11 +823,9 @@ export async function PUT(
     const siteById = new Map((selectedSites || []).map((site) => [site.id, site]));
 
     const roleRows = uniqueRows<RoleRow>(
-      role_ids.map((roleId: string) => ({
-        user_id: id,
-        role_id: roleId,
-        organization_id: roleOrganizationById.get(roleId) || null,
-      })),
+      role_ids.map((roleId: string) => legacyUserRoles
+        ? ({ user_id: id, role_id: roleId } as RoleRow)
+        : ({ user_id: id, role_id: roleId, organization_id: roleOrganizationById.get(roleId) || null })),
       (row) => `${row.user_id}.${row.role_id}`
     );
 
@@ -920,17 +923,23 @@ export async function PUT(
       }
     } else if (Object.prototype.hasOwnProperty.call(body, "user_permissions")) {
       let deleteRolesQuery = supabase.from("user_roles").delete().eq("user_id", id);
-      if (actorOrganizationIds !== null) {
+      if (legacyUserRoles) {
+        // Shared legacy role links cannot be deleted by organization without
+        // risking another organization's access. Preserve them and add only
+        // missing requested links below.
+      } else if (actorOrganizationIds !== null) {
         if (actorOrganizationIds.length === 0) return NextResponse.json({ error: "No authenticated organization scope." }, { status: 403 });
         deleteRolesQuery = deleteRolesQuery.in("organization_id", actorOrganizationIds);
       }
-      const { error: deleteRolesError } = await deleteRolesQuery;
+      const { error: deleteRolesError } = legacyUserRoles ? { error: null } : await deleteRolesQuery;
       if (deleteRolesError) {
         if (deleteRolesError.code === "42703") return NextResponse.json({ error: "Organization-scoped role administration is not initialized." }, { status: 503 });
         throw deleteRolesError;
       }
-      const { error: insertRolesError } = await supabase.from("user_roles").insert(roleRows);
-      if (insertRolesError) throw insertRolesError;
+      if (roleRows.length > 0) {
+        const { error: insertRolesError } = await supabase.from("user_roles").insert(roleRows);
+        if (insertRolesError) throw insertRolesError;
+      }
       const accessOrganizations = Array.from(new Set(organization_ids || []));
       const deleteAccessQuery = supabase.from("user_access_assignments").delete().eq("user_id", id);
       const { error: deleteAccessError } = accessOrganizations.length ? await deleteAccessQuery.in("organization_id", accessOrganizations) : { error: null };

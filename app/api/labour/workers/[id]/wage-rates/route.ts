@@ -92,7 +92,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
     const { data: existing, error: existingError } = await access.admin
       .from("labour_wage_rates")
-      .select("id, base_rate, effective_from, effective_to, status")
+      .select("id, base_rate, effective_from, effective_to, status, overtime_rate_type, overtime_rate, weekly_off_paid, holiday_paid")
       .eq("labour_worker_id", id)
       .eq("organization_id", worker.organization_id)
       .neq("status", "cancelled");
@@ -171,10 +171,14 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       skill_level: text(payload.skill_level) || deployment?.skill_level || worker.skill_level,
       wage_type: wageType,
       base_rate: baseRate,
-      overtime_rate_type: null,
-      overtime_rate: null,
-      weekly_off_paid: Boolean(payload.weekly_off_paid),
-      holiday_paid: Boolean(payload.holiday_paid),
+      overtime_rate_type: text(payload.overtime_rate_type) || currentRate?.overtime_rate_type || "hourly",
+      // A missing or explicit JSON null means “keep the current setting”; only
+      // a concrete value is allowed to replace the existing overtime rate.
+      overtime_rate: payload.overtime_rate === undefined || payload.overtime_rate === null
+        ? (currentRate?.overtime_rate ?? null)
+        : payload.overtime_rate,
+      weekly_off_paid: payload.weekly_off_paid === undefined ? Boolean(currentRate?.weekly_off_paid) : Boolean(payload.weekly_off_paid),
+      holiday_paid: payload.holiday_paid === undefined ? Boolean(currentRate?.holiday_paid) : Boolean(payload.holiday_paid),
       effective_from: effectiveFrom,
       effective_to: effectiveTo,
       status: text(payload.status) || "active",

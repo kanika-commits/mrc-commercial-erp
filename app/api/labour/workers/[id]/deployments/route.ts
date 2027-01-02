@@ -201,8 +201,16 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       .is("effective_to", null)
       .maybeSingle();
     if (openError) throw openError;
-    if (openDeployment && payload.correction_mode === true && effectiveFrom === openDeployment.effective_from) {
-      if (payload.rate_change) return jsonError("Rate changes must use the separate effective-dated wage-rate workflow.");
+    if (openDeployment && payload.correction_mode === true && effectiveFrom === openDeployment.effective_from && payload.rate_change) {
+      const [{ count: attendanceCount, error: attendanceError }, { count: snapshotCount, error: snapshotError }] = await Promise.all([
+        access.admin.from("labour_attendance").select("id", { count: "exact", head: true }).eq("deployment_id", openDeployment.id).eq("organization_id", worker.organization_id),
+        access.admin.from("labour_attendance_submission_version_rows").select("id", { count: "exact", head: true }).eq("deployment_id", openDeployment.id),
+      ]);
+      if (attendanceError) throw attendanceError;
+      if (snapshotError) throw snapshotError;
+      if ((attendanceCount || 0) > 0 || (snapshotCount || 0) > 0) return jsonError("This deployment has attendance history and cannot be corrected in place.", 409);
+    }
+    if (openDeployment && payload.correction_mode === true && effectiveFrom === openDeployment.effective_from && !payload.rate_change) {
       const correctionReason = text(payload.deployment_reason);
       if (!correctionReason || correctionReason.length < 10) return jsonError("A correction reason of at least 10 characters is required.");
       const [{ count: attendanceCount, error: attendanceError }, { count: snapshotCount, error: snapshotError }] = await Promise.all([
@@ -236,7 +244,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       await audit(access, request, { moduleCode: "labour_deployments", action: "update", entityType: "labour_deployment", recordId: openDeployment.id, parentEntityType: "labour_worker", parentRecordId: id, organizationId: worker.organization_id, companyId, siteId, description: "Corrected labour deployment assignment without changing its effective date.", oldValues: openDeployment, newValues: correctionPayload } as any);
       return NextResponse.json({ deployment_id: corrected.id, corrected: true });
     }
-    if (openDeployment && effectiveFrom <= openDeployment.effective_from) {
+    if (openDeployment && effectiveFrom <= openDeployment.effective_from && !(payload.correction_mode === true && effectiveFrom === openDeployment.effective_from)) {
       return jsonError("New deployment must start after the current deployment start date.");
     }
     const affectedSites = [

@@ -223,17 +223,12 @@ export default function UserAccessPage() {
     return sites.filter((site) => !site.company_id && selectedOrganizationIds.includes(site.organization_id));
   }, [sites, selectedCompanyIds, selectedOrganizationIds]);
 
-  const visibleRoles = useMemo(
-    () => selectedOrganizationIds.length
-      ? roles.filter((role) => selectedOrganizationIds.includes(role.organization_id))
-      : [],
-    [roles, selectedOrganizationIds],
-  );
+  const visibleRoles = useMemo(() => roles, [roles]);
 
   const roleGroups = useMemo(
     () => organizations.filter((organization) => selectedOrganizationIds.includes(organization.id)).map((organization) => ({
       organization,
-      roles: visibleRoles.filter((role) => role.organization_id === organization.id),
+      roles: visibleRoles,
     })),
     [organizations, selectedOrganizationIds, visibleRoles],
   );
