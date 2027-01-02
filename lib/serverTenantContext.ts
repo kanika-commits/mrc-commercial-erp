@@ -141,9 +141,18 @@ export async function resolveTenantContextForRequest(
     throw error;
   }
   const localDevelopmentOrganizationId = process.env.NODE_ENV === "development"
-    && hostname === "localhost"
+    && ["localhost", "mrc.sitqubelocal.com"].includes(hostname)
     ? String(process.env.SITEQUBE_LOCAL_TENANT_ORGANIZATION_ID || "").trim()
     : "";
+  const localDevelopmentOrganizationCode = process.env.NODE_ENV === "development"
+    && hostname === "mrc.sitqubelocal.com"
+    ? String(process.env.SITEQUBE_DEV_TENANT_CODE || "").trim()
+    : "";
+  if (!localDevelopmentOrganizationId && localDevelopmentOrganizationCode) {
+    const localOrganization = await admin.from("organizations").select("id").eq("code", localDevelopmentOrganizationCode).eq("status", "active").maybeSingle();
+    if (localOrganization.error) throw localOrganization.error;
+    if (localOrganization.data?.id) return resolveTenantContext(admin, user, { organizationId: localOrganization.data.id, contextSource: "hostname" });
+  }
   if (localDevelopmentOrganizationId) {
     return resolveTenantContext(admin, user, {
       organizationId: localDevelopmentOrganizationId,

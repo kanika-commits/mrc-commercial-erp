@@ -21,7 +21,7 @@ import {
 } from "@/lib/permissionVisibility";
 
 export default function UserAccessPage() {
-  const { access } = useAccessContext();
+  const { access, loading: accessLoading } = useAccessContext();
   const params = useParams();
   const searchParams = useSearchParams();
   const userId = params.id as string;
@@ -65,6 +65,7 @@ export default function UserAccessPage() {
   const [resetConfirmationText, setResetConfirmationText] = useState("");
   const [resettingPassword, setResettingPassword] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [effectiveMembershipStatus, setEffectiveMembershipStatus] = useState("no_access");
   const permissions = access?.permissions || [];
   const roleCodes = access?.roleCodes || [];
   const canEditUser =
@@ -86,8 +87,9 @@ export default function UserAccessPage() {
   }, [linkedEmployeeId, visibleEmployeeOptions]);
 
   useEffect(() => {
+    if (accessLoading) return;
     loadData();
-  }, [userId]);
+  }, [userId, accessLoading]);
 
   useEffect(() => {
     if (loading || searchParams.get("focus") !== "connections") return;
@@ -162,6 +164,7 @@ export default function UserAccessPage() {
       });
 
       setProfile(result.profile);
+      setEffectiveMembershipStatus(result.effectiveStatus || "no_access");
       setEditFullName(result.profile.full_name || "");
       setRoles(allRoles.filter((role: any) => role.role_code !== "platform_owner"));
       setTargetIsPlatformOwner(hasPlatformOwnerRole);
@@ -198,9 +201,13 @@ export default function UserAccessPage() {
 
       setPermissionMap(initialPermissions);
     } catch (error: any) {
-      setMessage(error.message || "Failed to load user access.");
+      if (sequence === loadSequenceRef.current) {
+        setMessage(error.message || "Failed to load user access.");
+      }
     } finally {
-      setLoading(false);
+      if (sequence === loadSequenceRef.current) {
+        setLoading(false);
+      }
     }
   }
 
@@ -630,7 +637,7 @@ export default function UserAccessPage() {
     }
   }
 
-  async function deleteUser() {
+  async function changeUserAccess() {
     try {
       setDeleting(true);
       setMessage("");
@@ -644,13 +651,13 @@ export default function UserAccessPage() {
       }
 
       const response = await fetch(`/api/admin/users/${userId}`, {
-        method: "DELETE",
+        method: effectiveMembershipStatus === "active" ? "DELETE" : "POST",
         headers: { Authorization: `Bearer ${session.access_token}` },
       });
       const result = await response.json();
 
       if (!response.ok) {
-        throw new Error(result.error || "Failed to delete user.");
+        throw new Error(result.error || "Failed to change user access.");
       }
 
       window.location.href = "/admin/users";
@@ -771,7 +778,7 @@ export default function UserAccessPage() {
           <Info label="Email" value={profile.email || "-"} />
           <Info
             label="Status"
-            value={String(profile.status || "active").replace(/^[a-z]/, (value: string) => value.toUpperCase())}
+            value={effectiveMembershipStatus === "no_access" ? "No Access" : effectiveMembershipStatus.replace(/^[a-z]/, (value: string) => value.toUpperCase())}
           />
         </div>
 
@@ -793,7 +800,7 @@ export default function UserAccessPage() {
                 onClick={() => setShowDeleteModal(true)}
                 className="rounded border border-red-200 px-3 py-1 text-red-700 hover:bg-red-50"
               >
-                Delete User
+                {effectiveMembershipStatus === "active" ? "Deactivate Access" : "Reactivate Access"}
               </button>
             )}
           </div>
@@ -1191,14 +1198,14 @@ export default function UserAccessPage() {
       {showDeleteModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4">
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
-            <h2 className="text-xl font-bold text-slate-950">Delete User</h2>
+            <h2 className="text-xl font-bold text-slate-950">Deactivate User Access</h2>
             <p className="mt-3 text-sm leading-6 text-slate-600">
-              Delete app user record for{" "}
+              Deactivate access for{" "}
               <span className="font-semibold text-slate-950">
                 {profile.full_name || profile.email || "-"}
               </span>
-              ? This removes the ERP profile, roles, permissions and access
-              assignments. The Supabase Auth user is not deleted.
+              ? This preserves the profile and history, and deactivates access
+              only in your permitted organization scope.
             </p>
 
             <div className="mt-6 flex justify-end gap-3">
@@ -1212,11 +1219,11 @@ export default function UserAccessPage() {
               </button>
               <button
                 type="button"
-                onClick={deleteUser}
+                onClick={changeUserAccess}
                 disabled={deleting}
                 className="rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60"
               >
-                {deleting ? "Deleting..." : "Delete User"}
+                {deleting ? "Saving..." : effectiveMembershipStatus === "active" ? "Deactivate Access" : "Reactivate Access"}
               </button>
             </div>
           </div>

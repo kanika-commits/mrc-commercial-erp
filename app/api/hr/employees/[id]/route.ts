@@ -607,6 +607,16 @@ export async function PUT(
       updated_at: new Date().toISOString(),
     };
 
+    const nextEmployeeStatus = String(updatePayload.status || "active").toLowerCase();
+    if (nextEmployeeStatus === "inactive" && existing.user_id) {
+      const linkedRoles = await admin.from("user_roles").select("role_id").eq("user_id", existing.user_id);
+      if (linkedRoles.error) throw linkedRoles.error;
+      const roleIds = (linkedRoles.data || []).map((row: any) => row.role_id).filter(Boolean);
+      const roleRows = roleIds.length ? await admin.from("roles").select("role_code").in("id", roleIds) : { data: [], error: null };
+      if (roleRows.error) throw roleRows.error;
+      if ((roleRows.data || []).some((row: any) => row.role_code === "platform_owner")) return NextResponse.json({ error: "Platform Owner accounts cannot be deactivated through employee status." }, { status: 403 });
+    }
+
     if (assignmentChanged) {
       const { error: transferError } = await admin.rpc("transfer_hr_employee_atomic", {
         p_employee_id: id,
@@ -628,6 +638,16 @@ export async function PUT(
       .eq("organization_id", tenant.organizationId);
 
     if (error) throw error;
+
+    if (nextEmployeeStatus === "inactive" && existing.user_id) {
+      const membership = await admin.from("organization_memberships").update({ membership_status: "suspended" }).eq("user_id", existing.user_id).eq("organization_id", tenant.organizationId).eq("membership_status", "active").select("user_id, organization_id, membership_status");
+      if (membership.error) throw membership.error;
+      const verified = await admin.from("organization_memberships").select("membership_status").eq("user_id", existing.user_id).eq("organization_id", tenant.organizationId).maybeSingle();
+      if (verified.error) throw verified.error;
+      if (!verified.data || !["suspended", "revoked"].includes(verified.data.membership_status)) return NextResponse.json({ error: "Linked user access was not deactivated; employee changes were not confirmed." }, { status: 409 });
+      const accessCleanup = await admin.from("user_access_assignments").delete().eq("user_id", existing.user_id).eq("organization_id", tenant.organizationId);
+      if (accessCleanup.error) throw accessCleanup.error;
+    }
 
     const previousState = employmentState(existing);
     const nextState = employmentState(updatePayload);
@@ -714,7 +734,7 @@ export async function DELETE(
     const { id } = await context.params;
     const { data: employee, error: employeeError } = await admin
       .from("hr_employees")
-      .select("id, organization_id, company_id, site_id")
+      .select("id, organization_id, company_id, site_id, user_id, status")
       .eq("id", id)
       .eq("organization_id", tenant.organizationId)
       .neq("status", "deleted")
@@ -757,19 +777,51 @@ export async function DELETE(
       );
     }
 
-    const { error } = await admin
+    if (employee.user_id) {
+      const linkedRoles = await admin.from("user_roles").select("role_id").eq("user_id", employee.user_id);
+      if (linkedRoles.error) throw linkedRoles.error;
+      const linkedRoleIds = (linkedRoles.data || []).map((row: any) => row.role_id).filter(Boolean);
+      const linkedRoleRows = linkedRoleIds.length ? await admin.from("roles").select("role_code").in("id", linkedRoleIds) : { data: [], error: null };
+      if (linkedRoleRows.error) throw linkedRoleRows.error;
+      if ((linkedRoleRows.data || []).some((row: any) => row.role_code === "platform_owner")) return NextResponse.json({ error: "Platform Owner accounts cannot be deactivated through employee status." }, { status: 403 });
+    }
+
+    const { data: updatedEmployee, error } = await admin
       .from("hr_employees")
       .update({
-        status: "deleted",
+        status: "inactive",
         updated_by: auth.user.id,
         updated_by_name: userName(auth),
         updated_by_email: auth.user.email || null,
         updated_at: new Date().toISOString(),
       })
       .eq("id", id)
-      .eq("organization_id", tenant.organizationId);
+      .eq("organization_id", tenant.organizationId)
+      .select("id, status, user_id")
+      .single();
 
     if (error) throw error;
+
+    if (updatedEmployee.user_id) {
+      const roles = await admin.from("user_roles").select("role_id").eq("user_id", updatedEmployee.user_id);
+      if (roles.error) throw roles.error;
+      const roleIds = (roles.data || []).map((row: any) => row.role_id).filter(Boolean);
+      const roleRows = roleIds.length ? await admin.from("roles").select("role_code").in("id", roleIds) : { data: [], error: null };
+      if (roleRows.error) throw roleRows.error;
+      if ((roleRows.data || []).some((row: any) => row.role_code === "platform_owner")) {
+        return NextResponse.json({ error: "Platform Owner accounts cannot be deactivated through employee status." }, { status: 403 });
+      }
+      const membership = await admin.from("organization_memberships")
+        .update({ membership_status: "suspended" })
+        .eq("user_id", updatedEmployee.user_id)
+        .eq("organization_id", tenant.organizationId)
+        .eq("membership_status", "active")
+        .select("user_id, organization_id, membership_status");
+      if (membership.error) throw membership.error;
+      if (!membership.data?.length) return NextResponse.json({ error: "The linked user has no active membership in this organization; employee deactivation was not completed." }, { status: 409 });
+      const access = await admin.from("user_access_assignments").delete().eq("user_id", updatedEmployee.user_id).eq("organization_id", tenant.organizationId);
+      if (access.error) throw access.error;
+    }
 
     await insertErpAuditLog(admin, auth.user, {
       organizationId: employee.organization_id,
@@ -778,14 +830,14 @@ export async function DELETE(
       moduleCode: "hr_employees",
       entityType: "hr_employee",
       recordId: id,
-      action: "delete",
-      description: "Employee marked as deleted.",
+      action: "deactivate",
+      description: "Employee marked inactive; explicitly linked organization access was deactivated.",
       oldValues: employee,
-      newValues: { status: "deleted" },
+      newValues: { status: "inactive", linked_user_id: updatedEmployee.user_id || null },
       source: "system",
     }, request);
 
-    return NextResponse.json({ deleted: true });
+    return NextResponse.json({ deactivated: true, deleted: false, linked_user_deactivated: Boolean(updatedEmployee.user_id) });
   } catch (error: any) {
     return NextResponse.json(
       { error: error.message || "Failed to delete employee." },

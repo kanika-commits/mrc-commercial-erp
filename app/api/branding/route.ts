@@ -9,11 +9,19 @@ export async function GET(request: Request) {
     const admin = createBrandingAdmin();
     const hostname = trustedRequestHost(request);
     const localOrganizationId = process.env.NODE_ENV === "development"
-      && hostname === "localhost"
+      && ["localhost", "mrc.sitqubelocal.com"].includes(hostname)
       ? String(process.env.SITEQUBE_LOCAL_TENANT_ORGANIZATION_ID || "").trim()
       : "";
-    const domains = localOrganizationId
-      ? { data: [{ hostname, organization_id: localOrganizationId, status: "active", slug: null }], error: null }
+    const localOrganizationCode = process.env.NODE_ENV === "development" && hostname === "mrc.sitqubelocal.com"
+      ? String(process.env.SITEQUBE_DEV_TENANT_CODE || "").trim()
+      : "";
+    const localOrganization = localOrganizationCode
+      ? await admin.from("organizations").select("id").eq("code", localOrganizationCode).eq("status", "active").maybeSingle()
+      : { data: null, error: null };
+    if (localOrganization.error) throw localOrganization.error;
+    const mappedOrganizationId = localOrganizationId || localOrganization.data?.id || "";
+    const domains = mappedOrganizationId
+      ? { data: [{ hostname, organization_id: mappedOrganizationId, status: "active", slug: null }], error: null }
       : await admin.from("organization_domains").select("hostname,organization_id,status,slug").eq("hostname", hostname);
     if (domains.error) throw domains.error;
     const organizationIds = Array.from(new Set((domains.data || []).map((row: any) => row.organization_id).filter(Boolean)));

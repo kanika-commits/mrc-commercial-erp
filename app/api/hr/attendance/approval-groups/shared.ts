@@ -3,17 +3,27 @@ import { loadActorAssignments } from "../_shared";
 
 export async function accessibleDailyRows(admin: any, auth: any, statuses: string[]) {
   const organizationScope = await loadActorOrganizationScope(admin, auth);
-  let query = admin
-    .from("employee_attendance_daily_submissions")
-    .select("*, companies(company_name, company_code), sites(site_name, site_code)")
-    .in("status", statuses)
-    .order("attendance_date", { ascending: false })
-    .order("submitted_at", { ascending: true, nullsFirst: false });
-  query = applyOrganizationScope(query, organizationScope);
-  if (!query) return [];
-  const { data, error } = await query;
-  if (error) throw error;
-  let rows = data || [];
+  const pageSize = 1000;
+  let rows: any[] = [];
+
+  for (let offset = 0; ; offset += pageSize) {
+    let query = admin
+      .from("employee_attendance_daily_submissions")
+      .select("*, companies(company_name, company_code), sites(site_name, site_code)")
+      .in("status", statuses)
+      .order("attendance_date", { ascending: false })
+      .order("submitted_at", { ascending: true, nullsFirst: false })
+      .order("id", { ascending: true })
+      .range(offset, offset + pageSize - 1);
+    query = applyOrganizationScope(query, organizationScope);
+    if (!query) return [];
+    const { data, error } = await query;
+    if (error) throw error;
+    const page = data || [];
+    rows.push(...page);
+    if (page.length < pageSize) break;
+  }
+
   const isPlatformOwnerOrSuperAdmin = auth.roleCodes?.some((roleCode: string) => ["platform_owner", "super_admin"].includes(roleCode));
   if (!isGlobalScope(organizationScope) && !isPlatformOwnerOrSuperAdmin) {
     const assignments = await loadActorAssignments(admin, auth.user.id);

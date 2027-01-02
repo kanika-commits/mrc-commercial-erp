@@ -18,6 +18,8 @@ export default function AdminUsersPage() {
   const [roles, setRoles] = useState<any[]>([]);
   const [userRoles, setUserRoles] = useState<any[]>([]);
   const [accessRows, setAccessRows] = useState<any[]>([]);
+  const [memberships, setMemberships] = useState<any[]>([]);
+  const [effectiveStatuses, setEffectiveStatuses] = useState<Record<string, "active" | "inactive" | "no_access">>({});
   const [organizations, setOrganizations] = useState<any[]>([]);
   const [companies, setCompanies] = useState<any[]>([]);
   const [sites, setSites] = useState<any[]>([]);
@@ -31,6 +33,12 @@ export default function AdminUsersPage() {
   const [siteFilter, setSiteFilter] = useState("all");
   const [sortBy, setSortBy] = useState("name-asc");
   const canDeleteUsers = can(access?.permissions || [], "users", "delete");
+
+  function organizationQuery() {
+    const organizationId = access?.tenantContext?.organizationId
+      || (access?.organizations?.length === 1 ? access.organizations[0] : "");
+    return organizationId ? `?organization_id=${encodeURIComponent(organizationId)}` : "";
+  }
 
   useEffect(() => {
     loadData();
@@ -50,7 +58,7 @@ export default function AdminUsersPage() {
       return;
     }
 
-    const response = await fetch("/api/admin/users", {
+    const response = await fetch(`/api/admin/users${organizationQuery()}`, {
       headers: {
         Authorization: `Bearer ${session.access_token}`,
       },
@@ -66,6 +74,8 @@ export default function AdminUsersPage() {
     setRoles(result.roles || []);
     setUserRoles(result.userRoles || []);
     setAccessRows(result.accessRows || []);
+    setMemberships(result.memberships || []);
+    setEffectiveStatuses(result.effectiveStatuses || {});
     setOrganizations(result.organizations || []);
     setCompanies(sortCompanies(result.companies || []));
     setSites(result.sites || []);
@@ -122,9 +132,9 @@ export default function AdminUsersPage() {
       organization: getAccessSummary(profile.id, "organization", globalAccess),
       company: getAccessSummary(profile.id, "company", globalAccess),
       site: getAccessSummary(profile.id, "site", globalAccess),
-      status: String(profile.status || "active").toLowerCase(),
+      status: profile.effectiveStatus,
     };
-  }), [profiles, roles, userRoles, accessRows, organizations, companies, sites]);
+  }), [profiles, roles, userRoles, accessRows, memberships, effectiveStatuses, organizations, companies, sites]);
 
   const filteredRows = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -138,6 +148,9 @@ export default function AdminUsersPage() {
         && (siteFilter === "all" || row.site.all || row.site.values.includes(siteFilter));
     });
     return rows.sort((left, right) => {
+      const leftInactive = left.status === "active" ? 0 : 1;
+      const rightInactive = right.status === "active" ? 0 : 1;
+      if (leftInactive !== rightInactive) return leftInactive - rightInactive;
       if (sortBy === "created-newest" || sortBy === "created-oldest") {
         const direction = sortBy === "created-newest" ? -1 : 1;
         return (new Date(left.profile.created_at || 0).getTime() - new Date(right.profile.created_at || 0).getTime()) * direction;
@@ -152,7 +165,7 @@ export default function AdminUsersPage() {
   const selectedCompany = companies.find((company) => company.id === companyFilter);
   const selectedSite = sites.find((site) => site.id === siteFilter);
 
-  async function confirmDeleteUser() {
+  async function confirmAccessChange() {
     if (!deleteUser) return;
 
     try {
@@ -167,8 +180,9 @@ export default function AdminUsersPage() {
         throw new Error("Your session expired. Please log in again.");
       }
 
-      const response = await fetch(`/api/admin/users/${deleteUser.id}`, {
-        method: "DELETE",
+      const isInactive = deleteUser.effectiveStatus !== "active";
+      const response = await fetch(`/api/admin/users/${deleteUser.id}${organizationQuery()}`, {
+        method: isInactive ? "POST" : "DELETE",
         headers: { Authorization: `Bearer ${session.access_token}` },
       });
       const result = await response.json();
@@ -190,7 +204,7 @@ export default function AdminUsersPage() {
           const detailParams = new URLSearchParams({
             focus: "connections",
             deletion: "blocked",
-            deletion_message: String(result.error || "Deletion was blocked by linked records."),
+            deletion_message: String(result.error || "Access change was blocked."),
             return_to: `/admin/users${returnParams.toString() ? `?${returnParams.toString()}` : ""}`,
           });
           setDeleteUser(null);
@@ -198,18 +212,15 @@ export default function AdminUsersPage() {
           return;
         }
 
-        throw new Error(result.error || "Failed to delete user.");
+        throw new Error(result.error || `Failed to ${isInactive ? "reactivate" : "deactivate"} user access.`);
       }
 
       const deletedUserId = deleteUser.id;
-      setProfiles((prev) => prev.filter((profile) => profile.id !== deletedUserId));
-      setUserRoles((prev) => prev.filter((row) => row.user_id !== deletedUserId));
-      setAccessRows((prev) => prev.filter((row) => row.user_id !== deletedUserId));
       setDeleteUser(null);
-      setMessage("User deleted successfully.");
+      setMessage(isInactive ? "User access reactivated successfully." : "User access deactivated successfully.");
       await loadData({ preserveMessage: true });
     } catch (error: any) {
-      setMessage(error.message || "Failed to delete user.");
+      setMessage(error.message || "Failed to change user access.");
     } finally {
       setDeleting(false);
     }
@@ -241,7 +252,7 @@ export default function AdminUsersPage() {
         <div className="flex flex-wrap items-center gap-2">
           <SlidersHorizontal className="mr-1 h-4 w-4 text-slate-400" />
           <select value={roleFilter} onChange={(event) => setRoleFilter(event.target.value)} className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm"><option value="all">All Roles</option>{roles.map((role) => <option key={role.id} value={role.role_name}>{role.role_name}</option>)}</select>
-          <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm"><option value="all">All Status</option>{Array.from(new Set(profiles.map((profile) => String(profile.status || "active").toLowerCase()))).map((status) => <option key={status} value={status}>{status.charAt(0).toUpperCase() + status.slice(1)}</option>)}</select>
+          <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm"><option value="all">All Status</option>{["active", "inactive"].map((status) => <option key={status} value={status}>{status.charAt(0).toUpperCase() + status.slice(1)}</option>)}</select>
           <select value={companyFilter} onChange={(event) => setCompanyFilter(event.target.value)} className="h-9 max-w-[190px] rounded-lg border border-slate-300 bg-white px-3 text-sm"><option value="all">All Companies</option>{companies.map((company) => <option key={company.id} value={company.id}>{company.company_code || company.company_name}</option>)}</select>
           <select value={siteFilter} onChange={(event) => setSiteFilter(event.target.value)} className="h-9 max-w-[190px] rounded-lg border border-slate-300 bg-white px-3 text-sm"><option value="all">All Sites</option>{sites.map((site) => <option key={site.id} value={site.id}>{site.site_code || site.site_name}</option>)}</select>
           <select value={sortBy} onChange={(event) => setSortBy(event.target.value)} className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm"><option value="name-asc">Name A–Z</option><option value="name-desc">Name Z–A</option><option value="created-newest">Newest Created</option><option value="created-oldest">Oldest Created</option></select>
@@ -255,7 +266,7 @@ export default function AdminUsersPage() {
           <article key={profile.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0"><h2 className="truncate font-semibold text-slate-900">{profile.full_name || "-"}</h2><p className="truncate text-xs text-slate-500">{profile.email || "-"}</p></div>
-              <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${status === "active" ? "bg-emerald-50 text-emerald-700" : status === "suspended" ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-600"}`}>{status.charAt(0).toUpperCase() + status.slice(1)}</span>
+              <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${status === "active" ? "bg-emerald-50 text-emerald-700" : status === "suspended" ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-600"}`}>{status === "no_access" ? "No Access" : status.charAt(0).toUpperCase() + status.slice(1)}</span>
             </div>
             <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
               <div><dt className="text-xs font-medium text-slate-500">Role</dt><dd className="mt-0.5 truncate font-medium text-slate-800">{roleNames[0] || "-"}{roleNames.length > 1 && <span className="ml-1 text-xs text-slate-500">+{roleNames.length - 1} more</span>}</dd></div>
@@ -263,7 +274,7 @@ export default function AdminUsersPage() {
               <div><dt className="text-xs font-medium text-slate-500">Company Access</dt><dd className="mt-0.5 truncate text-slate-700"><AccessSummary value={company.label || "-"} all={company.all} values={company.label ? company.label.split(", ") : []} /></dd></div>
               <div><dt className="text-xs font-medium text-slate-500">Site Access</dt><dd className="mt-0.5 truncate text-slate-700"><AccessSummary value={site.label || "-"} all={site.all} values={site.label ? site.label.split(", ") : []} /></dd></div>
             </dl>
-            <div className="mt-4 flex gap-2 border-t border-slate-100 pt-3"><Link href={`/admin/users/${profile.id}`} onClick={() => recordClientAuditEvent({ eventType: "view_record", entityType: "user", recordId: profile.id, source: "users_register" })} className="inline-flex min-h-10 flex-1 items-center justify-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700">Edit Access</Link>{canDeleteUsers && <button type="button" onClick={() => setDeleteUser(profile)} className="inline-flex min-h-10 items-center justify-center gap-1 rounded-lg border border-red-200 bg-white px-3 text-xs font-semibold text-red-700"><Trash2 className="h-3.5 w-3.5" />Delete</button>}</div>
+            <div className="mt-4 flex gap-2 border-t border-slate-100 pt-3"><Link href={`/admin/users/${profile.id}`} onClick={() => recordClientAuditEvent({ eventType: "view_record", entityType: "user", recordId: profile.id, source: "users_register" })} className="inline-flex min-h-10 flex-1 items-center justify-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700">Edit Access</Link>{canDeleteUsers && status !== "no_access" && <button type="button" onClick={() => setDeleteUser({ ...profile, effectiveStatus: status })} className="inline-flex min-h-10 items-center justify-center rounded-lg border border-red-200 bg-white px-3 text-xs font-semibold text-red-700">{status === "active" ? "Deactivate Access" : "Reactivate Access"}</button>}</div>
           </article>
         ))}
         {filteredRows.length === 0 && <div className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-14 text-center text-sm text-slate-500"><p className="font-semibold text-slate-700">{profiles.length === 0 ? "No users found." : "No users match your search or filters."}</p>{profiles.length > 0 && <button type="button" onClick={clearFilters} className="tenant-primary-text mt-2 font-semibold">Clear Filters</button>}</div>}
@@ -285,8 +296,8 @@ export default function AdminUsersPage() {
                 <td className="px-4 py-3 text-slate-600">{organization.label || "-"}</td>
                 <td className="max-w-[210px] px-4 py-3"><AccessSummary value={company.label || "-"} all={company.all} values={company.label ? company.label.split(", ") : []} /></td>
                 <td className="max-w-[210px] px-4 py-3"><AccessSummary value={site.label || "-"} all={site.all} values={site.label ? site.label.split(", ") : []} /></td>
-                <td className="px-4 py-3"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${status === "active" ? "bg-emerald-50 text-emerald-700" : status === "suspended" ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-600"}`}>{status.charAt(0).toUpperCase() + status.slice(1)}</span></td>
-                <td className="px-4 py-3"><div className="flex items-center justify-end gap-2 whitespace-nowrap"><Link href={`/admin/users/${profile.id}`} onClick={() => recordClientAuditEvent({ eventType: "view_record", entityType: "user", recordId: profile.id, source: "users_register" })} className="inline-flex h-8 items-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--tenant-focus)]">Edit Access</Link>{canDeleteUsers && <button type="button" onClick={() => setDeleteUser(profile)} className="inline-flex h-8 items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 text-xs font-semibold text-red-700 transition hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-400"><Trash2 className="h-3.5 w-3.5" />Delete</button>}</div></td>
+                <td className="px-4 py-3"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${status === "active" ? "bg-emerald-50 text-emerald-700" : status === "suspended" ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-600"}`}>{status === "no_access" ? "No Access" : status.charAt(0).toUpperCase() + status.slice(1)}</span></td>
+                <td className="px-4 py-3"><div className="flex items-center justify-end gap-2 whitespace-nowrap"><Link href={`/admin/users/${profile.id}`} onClick={() => recordClientAuditEvent({ eventType: "view_record", entityType: "user", recordId: profile.id, source: "users_register" })} className="inline-flex h-8 items-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--tenant-focus)]">Edit Access</Link>{canDeleteUsers && status !== "no_access" && <button type="button" onClick={() => setDeleteUser({ ...profile, effectiveStatus: status })} className="inline-flex h-8 items-center rounded-lg border border-red-200 bg-white px-2.5 text-xs font-semibold text-red-700 transition hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-400">{status === "active" ? "Deactivate Access" : "Reactivate Access"}</button>}</div></td>
               </tr>
             ))}
 
@@ -305,14 +316,13 @@ export default function AdminUsersPage() {
       {deleteUser && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4">
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
-            <h2 className="text-xl font-bold text-slate-950">Delete User</h2>
+            <h2 className="text-xl font-bold text-slate-950">{deleteUser.effectiveStatus === "active" ? "Deactivate User Access" : "Reactivate User Access"}</h2>
             <p className="mt-3 text-sm leading-6 text-slate-600">
-              Delete app user record for{" "}
+              {deleteUser.effectiveStatus === "active" ? "Deactivate access for" : "Reactivate access for"}{" "}
               <span className="font-semibold text-slate-950">
                 {deleteUser.full_name || deleteUser.email || "-"}
               </span>
-              ? This removes the ERP profile, roles, permissions and access
-              assignments. The Supabase Auth user is not deleted.
+              ? The profile, roles, permissions and historical references remain preserved.
             </p>
 
             <div className="mt-6 flex justify-end gap-3">
@@ -326,11 +336,11 @@ export default function AdminUsersPage() {
               </button>
               <button
                 type="button"
-                onClick={confirmDeleteUser}
+                onClick={confirmAccessChange}
                 disabled={deleting}
                 className="rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60"
               >
-                {deleting ? "Deleting..." : "Delete User"}
+                {deleting ? "Saving..." : deleteUser.effectiveStatus === "active" ? "Deactivate Access" : "Reactivate Access"}
               </button>
             </div>
           </div>

@@ -380,9 +380,11 @@ export default function EmployeeAttendanceApprovalPage() {
           setDetail(null);
           setSelectedId(id);
           if (next) {
-            setFromDate(next.attendance_date);
-            setToDate(next.attendance_date);
-            void loadDetail(id, { from: next.attendance_date, to: next.attendance_date });
+            const reviewFrom = appliedFromDate || next.attendance_date;
+            const reviewTo = appliedToDate || next.attendance_date;
+            setFromDate(reviewFrom);
+            setToDate(reviewTo);
+            void loadDetail(id, { from: reviewFrom, to: reviewTo });
           }
         }} />}
       </section>}

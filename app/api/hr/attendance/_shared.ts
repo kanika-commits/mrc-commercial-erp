@@ -812,16 +812,26 @@ export async function loadAttendanceRows(
   admin: ReturnType<typeof adminClient>,
   values: { organizationId: string; companyId: string; siteId: string; startDate: string; endDate: string },
 ) {
-  const { data, error } = await admin
-    .from("employee_attendance")
-    .select("*")
-    .eq("organization_id", values.organizationId)
-    .eq("company_id", values.companyId)
-    .eq("site_id", values.siteId)
-    .gte("attendance_date", values.startDate)
-    .lte("attendance_date", values.endDate);
-  if (error) throw error;
-  return data || [];
+  const pageSize = 1000;
+  const rows: any[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await admin
+      .from("employee_attendance")
+      .select("*")
+      .eq("organization_id", values.organizationId)
+      .eq("company_id", values.companyId)
+      .eq("site_id", values.siteId)
+      .gte("attendance_date", values.startDate)
+      .lte("attendance_date", values.endDate)
+      .order("attendance_date", { ascending: true })
+      .order("employee_id", { ascending: true })
+      .order("id", { ascending: true })
+      .range(offset, offset + pageSize - 1);
+    if (error) throw error;
+    const page = data || [];
+    rows.push(...page);
+    if (page.length < pageSize) return rows;
+  }
 }
 
 export async function loadDailySubmission(

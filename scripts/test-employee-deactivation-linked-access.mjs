@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+const route = fs.readFileSync("app/api/hr/employees/[id]/route.ts", "utf8");
+assert.match(route, /select\("id, organization_id, company_id, site_id, user_id, status"\)/);
+assert.match(route, /status: "inactive"/);
+assert.match(route, /organization_memberships/);
+assert.match(route, /membership_status: "suspended"/);
+assert.match(route, /user_access_assignments/);
+assert.match(route, /role_code === "platform_owner"/);
+assert.match(route, /nextEmployeeStatus === "inactive" && existing\.user_id/);
+assert.match(route, /Linked user access was not deactivated/);
+assert.doesNotMatch(route, /profiles.*delete/);
+console.log("Employee linked-user deactivation rules: PASS");

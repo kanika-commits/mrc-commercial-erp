@@ -48,8 +48,7 @@ export async function loadVisibleUserIds(
     admin
       .from("organization_memberships")
       .select("user_id")
-      .in("organization_id", actorOrganizationIds)
-      .eq("membership_status", "active"),
+      .in("organization_id", actorOrganizationIds),
   ]);
 
   if (assignmentError) throw assignmentError;
@@ -84,7 +83,6 @@ export async function canAccessTargetUser(
       .select("user_id")
       .eq("user_id", targetUserId)
       .in("organization_id", actorOrganizationIds)
-      .eq("membership_status", "active")
       .limit(1),
   ]);
 

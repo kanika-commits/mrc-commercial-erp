@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { sortCompanies } from "@/lib/companyOrdering";
+import { effectiveOrganizationAccessStatus } from "@/lib/adminUserAccessStatus";
 import { recordAuditEvent } from "@/lib/auditEvent";
 import { requirePermission } from "@/lib/serverPermissions";
 import { isValidPermissionAction } from "@/lib/permissionMatrix";
@@ -14,6 +15,7 @@ import {
   loadLinkedEmployeeForUser,
   setUserEmployeeLink,
 } from "@/app/api/admin/users/_employeeLinking";
+import { resolveActiveOrganizationSelection, resolveTrustedHostOrganization } from "@/lib/serverOrganizationScope";
 import { recordDisposableUserRecords } from "@/lib/disposableHrLabourUserTracking.server";
 import { loadDisposableUserRecords } from "@/lib/disposableHrLabourUserTracking.server";
 
@@ -26,6 +28,24 @@ function adminClient() {
   }
 
   return createClient(supabaseUrl, serviceRoleKey);
+}
+
+async function resolveMutationOrganizationIds(supabase: any, request: Request, actorOrganizationIds: string[] | null) {
+  if (actorOrganizationIds !== null) return actorOrganizationIds;
+  const requested = new URL(request.url).searchParams.get("organization_id");
+  let organizationId = requested || await resolveTrustedHostOrganization(supabase, request);
+  if (!organizationId && process.env.NODE_ENV === "development" && new URL(request.url).hostname === "mrc.sitqubelocal.com") {
+    const localOrganization = await supabase
+      .from("organizations")
+      .select("id")
+      .eq("code", process.env.SITEQUBE_DEV_TENANT_CODE || "")
+      .eq("status", "active")
+      .maybeSingle();
+    if (localOrganization.error) throw localOrganization.error;
+    organizationId = localOrganization.data?.id || null;
+  }
+  const selected = organizationId ? await resolveActiveOrganizationSelection(supabase, null, organizationId) : null;
+  return selected ? [selected] : [];
 }
 
 function parseVisiblePermissionKeys(value: unknown): string[] {
@@ -363,9 +383,9 @@ export async function GET(
         .eq("user_id", id),
       supabase
         .from("organization_memberships")
-        .select("organization_id")
+        .select("user_id, organization_id, membership_status")
         .eq("user_id", id)
-        .eq("membership_status", "active"),
+        .in("organization_id", actorOrganizationIds || []),
       supabase
         .from("user_permissions")
         .select("module_code, action_code, allowed")
@@ -446,6 +466,8 @@ export async function GET(
       rolePermissions: (rolePermissions.data || []).filter((row: any) => visibleRoleIdSet.has(row.role_id)),
       linkedEmployee,
       employeeOptions,
+      memberships: targetMembershipRows.data || [],
+      effectiveStatus: effectiveOrganizationAccessStatus(targetMembershipRows.data || [], id, linkedEmployee ? [{ user_id: id, organization_id: linkedEmployee.organization_id, employee_status: linkedEmployee.status }] : []),
     });
   } catch (error: any) {
     return NextResponse.json(
@@ -1194,6 +1216,8 @@ export async function DELETE(
 
     const supabase = adminClient();
     const actorOrganizationIds = await loadActorOrganizationScope(supabase, access);
+    const mutationOrganizationIds = await resolveMutationOrganizationIds(supabase, request, actorOrganizationIds);
+    if (mutationOrganizationIds.length === 0) return NextResponse.json({ error: "An organization selection is required before changing access." }, { status: 400 });
 
     if (!(await canAccessTargetUser(supabase, actorOrganizationIds, id))) {
       return NextResponse.json(
@@ -1217,44 +1241,73 @@ export async function DELETE(
       );
     }
 
-    const [
-      deletePermissions,
-      deleteAccess,
-      deleteRoles,
-    ] = await Promise.all([
-      supabase.from("user_permissions").delete().eq("user_id", id),
-      supabase.from("user_access_assignments").delete().eq("user_id", id),
-      supabase.from("user_roles").delete().eq("user_id", id),
-    ]);
-
-    for (const result of [deletePermissions, deleteAccess, deleteRoles]) {
-      if (result.error) throw result.error;
+    const { data: targetUserRoles, error: targetRolesError } = await supabase
+      .from("user_roles")
+      .select("role_id")
+      .eq("user_id", id);
+    if (targetRolesError) throw targetRolesError;
+    const targetRoleIds = (targetUserRoles || []).map((row: any) => row.role_id).filter(Boolean);
+    const { data: targetRoles, error: targetRoleLookupError } = targetRoleIds.length
+      ? await supabase.from("roles").select("role_code").in("id", targetRoleIds)
+      : { data: [], error: null };
+    if (targetRoleLookupError) throw targetRoleLookupError;
+    const isPlatformOwner = (targetRoles || []).some((row: any) => row.role_code === "platform_owner");
+    if (isPlatformOwner || profile.email === "office@mrcgroup.in") {
+      return NextResponse.json({ error: "Protected Platform Owner accounts cannot be deactivated." }, { status: 403 });
     }
 
-    const { error: deleteProfileError } = await supabase
-      .from("profiles")
-      .delete()
-      .eq("id", id);
+    const { data: updatedMemberships, error: membershipError } = await supabase
+      .from("organization_memberships")
+      .update({ membership_status: "suspended" })
+      .eq("user_id", id)
+      .in("organization_id", mutationOrganizationIds)
+      .eq("membership_status", "active")
+      .select("user_id, organization_id, membership_status");
+    if (membershipError) throw membershipError;
+    if (!updatedMemberships?.length) return NextResponse.json({ error: "No active membership in your authorized organization scope was found; access was not changed." }, { status: 409 });
 
-    if (deleteProfileError) throw deleteProfileError;
+    const { error: accessError } = await supabase
+      .from("user_access_assignments")
+      .delete()
+      .eq("user_id", id)
+      .in("organization_id", mutationOrganizationIds);
+    if (accessError) {
+      await supabase.from("organization_memberships")
+        .update({ membership_status: "active" })
+        .eq("user_id", id)
+        .in("organization_id", updatedMemberships.map((row: any) => row.organization_id))
+        .in("membership_status", ["suspended", "revoked"]);
+      throw accessError;
+    }
+
+    const { data: verifiedMemberships, error: verifyMembershipError } = await supabase
+      .from("organization_memberships")
+      .select("user_id, organization_id, membership_status")
+      .eq("user_id", id)
+      .in("organization_id", updatedMemberships.map((row: any) => row.organization_id));
+    if (verifyMembershipError) throw verifyMembershipError;
+    const stillActive = (verifiedMemberships || []).filter((row: any) => row.membership_status === "active");
+    if (stillActive.length > 0) {
+      return NextResponse.json({ error: "Deactivation was not persisted; active membership remains." }, { status: 500 });
+    }
 
     try {
       await recordAuditEvent(supabase, access.user, {
-        organizationId: actorOrganizationIds?.[0] || null,
+        organizationId: mutationOrganizationIds[0] || null,
         moduleCode: "users",
         entityType: "user",
         recordId: id,
         recordNumber: profile.email || id,
-        action: "delete",
+        action: "deactivate",
         actionCategory: "security",
-        activityLabel: "Deleted User",
-        description: `Deleted ERP user ${profile.email || id}.`,
+        activityLabel: "Deactivated User Access",
+        description: `Deactivated ERP access for ${profile.email || id} in the permitted organization scope.`,
         oldValues: profile,
         deleteSnapshot: {
           documentType: "User",
           documentId: id,
           documentNumber: profile.email || id,
-          deletionReason: "ERP user profile deleted.",
+          deletionReason: "ERP access deactivated; profile and historical references preserved.",
           recordSnapshot: profile,
         },
       }, request);
@@ -1264,13 +1317,72 @@ export async function DELETE(
 
     return NextResponse.json({
       user_id: id,
-      deleted: true,
+      deactivated: true,
+      deleted: false,
       auth_user_deleted: false,
+      effectiveStatus: "inactive",
+      verifiedMemberships,
     });
   } catch (error: any) {
     return NextResponse.json(
       { error: error.message || "Failed to delete user." },
       { status: 500 }
     );
+  }
+}
+
+export async function POST(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const permission = await requirePermission(request, "users", "delete");
+    if ("response" in permission) return permission.response;
+    const { id } = await params;
+    const supabase = adminClient();
+    const actorOrganizationIds = await loadActorOrganizationScope(supabase, permission);
+    if (!(await canAccessTargetUser(supabase, actorOrganizationIds, id))) {
+      return NextResponse.json({ error: "You do not have permission to access this user." }, { status: 403 });
+    }
+
+    const { data: profile, error: profileError } = await supabase.from("profiles").select("*").eq("id", id).maybeSingle();
+    if (profileError) throw profileError;
+    if (!profile) return NextResponse.json({ error: "User profile was not found." }, { status: 404 });
+
+    const { data: roleRows, error: roleError } = await supabase.from("user_roles").select("role_id").eq("user_id", id);
+    if (roleError) throw roleError;
+    const roleIds = (roleRows || []).map((row: any) => row.role_id).filter(Boolean);
+    const { data: ownerRoles, error: ownerError } = roleIds.length
+      ? await supabase.from("roles").select("role_code").in("id", roleIds)
+      : { data: [], error: null };
+    if (ownerError) throw ownerError;
+    if ((ownerRoles || []).some((row: any) => row.role_code === "platform_owner") || profile.email === "office@mrcgroup.in") {
+      return NextResponse.json({ error: "Protected Platform Owner accounts cannot be reactivated from User Access." }, { status: 403 });
+    }
+
+    const { data: linkedEmployees, error: employeeError } = await supabase
+      .from("hr_employees").select("id, status").eq("user_id", id).in("organization_id", actorOrganizationIds || []);
+    if (employeeError && employeeError.code !== "42P01") throw employeeError;
+    if ((linkedEmployees || []).some((employee: any) => String(employee.status).toLowerCase() !== "active")) {
+      return NextResponse.json({ error: "Reactivate the explicitly linked employee before restoring user access." }, { status: 409 });
+    }
+
+    const { data: updatedMemberships, error: membershipError } = await supabase
+      .from("organization_memberships").update({ membership_status: "active" })
+      .eq("user_id", id).in("organization_id", actorOrganizationIds || [])
+        .in("membership_status", ["suspended", "revoked"]).select("user_id, organization_id, membership_status");
+    if (membershipError) throw membershipError;
+    if (!updatedMemberships?.length) return NextResponse.json({ error: "No inactive membership in your authorized organization scope was found; access was not changed." }, { status: 409 });
+
+    try {
+      await recordAuditEvent(supabase, permission.user, {
+        organizationId: actorOrganizationIds?.[0] || null, moduleCode: "users", entityType: "user", recordId: id,
+        recordNumber: profile.email || id, action: "reactivate", actionCategory: "security",
+        activityLabel: "Reactivated User Access", description: `Reactivated ERP access for ${profile.email || id} in the permitted organization scope.`,
+      }, request);
+    } catch (auditError) { console.error("[Admin Audit] User reactivation audit failed", auditError); }
+    return NextResponse.json({ user_id: id, reactivated: true, memberships: updatedMemberships });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to reactivate user access." }, { status: 500 });
   }
 }

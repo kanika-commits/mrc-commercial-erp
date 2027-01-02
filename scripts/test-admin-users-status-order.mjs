@@ -1,0 +1,23 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+
+const page = fs.readFileSync("app/admin/users/page.tsx", "utf8");
+const api = fs.readFileSync("app/api/admin/users/route.ts", "utf8");
+assert.match(page, /const leftInactive = left\.status === "active" \? 0 : 1/);
+assert.match(page, /if \(leftInactive !== rightInactive\) return leftInactive - rightInactive/);
+assert.match(page, /statusFilter === "all" \|\| row\.status === statusFilter/);
+assert.match(page, /filteredRows\.map/);
+assert.match(page, /status: profile\.effectiveStatus/);
+assert.match(api, /effectiveStatuses/);
+assert.match(api, /effectiveStatus: effectiveStatuses\[profile\.id\]/);
+assert.doesNotMatch(page, /profile\.status \|\| "active"/);
+const detailApi = fs.readFileSync("app/api/admin/users/[id]/route.ts", "utf8");
+assert.match(detailApi, /organization_memberships[\s\S]+select\("user_id, organization_id, membership_status"\)/, "Detail status must receive user_id for the shared effective-status helper");
+assert.match(detailApi, /employee_status: linkedEmployee\.status/);
+assert.match(api, /from\("hr_employees"\)\.select\("user_id, organization_id, status"\)/);
+assert.match(page, /organizationQuery\(\)/);
+assert.match(page, /organization_id=\$\{encodeURIComponent\(organizationId\)\}/);
+const active = { status: "active", name: "Zed" };
+const inactive = { status: "inactive", name: "Amy" };
+assert.equal([active, inactive].sort((a, b) => (a.status === "active" ? 0 : 1) - (b.status === "active" ? 0 : 1))[0], active);
+console.log("Admin Users active-first ordering and inactive visibility: PASS");

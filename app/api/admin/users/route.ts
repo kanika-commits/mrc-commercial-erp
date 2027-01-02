@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { sortCompanies } from "@/lib/companyOrdering";
+import { effectiveOrganizationAccessStatus } from "@/lib/adminUserAccessStatus";
 import { requirePermission } from "@/lib/serverPermissions";
 import {
   loadActorOrganizationScope,
@@ -39,8 +40,13 @@ export async function GET(request: Request) {
     let requestedOrganizationId = new URL(request.url).searchParams.get("organization_id");
     if (!requestedOrganizationId && isGlobalScope(actorOrganizationIds)) {
       requestedOrganizationId = await resolveTrustedHostOrganization(supabase, request);
-      if (!requestedOrganizationId && process.env.NODE_ENV === "development" && new URL(request.url).hostname === "localhost") {
+      if (!requestedOrganizationId && process.env.NODE_ENV === "development" && ["localhost", "mrc.sitqubelocal.com"].includes(new URL(request.url).hostname)) {
         requestedOrganizationId = process.env.SITEQUBE_LOCAL_TENANT_ORGANIZATION_ID || null;
+        if (!requestedOrganizationId && process.env.SITEQUBE_DEV_TENANT_CODE) {
+          const localOrganization = await supabase.from("organizations").select("id").eq("code", process.env.SITEQUBE_DEV_TENANT_CODE).eq("status", "active").maybeSingle();
+          if (localOrganization.error) throw localOrganization.error;
+          requestedOrganizationId = localOrganization.data?.id || null;
+        }
       }
     }
     if (isGlobalScope(actorOrganizationIds) && !requestedOrganizationId) {
@@ -81,6 +87,10 @@ export async function GET(request: Request) {
     const accessRowsQuery = supabase
       .from("user_access_assignments")
       .select("user_id, organization_id, company_id, site_id");
+    const membershipsQuery = supabase
+      .from("organization_memberships")
+      .select("user_id, organization_id, membership_status");
+    const linkedEmployeeQuery = supabase.from("hr_employees").select("user_id, organization_id, status").not("user_id", "is", null);
     const organizationsQuery = supabase.from("organizations").select("id, name, code");
     const companiesQuery = supabase
       .from("companies")
@@ -101,6 +111,12 @@ export async function GET(request: Request) {
     const scopedAccessRowsByOrganizationQuery = visibleScope
       ? scopedAccessRowsQuery.in("organization_id", visibleScope)
       : scopedAccessRowsQuery;
+    const scopedMembershipsQuery = visibleUserIds
+      ? membershipsQuery.in("user_id", visibleUserIds)
+      : membershipsQuery;
+    const scopedMembershipsByOrganizationQuery = visibleScope
+      ? scopedMembershipsQuery.in("organization_id", visibleScope)
+      : scopedMembershipsQuery;
     const scopedOrganizationsQuery = visibleScope
       ? organizationsQuery.in("id", visibleScope)
       : organizationsQuery;
@@ -120,17 +136,21 @@ export async function GET(request: Request) {
       roles,
       userRoles,
       accessRows,
+      memberships,
       organizations,
       companies,
       sites,
+      linkedEmployees,
     ] = await Promise.all([
       scopedProfilesQuery,
       rolesQuery,
       scopedUserRolesQuery,
       scopedAccessRowsByOrganizationQuery,
+      scopedMembershipsByOrganizationQuery,
       scopedOrganizationsQuery,
       scopedCompaniesQuery,
       scopedSitesQuery,
+      visibleScope ? linkedEmployeeQuery.in("organization_id", visibleScope) : linkedEmployeeQuery,
     ]);
 
     for (const result of [
@@ -138,20 +158,36 @@ export async function GET(request: Request) {
       roles,
       userRoles,
       accessRows,
+      memberships,
       organizations,
       companies,
       sites,
+      linkedEmployees,
     ]) {
       if (result.error) throw result.error;
     }
 
     const visibleRoles = (roles.data || []).filter((role: any) => role.role_code !== "platform_owner");
+    const linkedEmployeeStatuses = (linkedEmployees.data || []).map((row: any) => ({
+      user_id: row.user_id,
+      organization_id: row.organization_id,
+      employee_status: row.status,
+    }));
+    const effectiveStatuses = Object.fromEntries((profiles.data || []).map((profile: any) => [
+      profile.id,
+      effectiveOrganizationAccessStatus(memberships.data || [], profile.id, linkedEmployeeStatuses),
+    ]));
 
     return NextResponse.json({
-      profiles: profiles.data || [],
+      profiles: (profiles.data || []).map((profile: any) => ({
+        ...profile,
+        effectiveStatus: effectiveStatuses[profile.id],
+      })),
       roles: visibleRoles,
       userRoles: userRoles.data || [],
       accessRows: accessRows.data || [],
+      memberships: memberships.data || [],
+      effectiveStatuses,
       organizations: organizations.data || [],
       companies: sortCompanies(companies.data || []),
       sites: sites.data || [],

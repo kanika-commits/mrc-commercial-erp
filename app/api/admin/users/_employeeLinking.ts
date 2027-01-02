@@ -172,12 +172,18 @@ export async function loadLinkedEmployeeForUser(
   const organizationIds = (selectedOrganizationIds?.length ? selectedOrganizationIds : actorOrganizationIds) || [];
   if (organizationIds.length === 0) return null;
 
+  const directEmployee = await admin.from("hr_employees")
+    .select("id, organization_id, company_id, site_id, employee_code, employee_name, email, status")
+    .eq("user_id", userId).in("organization_id", organizationIds).maybeSingle();
+  if (directEmployee.error) throw directEmployee.error;
+  if (directEmployee.data) return directEmployee.data;
+
   let linkQuery = admin.from("hr_employee_user_links").select("employee_id,organization_id").eq("user_id", userId);
   linkQuery = linkQuery.in("organization_id", organizationIds);
   const { data: link, error: linkError } = await linkQuery.maybeSingle();
   if (linkError && !["42P01", "PGRST205"].includes(linkError.code || "")) throw linkError;
   if (link?.employee_id) {
-    const employee = await admin.from("hr_employees").select("id, organization_id, company_id, site_id, employee_code, employee_name, email, status").eq("id", link.employee_id).eq("organization_id", link.organization_id).eq("status", "active").maybeSingle();
+    const employee = await admin.from("hr_employees").select("id, organization_id, company_id, site_id, employee_code, employee_name, email, status").eq("id", link.employee_id).eq("organization_id", link.organization_id).maybeSingle();
     if (employee.error) throw employee.error;
     return employee.data || null;
   }

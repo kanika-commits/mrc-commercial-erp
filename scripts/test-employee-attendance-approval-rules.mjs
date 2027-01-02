@@ -87,6 +87,8 @@ assert.match(approvalPage, /Clear Filters/, "Approval review filters must includ
 assert.match(approvalPage, /selectedRow\.total_employee_count[\s\S]+selectedRow\.company_count/, "Approval review must show scoped employee and company counts");
 assert.match(approvalPage, /selectedRow\.periods[\s\S]+period\.employee_count/, "Approval review must show per-company employee counts");
 assert.match(approvalPage, /Approval applies only to submitted attendance dates in the selected range\./, "Approval page must explain the approval scope");
+assert.match(approvalPage, /const reviewFrom = appliedFromDate \|\| next\.attendance_date/);
+assert.match(approvalPage, /const reviewTo = appliedToDate \|\| next\.attendance_date/);
 assert.doesNotMatch(approvalPage, /<th key=\{status\}[\s\S]+ATTENDANCE_STATUS_CODES\[status\]|row\.summary\?\.\[status\]|row\.summary\?\.missing/, "Monthly approval grid must not show employee-wise total columns");
 assert.match(approvalPage, /status_label/, "Approval review must show the selected period status");
 assert.match(approvalPage, /View Approval History/, "Approval history must be behind a clear button");

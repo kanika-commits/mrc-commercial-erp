@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { ATTENDANCE_STATUSES, datesForMonth } from "@/lib/hr/attendance";
+import { ATTENDANCE_STATUSES, attendanceRowKey, datesForMonth, normalizeIsoDate } from "@/lib/hr/attendance";
 import {
   adminClient,
   ensurePeriod,
@@ -45,13 +45,31 @@ export async function GET(request: Request) {
     }));
     const employees = companyResults.flatMap((item) => item.employees);
     const attendanceRows = companyResults.flatMap((item) => item.attendanceRows);
+    const employeeById = new Map(employees.map((employee: any) => [employee.id, employee]));
+    const missingEmployeeIds = Array.from(new Set(attendanceRows.map((row: any) => row.employee_id).filter((id: any) => id && !employeeById.has(id))));
+    if (missingEmployeeIds.length > 0) {
+      const historicalEmployees = await admin
+        .from("hr_employees")
+        .select("id, employee_code, employee_name, department_id, designation_id, date_of_joining, date_of_exit, status, company_id, site_id")
+        .eq("organization_id", organizationId)
+        .in("id", missingEmployeeIds)
+        .in("company_id", companyIds)
+        .eq("site_id", params.siteId);
+      if (historicalEmployees.error) throw historicalEmployees.error;
+      for (const employee of historicalEmployees.data || []) {
+        if (!employeeById.has(employee.id)) {
+          employeeById.set(employee.id, employee);
+          employees.push(employee);
+        }
+      }
+    }
     const periods = companyResults.map((item) => item.period).filter(Boolean);
     const dayLocks = companyResults.flatMap((item) => item.dayLocks);
     const period = periods[0] || null;
     const policy = companyResults.find((item) => item.policy)?.policy || null;
-    const attendanceMap = new Map(attendanceRows.map((row: any) => [`${row.employee_id}:${row.attendance_date}`, row]));
+    const attendanceMap = new Map(attendanceRows.map((row: any) => [attendanceRowKey(row.employee_id, normalizeIsoDate(row.attendance_date) || row.attendance_date), row]));
     const rows = employees.map((employee: any) => {
-      const dayStatuses = monthDates.map((date) => attendanceMap.get(`${employee.id}:${date}`)?.status || null);
+      const dayStatuses = monthDates.map((date) => attendanceMap.get(attendanceRowKey(employee.id, date))?.status || null);
       const employeeSummary = ATTENDANCE_STATUSES.reduce((acc: any, status) => {
         acc[status] = dayStatuses.filter((dayStatus) => dayStatus === status).length;
         return acc;
@@ -60,7 +78,7 @@ export async function GET(request: Request) {
       employeeSummary.missing = Math.max(0, monthDates.length - employeeSummary.total_recorded);
       return {
         employee,
-        days: monthDates.map((date) => attendanceMap.get(`${employee.id}:${date}`) || null),
+        days: monthDates.map((date) => attendanceMap.get(attendanceRowKey(employee.id, date)) || null),
         summary: employeeSummary,
       };
     });
